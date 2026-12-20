@@ -1,0 +1,78 @@
+{
+  "id": "paper_robot",
+  "name": "Paper Robot",
+  "kind": "terminal_robot",
+  "motion": "stationary",
+  "canvas": [
+    512,
+    768
+  ],
+  "foot": [
+    256,
+    740
+  ],
+  "frame": "frames/{pose}_{facing}_{frame:02}.png",
+  "poses": {
+    "idle": {
+      "fps": 4,
+      "loop": true,
+      "front": 2,
+      "back": 2
+    },
+    "type": {
+      "fps": 8,
+      "loop": true,
+      "front": 4,
+      "back": 4
+    }
+  },
+  "recolor": {
+    "mask": "masks/{pose}_{facing}_{frame:02}.png",
+    "channels": {
+      "g": "clothes"
+    },
+    "regions": {
+      "g": "optical lens light, antenna indicator, shell accent strip"
+    },
+    "unused_channels": [
+      "r",
+      "b"
+    ],
+    "base": "neutral grayscale lights, straight alpha; shell/joints/border fixed",
+    "mask_filter": "nearest",
+    "mask_color_space": "linear data"
+  },
+  "palettes": [
+    {
+      "id": "cyan",
+      "name": "Cyan",
+      "clothes": "#35bdcf",
+      "hair": "#ffffff"
+    },
+    {
+      "id": "amber",
+      "name": "Amber",
+      "clothes": "#e4ae4f",
+      "hair": "#ffffff"
+    },
+    {
+      "id": "green",
+      "name": "Green",
+      "clothes": "#6cbe83",
+      "hair": "#ffffff"
+    },
+    {
+      "id": "violet",
+      "name": "Violet",
+      "clothes": "#a18ad6",
+      "hair": "#ffffff"
+    }
+  ],
+  "display": {
+    "height_relative_to_worker": 0.6,
+    "visible_height_px": 390,
+    "worker_reference_height_px": 650,
+    "mirror_for_left": true,
+    "desk_and_chair_included": false
+  }
+}

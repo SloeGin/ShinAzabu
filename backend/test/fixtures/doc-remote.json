@@ -1,0 +1,154 @@
+{
+ "value": {
+  "spaces": [
+   {
+    "folder": "/home/demo/workspace/weather-feed",
+    "id": "sp78797c904c02314f85456da80b6ec873",
+    "name": "",
+    "tabs": [
+     {
+      "id": "tb2c838e72a7a3ebb72464b3251db4461c",
+      "name": "",
+      "root": {
+       "children": [
+        {
+         "content": {
+          "terminal": "t5"
+         },
+         "id": "p050b8dd0fb11083847e93195388decde",
+         "type": "block"
+        }
+       ],
+       "id": "tb2c838e72a7a3ebb72464b3251db4461c",
+       "type": "row"
+      }
+     },
+     {
+      "id": "tba24045a7749a10c1a0a4e41ad1b7f944",
+      "name": "",
+      "root": {
+       "children": [
+        {
+         "content": {
+          "terminal": "t14"
+         },
+         "id": "p92558f1e95ca2e8dd0d63edca3e59200",
+         "type": "block"
+        }
+       ],
+       "id": "tba24045a7749a10c1a0a4e41ad1b7f944",
+       "type": "row"
+      }
+     },
+     {
+      "id": "tbff1affe29824f213c7d13f0fa5a04f27",
+      "name": "",
+      "root": {
+       "children": [
+        {
+         "content": {
+          "terminal": "t1c"
+         },
+         "id": "p91c2dd67f05fce8efa667ce02e5f7c37",
+         "type": "block"
+        }
+       ],
+       "id": "tbff1affe29824f213c7d13f0fa5a04f27",
+       "type": "row"
+      }
+     }
+    ]
+   },
+   {
+    "folder": "",
+    "id": "spf0b4051e0a402d963a01529d7e65706a",
+    "name": "",
+    "tabs": [
+     {
+      "id": "tb43cbf74c67a4407870d00fb47e720f47",
+      "name": "",
+      "root": {
+       "children": [
+        {
+         "content": {
+          "terminal": "t16"
+         },
+         "id": "pa07f0d16925c1b3601907c43a8b67320",
+         "type": "block"
+        }
+       ],
+       "id": "tb43cbf74c67a4407870d00fb47e720f47",
+       "type": "row"
+      }
+     },
+     {
+      "id": "tbc88561f5e4a15e68529de4b473d2bd0b",
+      "name": "",
+      "root": {
+       "children": [
+        {
+         "content": {
+          "terminal": "t19"
+         },
+         "id": "p5032c1f7d10c222923de7dc82f51283c",
+         "type": "block"
+        }
+       ],
+       "id": "tbc88561f5e4a15e68529de4b473d2bd0b",
+       "type": "row"
+      }
+     }
+    ]
+   },
+   {
+    "folder": "/home/demo/workspace/star-chart",
+    "id": "spfb58dc887a1a63185f298688d14e74d0",
+    "name": "",
+    "tabs": [
+     {
+      "id": "tb99fab84370844bcb176704e87b609828",
+      "name": "",
+      "root": {
+       "children": [
+        {
+         "content": {
+          "terminal": "t18"
+         },
+         "id": "p6051f965cb8c41e72befddbb4e561939",
+         "type": "block"
+        }
+       ],
+       "id": "tb99fab84370844bcb176704e87b609828",
+       "type": "row"
+      }
+     }
+    ]
+   },
+   {
+    "folder": "/home/demo/workspace/message-hub",
+    "id": "sp4a077b3db344e7fb61fcfb3bcfb1b02e",
+    "name": "",
+    "tabs": [
+     {
+      "id": "tba46a6a61bc30cb303cea6c18abde7b83",
+      "name": "",
+      "root": {
+       "children": [
+        {
+         "content": {
+          "terminal": "t1b"
+         },
+         "id": "p03b274d3acc80a938cd1ea62fc69fcec",
+         "type": "block"
+        }
+       ],
+       "id": "tba46a6a61bc30cb303cea6c18abde7b83",
+       "type": "row"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "version": 37
+}

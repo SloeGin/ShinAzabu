@@ -1,0 +1,122 @@
+{
+  "id": "paper_worker_female",
+  "name": "Paper Worker Female",
+  "canvas": [
+    512,
+    768
+  ],
+  "foot": [
+    256,
+    740
+  ],
+  "seat": [
+    256,
+    520
+  ],
+  "frame": "frames/{pose}_{facing}_{frame:02}.png",
+  "poses": {
+    "idle": {
+      "fps": 4,
+      "loop": true,
+      "front": 2,
+      "back": 2
+    },
+    "walk": {
+      "fps": 10,
+      "loop": true,
+      "front": 6,
+      "back": 6
+    },
+    "sit_type": {
+      "fps": 6,
+      "loop": true,
+      "front": 4,
+      "back": 4
+    },
+    "sit_idle": {
+      "fps": 2,
+      "loop": true,
+      "front": 2,
+      "back": 2
+    },
+    "sit_think": {
+      "fps": 2,
+      "loop": true,
+      "front": 2,
+      "back": 2
+    },
+    "wave": {
+      "fps": 8,
+      "loop": true,
+      "front": 4,
+      "back": 4
+    },
+    "cheer": {
+      "fps": 10,
+      "loop": false,
+      "front": 4,
+      "back": 4,
+      "then": "sit_idle"
+    }
+  },
+  "recolor": {
+    "mask": "masks/{pose}_{facing}_{frame:02}.png",
+    "channels": {
+      "r": "hair",
+      "g": "clothes"
+    },
+    "base": "neutral RGB shading; alpha is straight / unpremultiplied",
+    "mask_filter": "nearest",
+    "mask_color_space": "linear data"
+  },
+  "palettes": [
+    {
+      "id": "aoi",
+      "name": "Aoi",
+      "hair": "#384458",
+      "clothes": "#56b8cc"
+    },
+    {
+      "id": "maple",
+      "name": "Maple",
+      "hair": "#a85535",
+      "clothes": "#d4a14d"
+    },
+    {
+      "id": "sage",
+      "name": "Sage",
+      "hair": "#4e3735",
+      "clothes": "#759b78"
+    },
+    {
+      "id": "iris",
+      "name": "Iris",
+      "hair": "#68618d",
+      "clothes": "#b092c5"
+    },
+    {
+      "id": "coral",
+      "name": "Coral",
+      "hair": "#dfb66b",
+      "clothes": "#d77e73"
+    },
+    {
+      "id": "slate",
+      "name": "Slate",
+      "hair": "#b4bac7",
+      "clothes": "#63758e"
+    },
+    {
+      "id": "plum",
+      "name": "Plum",
+      "hair": "#70445e",
+      "clothes": "#bc5d80"
+    },
+    {
+      "id": "moss",
+      "name": "Moss",
+      "hair": "#302d36",
+      "clothes": "#a0ac68"
+    }
+  ]
+}

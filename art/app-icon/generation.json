@@ -1,0 +1,7 @@
+{
+  "source": "master.svg",
+  "mark": "../signage/shin-azabu.svg",
+  "result": "master.png",
+  "renderer": "macOS AppKit, sRGB, 1024 x 1024",
+  "export": "python3 tools/export_app_icon.py"
+}

@@ -1,0 +1,453 @@
+[
+ {
+  "address": "t7",
+  "argv": [
+   "/bin/zsh",
+   "-l"
+  ],
+  "cols": 251,
+  "created_ms": 1796175159604,
+  "cwd": "/Users/demo",
+  "die_with_parent": false,
+  "exit_code": null,
+  "finished_ms": null,
+  "foreground": {
+   "argv": [
+    "claude"
+   ],
+   "cwd": "/Users/demo/.config/herdr-app",
+   "name": "2.1.333",
+   "pid": 99555
+  },
+  "identity": "ghostty",
+  "keep": true,
+  "labels": {
+   "herdr.seen": "31",
+   "herdr.space": "sp8b54bcc8cf9f9b80031b0e06fc55fbdf",
+   "herdr.tab": "tb57f6a6fd1d9153b19d9abf129cbf4e73",
+   "where": "herdr-app / 1"
+  },
+  "name": null,
+  "notify": true,
+  "parent": null,
+  "pid": 99310,
+  "reason": null,
+  "records": {
+   "a1f3cd7a0bae553d9": {
+    "app": "claude-code",
+    "state": "working",
+    "title": "Implement Task 2: world model"
+   }
+  },
+  "reported": true,
+  "rm": false,
+  "rows": 62,
+  "screen": "exact",
+  "signal": null,
+  "state": "live",
+  "status": {
+   "app": "claude-code",
+   "state": "working"
+  },
+  "status_ms": 1796403562665,
+  "template": null,
+  "title": "Sketchbook herdr-app layout",
+  "turn": 31
+ },
+ {
+  "address": "10.0.0.20/t13",
+  "argv": [
+   "/usr/bin/zsh"
+  ],
+  "cols": 200,
+  "created_ms": 1795720703400,
+  "cwd": "/home/demo/workspace/toy-sim",
+  "die_with_parent": false,
+  "exit_code": 1,
+  "finished_ms": 1796333378547,
+  "identity": "ghostty",
+  "keep": true,
+  "labels": {
+   "herdr.seen": "0",
+   "herdr.space": "spfce5397b9369dc316c17527bc75c61b7",
+   "herdr.tab": "tb9c72773a2ec6c455035b2bf5a91d646b",
+   "where": "toy-sim / 2"
+  },
+  "name": null,
+  "notify": true,
+  "parent": null,
+  "pid": 77458,
+  "reason": "killed",
+  "reported": false,
+  "rm": false,
+  "rows": 120,
+  "screen": "exact",
+  "signal": null,
+  "state": "finished",
+  "status": null,
+  "status_ms": null,
+  "template": null,
+  "title": "demo@devbox:~/workspace/toy-sim",
+  "turn": 0
+ },
+ {
+  "address": "10.0.0.20/t14",
+  "argv": [
+   "/usr/bin/zsh"
+  ],
+  "cols": 251,
+  "created_ms": 1795812057427,
+  "cwd": "/home/demo/workspace/message-hub",
+  "die_with_parent": false,
+  "exit_code": null,
+  "finished_ms": null,
+  "foreground": {
+   "argv": [
+    "/usr/bin/zsh"
+   ],
+   "cwd": "/home/demo/workspace",
+   "name": "zsh",
+   "pid": 398673
+  },
+  "identity": "ghostty",
+  "keep": true,
+  "labels": {
+   "herdr.seen": "0",
+   "herdr.space": "sp78797c904c02314f85456da80b6ec873",
+   "herdr.tab": "tba24045a7749a10c1a0a4e41ad1b7f944",
+   "where": "message-hub / 2"
+  },
+  "name": null,
+  "notify": true,
+  "parent": null,
+  "pid": 398673,
+  "reason": null,
+  "reported": false,
+  "rm": false,
+  "rows": 62,
+  "screen": "exact",
+  "signal": null,
+  "state": "live",
+  "status": null,
+  "status_ms": null,
+  "template": null,
+  "title": "demo@devbox:~/workspace",
+  "turn": 0
+ },
+ {
+  "address": "10.0.0.20/t16",
+  "argv": [
+   "/usr/bin/zsh"
+  ],
+  "cols": 251,
+  "created_ms": 1796143408853,
+  "cwd": "/home/demo",
+  "die_with_parent": false,
+  "exit_code": null,
+  "finished_ms": null,
+  "foreground": {
+   "argv": [
+    "claude"
+   ],
+   "cwd": "/home/demo/workspace/star-chart",
+   "name": "claude",
+   "pid": 1502017
+  },
+  "identity": "ghostty",
+  "keep": true,
+  "labels": {
+   "herdr.seen": "28",
+   "herdr.space": "spf0b4051e0a402d963a01529d7e65706a",
+   "herdr.tab": "tb43cbf74c67a4407870d00fb47e720f47",
+   "where": "star-chart / 1"
+  },
+  "name": null,
+  "notify": true,
+  "parent": null,
+  "pid": 1501379,
+  "reason": null,
+  "reported": true,
+  "rm": false,
+  "rows": 62,
+  "screen": "exact",
+  "signal": null,
+  "state": "live",
+  "status": {
+   "app": "claude-code",
+   "state": "done"
+  },
+  "status_ms": 1796315820570,
+  "template": null,
+  "title": "Star-chart 的测试数据整理",
+  "turn": 28
+ },
+ {
+  "address": "10.0.0.20/t18",
+  "argv": [
+   "/usr/bin/zsh"
+  ],
+  "cols": 251,
+  "created_ms": 1796157074819,
+  "cwd": "/home/demo/workspace/status-board",
+  "die_with_parent": false,
+  "exit_code": null,
+  "finished_ms": null,
+  "foreground": {
+   "argv": [
+    "claude",
+    "--resume",
+    "bf056d02-de39-4806-8c98-058ce857f48e"
+   ],
+   "cwd": "/home/demo/workspace/status-board",
+   "name": "claude",
+   "pid": 2158745
+  },
+  "identity": "ghostty",
+  "keep": true,
+  "labels": {
+   "herdr.seen": "72",
+   "herdr.space": "spfb58dc887a1a63185f298688d14e74d0",
+   "herdr.tab": "tb99fab84370844bcb176704e87b609828",
+   "where": "status-board / 1"
+  },
+  "name": null,
+  "notify": true,
+  "parent": null,
+  "pid": 1551578,
+  "reason": null,
+  "records": {},
+  "reported": true,
+  "rm": false,
+  "rows": 62,
+  "screen": "exact",
+  "signal": null,
+  "state": "live",
+  "status": {
+   "app": "claude-code",
+   "msg": "Writing and running the chart card tests",
+   "state": "working"
+  },
+  "status_ms": 1796350222434,
+  "template": null,
+  "title": "Main 分支状态与本地构建",
+  "turn": 72
+ },
+ {
+  "address": "10.0.0.20/t19",
+  "argv": [
+   "/usr/bin/zsh"
+  ],
+  "cols": 251,
+  "created_ms": 1796158299993,
+  "cwd": "/home/demo/workspace/star-chart",
+  "die_with_parent": false,
+  "exit_code": null,
+  "finished_ms": null,
+  "foreground": {
+   "argv": [
+    "/usr/bin/zsh"
+   ],
+   "cwd": "/home/demo/workspace/star-chart",
+   "name": "zsh",
+   "pid": 1558360
+  },
+  "identity": "ghostty",
+  "keep": true,
+  "labels": {
+   "herdr.seen": "0",
+   "herdr.space": "spf0b4051e0a402d963a01529d7e65706a",
+   "herdr.tab": "tbc88561f5e4a15e68529de4b473d2bd0b",
+   "where": "star-chart / 2"
+  },
+  "name": null,
+  "notify": true,
+  "parent": null,
+  "pid": 1558360,
+  "reason": null,
+  "reported": false,
+  "rm": false,
+  "rows": 62,
+  "screen": "exact",
+  "signal": null,
+  "state": "live",
+  "status": null,
+  "status_ms": null,
+  "template": null,
+  "title": "demo@devbox:~/workspace/star-chart",
+  "turn": 0
+ },
+ {
+  "address": "10.0.0.20/t1b",
+  "argv": [
+   "/usr/bin/zsh"
+  ],
+  "cols": 251,
+  "created_ms": 1796229601803,
+  "cwd": "/home/demo/workspace/message-hub",
+  "die_with_parent": false,
+  "exit_code": null,
+  "finished_ms": null,
+  "foreground": {
+   "argv": [
+    "claude"
+   ],
+   "cwd": "/home/demo/workspace/edge-proxy",
+   "name": "claude",
+   "pid": 1740923
+  },
+  "identity": "ghostty",
+  "keep": true,
+  "labels": {
+   "herdr.seen": "3",
+   "herdr.space": "sp4a077b3db344e7fb61fcfb3bcfb1b02e",
+   "herdr.tab": "tba46a6a61bc30cb303cea6c18abde7b83",
+   "where": "edge-proxy / 1"
+  },
+  "name": null,
+  "notify": true,
+  "parent": null,
+  "pid": 1740294,
+  "reason": null,
+  "reported": true,
+  "rm": false,
+  "rows": 62,
+  "screen": "exact",
+  "signal": null,
+  "state": "live",
+  "status": {
+   "app": "claude-code",
+   "state": "done"
+  },
+  "status_ms": 1796322673187,
+  "template": null,
+  "title": "Update the README screenshots",
+  "turn": 3
+ },
+ {
+  "address": "10.0.0.20/t1c",
+  "argv": [
+   "/usr/bin/zsh"
+  ],
+  "cols": 251,
+  "created_ms": 1796268075471,
+  "cwd": "/home/demo/workspace",
+  "die_with_parent": false,
+  "exit_code": null,
+  "finished_ms": null,
+  "foreground": {
+   "argv": [
+    "/usr/bin/zsh"
+   ],
+   "cwd": "/home/demo/workspace",
+   "name": "zsh",
+   "pid": 1960682
+  },
+  "identity": "ghostty",
+  "keep": true,
+  "labels": {
+   "herdr.seen": "0",
+   "herdr.space": "sp78797c904c02314f85456da80b6ec873",
+   "herdr.tab": "tbff1affe29824f213c7d13f0fa5a04f27",
+   "where": "message-hub / 3"
+  },
+  "name": null,
+  "notify": true,
+  "parent": null,
+  "pid": 1960682,
+  "reason": null,
+  "reported": false,
+  "rm": false,
+  "rows": 62,
+  "screen": "exact",
+  "signal": null,
+  "state": "live",
+  "status": null,
+  "status_ms": null,
+  "template": null,
+  "title": "demo@devbox:~/workspace",
+  "turn": 0
+ },
+ {
+  "address": "10.0.0.20/t5",
+  "argv": [
+   "/usr/bin/zsh"
+  ],
+  "cols": 251,
+  "created_ms": 1795099833442,
+  "cwd": "/home/demo/workspace/message-hub",
+  "die_with_parent": false,
+  "exit_code": null,
+  "finished_ms": null,
+  "foreground": {
+   "argv": [
+    "claude"
+   ],
+   "cwd": "/home/demo/workspace/message-hub",
+   "name": "claude",
+   "pid": 366906
+  },
+  "identity": "ghostty",
+  "keep": true,
+  "labels": {
+   "herdr.seen": "23",
+   "herdr.space": "sp78797c904c02314f85456da80b6ec873",
+   "herdr.tab": "tb2c838e72a7a3ebb72464b3251db4461c",
+   "where": "message-hub / 1"
+  },
+  "name": null,
+  "notify": true,
+  "parent": null,
+  "pid": 9069,
+  "reason": null,
+  "reported": true,
+  "rm": false,
+  "rows": 62,
+  "screen": "exact",
+  "signal": null,
+  "state": "live",
+  "status": {
+   "app": "claude-code",
+   "state": "done"
+  },
+  "status_ms": 1796269466337,
+  "template": null,
+  "title": "Message-hub 架构笔记 缓存层",
+  "turn": 23
+ },
+ {
+  "address": "10.0.0.20/t7",
+  "argv": [
+   "/usr/bin/zsh"
+  ],
+  "cols": 200,
+  "created_ms": 1795530904586,
+  "cwd": "/home/demo/workspace/toy-sim",
+  "die_with_parent": false,
+  "exit_code": 1,
+  "finished_ms": 1796333378505,
+  "identity": "ghostty",
+  "keep": true,
+  "labels": {
+   "herdr.seen": "41",
+   "herdr.space": "spfce5397b9369dc316c17527bc75c61b7",
+   "herdr.tab": "tb9ee6cabbccfd901ee86e9696405c5617",
+   "where": "toy-sim / 1"
+  },
+  "name": null,
+  "notify": true,
+  "parent": null,
+  "pid": 9078,
+  "reason": "killed",
+  "reported": true,
+  "rm": false,
+  "rows": 120,
+  "screen": "exact",
+  "signal": null,
+  "state": "finished",
+  "status": null,
+  "status_ms": 1796333378303,
+  "template": null,
+  "title": "",
+  "turn": 41
+ }
+]

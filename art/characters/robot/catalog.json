@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "characters": [
+    {
+      "id": "paper_robot",
+      "path": "terminal",
+      "name": "Paper robot · terminal"
+    }
+  ]
+}

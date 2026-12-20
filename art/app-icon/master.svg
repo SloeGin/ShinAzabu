@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Shin Azabu">
+  <defs>
+    <linearGradient id="enamel" x1="0" y1="0" x2="0.65" y2="1">
+      <stop stop-color="#24494c"/>
+      <stop offset=".56" stop-color="#142d32"/>
+      <stop offset="1" stop-color="#0c2227"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0.25" y2="1">
+      <stop stop-color="#527072"/>
+      <stop offset="1" stop-color="#071c20"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#rim)"/>
+  <rect x="104" y="104" width="816" height="816" rx="182" fill="url(#enamel)"/>
+  <!-- The folded S from art/signage/shin-azabu.svg, centered at (512,512). -->
+  <g transform="translate(288 246) scale(7)">
+    <path fill="#c59450" d="M0 18 32 0 64 18 50 26 32 16 21 22 64 46 64 58 32 76 0 58 14 50 32 60 43 54 0 30Z"/>
+    <path fill="#ffe7ad" d="M0 18 32 0 32 16 21 22Z M64 58 32 76 32 60 43 54Z"/>
+    <path fill="#eabe77" d="M0 18 21 22 64 46 64 58 43 54 0 30Z"/>
+  </g>
+</svg>

@@ -1,0 +1,353 @@
+// Fake worlds for screenshots and perf runs (--world demo | busy | welcome). Same shape as the backend world
+// (app/test/fixtures/world.json): rooms, people, shells, machines, inbox, forwards. Deterministic.
+
+const REMOTE = "10.0.0.20";
+const room = (id, name, { machine = null, online = true, folder } = {}) => ({
+  id: machine ? `${machine}/${id}` : id, machine, name, folder: folder ?? `/Users/demo/work/${name}`, tabs: [{ id: `tb-${id}`, name: "" }], online,
+});
+let n = 0;
+/** An office terminal (a shell hired from the office: embedded, so it takes a desk in its room). */
+const officeShell = (r, address = "ts1") => ({ address, room: r.id, tab: r.tabs[0].id, title: "zsh", embedded: true });
+const person = (r, state, name, { parent = null, app = "claude-code" } = {}) => {
+  const address = r.machine ? `${r.machine}/t${++n}` : `t${++n}`;
+  return { address, room: r.id, tab: r.tabs[0].id, name, app, state, parent, activity: null, title: name, since: 1796400000000 + n * 60000 };
+};
+
+function remote(people, rooms) {
+  const feed = room("sp-feed", "weather-feed", { machine: REMOTE, online: false });
+  const chart = room("sp-chart", "star-chart", { machine: REMOTE });
+  const home = room("sp-home", "~", { machine: REMOTE, folder: "/home/demo" });
+  rooms.push(chart, home, feed);
+  const lead = person(chart, "working", "Star chart test data");
+  people.push(lead, person(chart, "idle", "Main branch status"), person(chart, "working", "lint sweep", { parent: lead.address }), person(home, "done", "dotfiles cleanup"));
+}
+
+export function demoWorld() {
+  n = 0;
+  const rooms = [], people = [];
+  const office = room("sp-office", "shinazabu"), app = room("sp-app", "sketchbook"), api = room("sp-api", "api-gateway");
+  const docs = room("sp-docs", "docs-site"), infra = room("sp-infra", "infra-terraform", { online: false }), data = room("sp-data", "data-pipeline");
+  rooms.push(office, app, api, docs, infra, data);
+  const lead = person(office, "working", "F4 desk pods");
+  people.push(lead, person(office, "working", "layout tests", { parent: lead.address }), person(office, "blocked", "review shaders"), person(office, "idle", "notes"));
+  people.push(person(app, "working", "Sketchbook layout"), person(app, "done", "release notes"));
+  const gw = person(api, "working", "rate limiter");
+  people.push(gw, person(api, "idle", "load test", { parent: gw.address }));
+  people.push(person(docs, "idle", "docs tidy"));
+  people.push(person(data, "working", "backfill"), person(data, "blocked", "schema migration"), person(data, "working", "dbt models", { app: "codex" }));
+  remote(people, rooms);
+  return world(rooms, people, [officeShell(docs)]);   // docs-site has a free desk: the terminal takes it
+}
+
+/** 15 agents across 8 local spaces (the perf / busy screenshot world), plus the remote floor. */
+export function busyWorld() {
+  n = 0;
+  const names = ["shinazabu", "sketchbook", "api-gateway", "data-pipeline", "mobile-app", "infra-terraform", "docs-site", "ml-eval"];
+  const counts = [4, 3, 2, 2, 1, 1, 1, 1];
+  const states = ["working", "working", "blocked", "idle", "done", "working", "idle", "working", "blocked", "working", "done", "idle", "working", "working", "idle"];
+  const rooms = names.map((nm, i) => room(`sp-${i}`, nm));
+  const people = [];
+  let k = 0;
+  rooms.forEach((r, i) => {
+    let lead = null;
+    for (let c = 0; c < counts[i]; c++) {
+      const p = person(r, states[k++ % states.length], `${r.name} task ${c + 1}`, { parent: c === 1 && lead ? lead.address : null });
+      if (c === 0) lead = p;
+      people.push(p);
+    }
+  });
+  remote(people, rooms);
+  return world(rooms, people, [officeShell(rooms[4])]);   // mobile-app (one agent): the terminal takes its free desk
+}
+
+function world(rooms, people, shells = [], machines = [{ name: REMOTE, host: "devbox", state: "connected", temporary: false, target: REMOTE }]) {
+  return { rooms, people, shells, inbox: fakeInbox(people), forwards: fakeForwards(rooms), docVersions: {}, machines };
+}
+
+/** The welcome tour's fixed addresses (fixed addresses give fixed looks: lookFor hashes the address). */
+export const WELCOME = { blogRoom: "sp-blog", apiRoom: "sp-api", blogAgent: "wa-blog", colleague: "wa-api", blogShell: "ws-blog", apiShell: "ws-api", colleagueName: "Fix login timeout" };
+
+/** The welcome tour's world: two local spaces, each with one idle Akemi Code agent and one office shell; no other floors. */
+export function welcomeWorld() {
+  const blog = { ...room("sp-blog", "blog", { folder: "/Users/demo/workspace/blog" }), id: WELCOME.blogRoom };
+  const api = { ...room("sp-api", "api-server", { folder: "/Users/demo/workspace/api-server" }), id: WELCOME.apiRoom };
+  const mk = (r, address, name) => ({ ...person(r, "idle", name, { app: "akemi-code" }), address });
+  const people = [mk(blog, WELCOME.blogAgent, "Draft the release post"), mk(api, WELCOME.colleague, WELCOME.colleagueName)];
+  const shells = [officeShell(blog, WELCOME.blogShell), officeShell(api, WELCOME.apiShell)];
+  return world([blog, api], people, shells, []);
+}
+
+export function fakeWorld(name) { return name === "busy" ? busyWorld() : name === "demo" ? demoWorld() : name === "welcome" ? welcomeWorld() : null; }
+
+/** F5 shots: the same world plus one new person in a local room with a free desk (a walk-in from the elevator). */
+export function withWalkIn(world) {
+  const n = (r) => world.people.filter((p) => p.room === r.id).length;
+  const r = world.rooms.find((x) => !x.machine && n(x) % 2 === 1) ?? world.rooms.find((x) => !x.machine);
+  if (!r) return world;
+  const p = { address: "t-walkin", room: r.id, tab: r.tabs[0].id, name: "new arrival", app: "claude-code", state: "working", parent: null, activity: null, title: "new arrival", since: 1796400000000 };
+  return { ...world, people: [...world.people, p] };
+}
+
+// ---- F6: inbox and backend ops for the fake worlds (shots must never act on a live terminal) ----
+const ASK_Q = "Bash command\n  npm run migrate -- --dry-run --schema=v2\n  Dry-run the schema migration on the test database\nDo you want to proceed?";
+/** Same shape as backend/src/services/inbox.js: the first blocked person has a readable ask, the others an unreadable one. */
+export function fakeInbox(people) {
+  const asks = [], dones = [];
+  let readable = 0;
+  for (const p of people) {
+    if (p.state === "blocked") {
+      const ok = readable++ === 0;
+      asks.push({ address: p.address, kind: "ask", since: p.since, question: ok ? ASK_Q : "", askId: ok ? `${ASK_Q}\n--\n1:Yes|2:Yes, and don't ask again for npm run migrate|3:No` : null,
+        options: ok ? [{ key: "1", label: "Yes", kind: "yes" }, { key: "2", label: "Yes, and don't ask again for npm run migrate", kind: "yes" }, { key: "3", label: "No", kind: "no" }] : [], readable: ok });
+    } else if (p.state === "done") dones.push({ address: p.address, kind: "done", since: p.since, question: "", options: [], readable: false });
+  }
+  const by = (a, b) => a.since - b.since;
+  return [...asks.sort(by), ...dones.sort(by)];
+}
+
+export const FAKE_REPLY = [
+  "## Release notes are ready",
+  "",
+  "I grouped the **v0.4.0** changes by area; the draft is in `docs/release-notes.md`. Highlights:",
+  "",
+  "| Area | Change | Status |",
+  "|:--|:--|:-:|",
+  "| Inbox | Approvals first, oldest wait on top | ✅ Done |",
+  "| Conversation | Markdown: code blocks, tables, CJK | ✅ Done |",
+  "| Port forwards | Stop when the remote port goes away | ⏳ To verify |",
+  "",
+  "To check the version before a release:",
+  "",
+  "```js",
+  "const { version } = JSON.parse(await readFile(\"package.json\", \"utf8\"));",
+  "if (!/^\\d+\\.\\d+\\.\\d+$/.test(version)) throw new Error(`bad version: ${version}`);",
+  "```",
+  "",
+  "Two things need your call:",
+  "",
+  "1. Keep the `--legacy-floor` switch for one more release?",
+  "2. Put the changelog on the [releases page](https://github.com/example/shinazabu/releases) or only in the repo?",
+  "",
+  "> Note: `npm run release` creates a tag, so look at the draft first.",
+].join("\n");
+
+// ---- F7: forwards, folders and the form ops for the fake worlds ----
+/** Same shape as backend/src/services/forward.js #publish: per remote room { ok, mine, other, forwards }. */
+export function fakeForwards(rooms) {
+  const out = {};
+  for (const r of rooms) {
+    if (!r.machine) continue;
+    if (r.online === false) { out[r.id] = { mine: [], other: [], ok: false, forwards: [] }; continue; }
+    const other = [
+      { port: 5432, addr: "127.0.0.1", proc: "postgres", pid: 812, cwd: "/var/lib/postgresql" },
+      { port: 6379, addr: "127.0.0.1", proc: "redis-server", pid: 840, cwd: "/" },
+      { port: 9090, addr: "0.0.0.0", proc: "prometheus", pid: 1201, cwd: "/opt/prometheus" },
+    ];
+    const mine = r.name === "star-chart" ? [
+      { port: 3000, addr: "0.0.0.0", proc: "node", pid: 4411, cwd: `${r.folder}/web` },
+      { port: 5173, addr: "127.0.0.1", proc: "node", pid: 4420, cwd: r.folder },
+      { port: 8000, addr: "0.0.0.0", proc: "python3", pid: 4502, cwd: `${r.folder}/api` },
+    ] : [];
+    const forwards = r.name === "star-chart" ? [{ address: "t901", port: 5173, local: 5173 }, { address: "t902", port: 8000, local: 8000 }] : [];
+    out[r.id] = { mine, other, ok: true, forwards };
+  }
+  return out;
+}
+
+const FAKE_DIRS = {
+  "": { home: "/Users/demo", dirs: ["/Users/demo/work/", "/Users/demo/Documents/", "/Users/demo/Downloads/", "/Users/demo/Desktop/",
+    ...["shinazabu", "sketchbook", "api-gateway", "docs-site", "infra-terraform", "data-pipeline", "handheld-remote", "notes-app", "sketch-garden"].map((d) => `/Users/demo/work/${d}/`),
+    // the welcome world's spaces and the folder its tour types in
+    "/Users/demo/workspace/", ...["blog", "api-server", "my_office"].map((d) => `/Users/demo/workspace/${d}/`)] },
+  [REMOTE]: { home: "/home/demo", dirs: ["/home/demo/work/", "/home/demo/datasets/", ...["star-chart", "weather-feed", "scratch", "star-chart-infra"].map((d) => `/home/demo/work/${d}/`)] },
+};
+/** `ls -1dp <prefix>*` over a fixed tree (~ is that machine's home), plus recent folders and repos like listDirs. */
+export function fakeListDirs(w, { machine = null, prefix = "" }) {
+  const t = FAKE_DIRS[machine ?? ""] ?? { home: "/home/demo", dirs: [] };
+  const pre = prefix === "~" || prefix.startsWith("~/") ? t.home + prefix.slice(1) : prefix;
+  const all = [t.home + "/", ...t.dirs];
+  const dirs = pre.startsWith("/") ? all.filter((d) => d.startsWith(pre) && d !== pre && !d.slice(pre.length).replace(/\/$/, "").includes("/")) : [];
+  const recent = [...new Set((w.rooms ?? []).filter((r) => (r.machine ?? null) === (machine ?? null)).map((r) => r.folder).filter(Boolean)),
+    ...t.dirs.filter((d) => /work\/[^/]+\/$/.test(d)).map((d) => d.replace(/\/$/, ""))];
+  return { dirs, recentFolders: [...new Set(recent)] };
+}
+
+/**
+ * The drawers' term client for fake worlds: attach waits 300 ms and paints a prompt, typing echoes (Enter → a new
+ * prompt), `exit` + Enter ends the session ("exited"). Never reaches a backend or a real terminal.
+ */
+export function fakeTerm({ prompt = "demo@devbox ~ $ " } = {}) {
+  const dataFns = new Set(), endFns = new Set(), lines = new Map();
+  let seq = 0;
+  const enc = new TextEncoder();
+  const out = (session, text) => { const b = enc.encode(text); for (const f of [...dataFns]) f(session, b); };
+  return {
+    async attach() {
+      await new Promise((r) => setTimeout(r, 300));
+      const session = `fs${++seq}`;
+      lines.set(session, "");
+      out(session, prompt);   // the drawer keeps output that arrives while its attach is in flight
+      return { session };
+    },
+    input(session, data) {
+      if (!lines.has(session)) return;
+      for (const ch of String(data)) {
+        if (ch === "\r") {
+          const line = lines.get(session).trim();
+          lines.set(session, "");
+          if (line === "exit") { out(session, "\r\n"); lines.delete(session); for (const f of [...endFns]) f(session, "exited"); return; }
+          out(session, "\r\n" + prompt);
+        } else if (ch === "\x7f") {
+          const l = lines.get(session);
+          if (l) { lines.set(session, l.slice(0, -1)); out(session, "\b \b"); }
+        } else { lines.set(session, lines.get(session) + ch); out(session, ch); }
+      }
+    },
+    resize() {}, focus() {},
+    detach(session) { lines.delete(session); },
+    onData: (fn) => { dataFns.add(fn); return () => dataFns.delete(fn); },
+    onEnd: (fn) => { endFns.add(fn); return () => endFns.delete(fn); },
+  };
+}
+
+/** A request(op, args) for fake worlds: answers locally and never reaches the backend or a terminal. */
+export function fakeOps(getWorld, log = (...a) => console.log("[fake]", ...a), { setWorld, toast } = {}) {
+  let settings = { agentView: "chat", notifications: true, sound: false };
+  let seq = 0;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const addPerson = (w, room, app, name) => {
+    if (app === "shell") {   // an office terminal: it takes a desk in the room (embedded), like the backend's hire
+      const address = `${room.machine ? room.machine + "/" : ""}ts${100 + ++seq}`;
+      const sh = { address, room: room.id, tab: room.tabs?.[0]?.id ?? null, title: "zsh", embedded: true };
+      return { w: { ...w, shells: [...(w.shells ?? []), sh] }, address };
+    }
+    const address = `${room.machine ? room.machine + "/" : ""}tf${++seq}`;
+    const appId = app === "akemi" ? "akemi-code" : app === "codex" ? "codex" : app === "antigravity" ? "antigravity" : app === "kiro" ? "kiro-cli" : "claude-code";
+    const p = { address, room: room.id, tab: room.tabs?.[0]?.id ?? null, name: name || (app === "claude" ? "claude" : app), app: appId,
+      state: "working", parent: null, activity: null, title: name || app, since: Date.now() };
+    return { w: { ...w, people: [...w.people, p] }, address };
+  };
+  return async (op, args = {}) => {
+    const w = getWorld();
+    const p = (w.people ?? []).find((x) => x.address === args.address);
+    switch (op) {
+      case "list_dirs": await wait(60); return fakeListDirs(w, args);
+      case "list_sessions": {
+        await wait(120);
+        if (!["claude", "codex", "antigravity", "kiro"].includes(args.app)) return { sessions: [] };
+        const now = Date.now();
+        return { sessions: [
+          { id: "fake-s1", title: "Fix the flaky rate-limiter test", time: now - 25 * 60e3 },
+          { id: "fake-s2", title: "Add CSV export to the report page", time: now - 5 * 3600e3 },
+          { id: "fake-s3", title: "", time: now - 3 * 86400e3 },
+        ] };
+      }
+      case "new_room": {
+        await wait(700);
+        log(op, JSON.stringify(args));
+        const id = `sp-new${++seq}`;
+        const room = { id: args.machine ? `${args.machine}/${id}` : id, machine: args.machine ?? null, name: args.name || args.folder.split("/").filter(Boolean).pop() || "~",
+          folder: args.folder, tabs: [{ id: `tb-new${seq}`, name: "" }], online: true };
+        const r = addPerson({ ...w, rooms: [...w.rooms, room] }, room, args.app, args.name);
+        setWorld?.(r.w);
+        return { address: r.address, room: room.id };
+      }
+      case "hire": {
+        await wait(500);
+        log(op, JSON.stringify(args));
+        const room = w.rooms.find((x) => x.id === args.roomId);
+        if (!room) throw new Error(`未知房间 ${args.roomId}`);
+        const r = addPerson(w, room, args.app, args.name);
+        setWorld?.(r.w);
+        return { address: r.address };
+      }
+      case "dismiss": {
+        await wait(150);
+        const known = (w.people ?? []).some((x) => x.address === args.address) || (w.shells ?? []).some((x) => x.address === args.address && x.embedded);
+        if (!known) throw new Error(`unknown terminal ${args.address}`);
+        log(op, JSON.stringify(args));
+        setTimeout(() => {
+          const now = getWorld();
+          setWorld?.({ ...now, people: (now.people ?? []).filter((x) => x.address !== args.address), shells: (now.shells ?? []).filter((x) => x.address !== args.address) });
+        }, 300);
+        return null;
+      }
+      case "forward_start": {
+        await wait(300);
+        log(op, JSON.stringify(args));
+        const f = w.forwards?.[args.roomId];
+        if (!f) throw new Error("这个房间在本机，不需要转发");
+        const used = new Set(Object.values(w.forwards).flatMap((x) => x.forwards.map((y) => y.local)));
+        let local = args.port < 1024 ? args.port + 8000 : args.port;
+        while (used.has(local)) local++;
+        const address = `tfw${++seq}`;
+        setTimeout(() => { const now = getWorld(); setWorld?.({ ...now, forwards: { ...now.forwards, [args.roomId]: { ...now.forwards[args.roomId], forwards: [...now.forwards[args.roomId].forwards, { address, port: args.port, local }] } } }); }, 1500);
+        return { address, local };
+      }
+      case "forward_stop": {
+        await wait(200);
+        log(op, JSON.stringify(args));
+        setTimeout(() => {
+          const now = getWorld(), fw = {};
+          for (const [k, v] of Object.entries(now.forwards ?? {})) fw[k] = { ...v, forwards: v.forwards.filter((x) => x.address !== args.address) };
+          setWorld?.({ ...now, forwards: fw });
+        }, 1500);
+        return null;
+      }
+      case "set_shown": log(op, JSON.stringify(args)); return null;
+      case "settings_get": await wait(80); return { ...settings };
+      case "settings_set": { await wait(200); settings = { ...settings, ...(args.settings ?? args) }; log(op, JSON.stringify(args)); return { ...settings }; }
+      case "reply":
+        if (!p) throw new Error("unknown person");
+        return p.state === "done" ? { markdown: FAKE_REPLY, source: "transcript" }
+          : { markdown: `OK, I'll read the code around **${p.name}** first and then report back.`, source: "screen" };
+      case "put_files": await wait(300); return { paths: String(args.address).includes("/") ? args.paths.map((x) => `/home/demo/.herdr/put/${x.split("/").pop()}`) : args.paths, copied: String(args.address).includes("/") };
+      case "ssh_hosts": await wait(120); return { hosts: ["buildbox", "10.0.0.21"].filter((h) => !(getWorld().machines ?? []).some((m) => m.name === h)) };
+      case "add_machine": {
+        await wait(900);
+        if (args.target === "fail") throw new Error("没加好：Permission denied (publickey,password)。如果要输密码、确认主机指纹或安装 herdr-core，请在自己的终端里运行：hc machine add fail");
+        const name = args.name || String(args.target).replace(/^.*@/, "").replace(/:\d+$/, "");
+        log(op, JSON.stringify(args));
+        const now = getWorld();
+        setWorld?.({ ...now, machines: [...(now.machines ?? []), { name, target: args.target, state: "connected" }] });
+        return { ok: true, name, target: args.target };
+      }
+      case "close_room": {
+        await wait(400);
+        const now = getWorld();
+        if (!(now.rooms ?? []).some((r) => r.id === args.roomId)) throw new Error(`未知房间 ${args.roomId}`);
+        log(op, JSON.stringify(args));
+        setWorld?.({ ...now, rooms: now.rooms.filter((r) => r.id !== args.roomId), people: now.people.filter((x) => x.room !== args.roomId), shells: (now.shells ?? []).filter((x) => x.room !== args.roomId) });
+        return { closed: 1 };
+      }
+      case "posts": {
+        if (!p) throw new Error("unknown person");
+        const at = Date.now();
+        const older = [
+          { id: `${p.address}#p2`, at: at - 1.5 * 60e3, kind: "prompt", markdown: "Go on and finish the rest", source: "office" },
+          { id: `${p.address}#2`, at: at - 25 * 60e3, kind: "done", markdown: `Added the tests for **${p.name}**; \`npm test\` passes.`, source: "transcript" },
+          { id: `${p.address}#p1`, at: at - 26 * 60e3, kind: "prompt", markdown: `Add tests for **${p.name}**`, source: "transcript" },
+          { id: `${p.address}#1`, at: at - 70 * 60e3, kind: "blocked", markdown: "```\nAllow running: npm install marked@18?\n```", source: "ask" },
+        ];
+        if (p.state === "working") return older;
+        if (p.state === "blocked") return [{ id: `${p.address}#3`, at: at - 60e3, kind: "blocked", markdown: "```\nWaiting for your decision.\n```", source: "ask" }, ...older];
+        return [{ id: `${p.address}#3`, at: at - 2 * 60e3, kind: "done", markdown: p.state === "done" ? FAKE_REPLY : `OK, I'll read the code around **${p.name}** first and then report back.`, source: "transcript" }, ...older];
+      }
+      case "approve": {
+        const e = (w.inbox ?? []).find((x) => x.address === args.address && x.kind === "ask");
+        if (!e?.readable) return { ok: false, reason: "unreadable" };
+        if (e.askId !== args.askId) return { ok: false, reason: "changed" };
+        log("approve", args.address, args.want); return { ok: true, key: String(args.want) };
+      }
+      case "rename": {
+        if (!p) throw new Error("unknown person");
+        const name = String(args.name ?? "").trim();
+        setWorld?.({ ...w, people: w.people.map((x) => (x === p ? { ...x, name: name || x.title || x.address } : x)) });
+        return { name, tab: false };
+      }
+      case "send": case "mark_seen": case "open_url": case "open_path": case "interrupt":
+        log(op, JSON.stringify(args)); return null;
+      default: throw new Error(`fake: unknown op ${op}`);
+    }
+  };
+}

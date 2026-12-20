@@ -1,0 +1,9 @@
+/* The web page's notice for phones, tablets and small windows (web-shim.js): the tour needs a computer. */
+#office, #floorfade, #floors, #debug, #ui { display: none !important; }
+.web-notice { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+              gap: 14px; padding: 24px; box-sizing: border-box; text-align: center;
+              background: radial-gradient(circle at 50% 45%, #2a2540 0%, #15111f 70%); color: #e6e1d7;
+              font: 500 17px/1.5 "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif; }
+.web-notice p { margin: 0; }
+.web-notice a { padding: 9px 16px; border-radius: 8px; background: #e6e1d7; color: #2e3242; font-weight: 600; text-decoration: none; }
+.web-notice a:hover { background: #fff; }

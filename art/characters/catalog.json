@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "characters": [
+    {
+      "id": "paper_worker",
+      "path": "casual/short",
+      "name": "Casual · short hair",
+      "walkFit": {
+        "front": [350, 476, 38],
+        "back": [367, 492, 34]
+      }
+    },
+    {
+      "id": "paper_worker_female",
+      "path": "casual/bob",
+      "name": "Casual · bob",
+      "walkFit": {
+        "back": [382, 484, 38]
+      }
+    },
+    {
+      "id": "suit_short",
+      "path": "suit/short",
+      "name": "Suit · short hair",
+      "walkFit": {
+        "front": [340, 490, 35],
+        "back": [365, 498, 32]
+      }
+    },
+    {
+      "id": "suit_ponytail",
+      "path": "suit/ponytail",
+      "name": "Suit · ponytail",
+      "walkFit": {
+        "back": [366, 502, 22]
+      }
+    }
+  ]
+}

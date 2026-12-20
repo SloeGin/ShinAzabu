@@ -1,0 +1,17 @@
+{
+ "machines": [
+  {
+   "host": "devbox",
+   "id": "0e392be8680e5eb727abc5fff91c28a6",
+   "keeps_running_after_logout": true,
+   "logout_linger_user": "demo",
+   "name": "10.0.0.20",
+   "session": null,
+   "state": "connected",
+   "target": "10.0.0.20",
+   "temporary": false,
+   "version": "0.1.22",
+   "via": false
+  }
+ ]
+}

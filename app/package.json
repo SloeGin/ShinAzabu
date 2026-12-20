@@ -1,0 +1,81 @@
+{
+  "name": "shinazabu-app",
+  "productName": "Shin Azabu",
+  "description": "A miniature 3D office for your AI agents, powered by herdr-core.",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "postinstall": "npm --prefix ../backend install --no-audit --no-fund",
+    "test": "node --test test/*.test.js",
+    "sync-characters": "node scripts/sync-characters.mjs",
+    "build-web": "node scripts/build-web.mjs",
+    "dist": "electron-builder --mac --arm64"
+  },
+  "devDependencies": {
+    "dompurify": "3.5.0",
+    "electron": "^45.6.1",
+    "electron-builder": "26.18.1",
+    "jsdom": "31.0.1",
+    "marked": "18.2.0"
+  },
+  "build": {
+    "appId": "io.github.sloegin.shinazabu",
+    "productName": "Shin Azabu",
+    "directories": {
+      "output": "dist",
+      "buildResources": "icons"
+    },
+    "files": [
+      "main.js",
+      "mode.js",
+      "nav.js",
+      "window-state.js",
+      "preload.cjs",
+      "package.json",
+      "renderer/**",
+      "icons/icon.png"
+    ],
+    "extraResources": [
+      {
+        "from": "../backend",
+        "to": "backend",
+        "filter": [
+          "package.json",
+          "src/**"
+        ]
+      },
+      {
+        "from": "../backend/node_modules",
+        "to": "backend/node_modules",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "mac": {
+      "icon": "icons/icon.icns",
+      "category": "public.app-category.developer-tools",
+      "target": [
+        "dir",
+        "dmg"
+      ],
+      "identity": "-",
+      "darkModeSupport": true,
+      "hardenedRuntime": false
+    },
+    "dmg": {
+      "title": "Shin Azabu"
+    }
+  },
+  "overrides": {
+    "tar": "8.1.10",
+    "semver@7": "7.8.6",
+    "minimatch@>=7": "11.0.19",
+    "@electron/asar": "4.3.4",
+    "glob": "15.0.9"
+  }
+}

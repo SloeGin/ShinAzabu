@@ -1,0 +1,199 @@
+{
+  "rooms": [
+    {
+      "id": "sp8b54bcc8cf9f9b80031b0e06fc55fbdf",
+      "machine": null,
+      "name": "herdr-app",
+      "folder": "/Users/demo/.config/herdr-app",
+      "madeIn": "/Users/demo",
+      "tabs": [
+        {
+          "id": "tb57f6a6fd1d9153b19d9abf129cbf4e73",
+          "name": ""
+        }
+      ],
+      "online": true
+    },
+    {
+      "id": "vps/sp78797c904c02314f85456da80b6ec873",
+      "machine": "vps",
+      "name": "weather-feed",
+      "folder": "/home/demo/workspace/weather-feed",
+      "madeIn": "/home/demo/workspace/weather-feed",
+      "tabs": [
+        {
+          "id": "vps/tb2c838e72a7a3ebb72464b3251db4461c",
+          "name": ""
+        },
+        {
+          "id": "vps/tba24045a7749a10c1a0a4e41ad1b7f944",
+          "name": ""
+        },
+        {
+          "id": "vps/tbff1affe29824f213c7d13f0fa5a04f27",
+          "name": ""
+        }
+      ],
+      "online": false
+    },
+    {
+      "id": "vps/spf0b4051e0a402d963a01529d7e65706a",
+      "machine": "vps",
+      "name": "~",
+      "folder": "",
+      "madeIn": "",
+      "tabs": [
+        {
+          "id": "vps/tb43cbf74c67a4407870d00fb47e720f47",
+          "name": ""
+        },
+        {
+          "id": "vps/tbc88561f5e4a15e68529de4b473d2bd0b",
+          "name": ""
+        }
+      ],
+      "online": false
+    },
+    {
+      "id": "vps/spfb58dc887a1a63185f298688d14e74d0",
+      "machine": "vps",
+      "name": "star-chart",
+      "folder": "/home/demo/workspace/star-chart",
+      "madeIn": "/home/demo/workspace/star-chart",
+      "tabs": [
+        {
+          "id": "vps/tb99fab84370844bcb176704e87b609828",
+          "name": ""
+        }
+      ],
+      "online": false
+    },
+    {
+      "id": "vps/sp4a077b3db344e7fb61fcfb3bcfb1b02e",
+      "machine": "vps",
+      "name": "message-hub",
+      "folder": "/home/demo/workspace/message-hub",
+      "madeIn": "/home/demo/workspace/message-hub",
+      "tabs": [
+        {
+          "id": "vps/tba46a6a61bc30cb303cea6c18abde7b83",
+          "name": ""
+        }
+      ],
+      "online": false
+    }
+  ],
+  "people": [
+    {
+      "address": "t7",
+      "room": "sp8b54bcc8cf9f9b80031b0e06fc55fbdf",
+      "tab": "tb57f6a6fd1d9153b19d9abf129cbf4e73",
+      "name": "Sketchbook herdr-app layout",
+      "app": "claude-code",
+      "state": "working",
+      "seenTurn": 31,
+      "turn": 31,
+      "since": 1796403562665,
+      "parent": null,
+      "activity": null,
+      "title": "Sketchbook herdr-app layout"
+    },
+    {
+      "address": "10.0.0.20/t16",
+      "room": "10.0.0.20/spf0b4051e0a402d963a01529d7e65706a",
+      "tab": "10.0.0.20/tb43cbf74c67a4407870d00fb47e720f47",
+      "name": "Star-chart 的测试数据整理",
+      "app": "claude-code",
+      "state": "idle",
+      "seenTurn": 28,
+      "turn": 28,
+      "since": 1796315820570,
+      "parent": null,
+      "activity": null,
+      "title": "Star-chart 的测试数据整理"
+    },
+    {
+      "address": "10.0.0.20/t18",
+      "room": "10.0.0.20/spfb58dc887a1a63185f298688d14e74d0",
+      "tab": "10.0.0.20/tb99fab84370844bcb176704e87b609828",
+      "name": "Main 分支状态与本地构建",
+      "app": "claude-code",
+      "state": "working",
+      "seenTurn": 72,
+      "turn": 72,
+      "since": 1796350222434,
+      "parent": null,
+      "activity": null,
+      "title": "Main 分支状态与本地构建"
+    },
+    {
+      "address": "10.0.0.20/t1b",
+      "room": "10.0.0.20/sp4a077b3db344e7fb61fcfb3bcfb1b02e",
+      "tab": "10.0.0.20/tba46a6a61bc30cb303cea6c18abde7b83",
+      "name": "Update the README screenshots",
+      "app": "claude-code",
+      "state": "idle",
+      "seenTurn": 3,
+      "turn": 3,
+      "since": 1796322673187,
+      "parent": null,
+      "activity": null,
+      "title": "Update the README screenshots"
+    },
+    {
+      "address": "10.0.0.20/t5",
+      "room": "10.0.0.20/sp78797c904c02314f85456da80b6ec873",
+      "tab": "10.0.0.20/tb2c838e72a7a3ebb72464b3251db4461c",
+      "name": "Message-hub 架构笔记 缓存层",
+      "app": "claude-code",
+      "state": "idle",
+      "seenTurn": 23,
+      "turn": 23,
+      "since": 1796269466337,
+      "parent": null,
+      "activity": null,
+      "title": "Message-hub 架构笔记 缓存层"
+    }
+  ],
+  "shells": [
+    {
+      "address": "10.0.0.20/t14",
+      "room": "10.0.0.20/sp78797c904c02314f85456da80b6ec873",
+      "tab": "10.0.0.20/tba24045a7749a10c1a0a4e41ad1b7f944",
+      "title": "demo@devbox:~/workspace",
+      "embedded": false
+    },
+    {
+      "address": "10.0.0.20/t19",
+      "room": "10.0.0.20/spf0b4051e0a402d963a01529d7e65706a",
+      "tab": "10.0.0.20/tbc88561f5e4a15e68529de4b473d2bd0b",
+      "title": "demo@devbox:~/workspace/star-chart",
+      "embedded": false
+    },
+    {
+      "address": "10.0.0.20/t1c",
+      "room": "10.0.0.20/sp78797c904c02314f85456da80b6ec873",
+      "tab": "10.0.0.20/tbff1affe29824f213c7d13f0fa5a04f27",
+      "title": "demo@devbox:~/workspace",
+      "embedded": false
+    }
+  ],
+  "machines": [
+    {
+      "host": "devbox",
+      "id": "0e392be8680e5eb727abc5fff91c28a6",
+      "keeps_running_after_logout": true,
+      "logout_linger_user": "demo",
+      "name": "10.0.0.20",
+      "session": null,
+      "state": "connected",
+      "target": "10.0.0.20",
+      "temporary": false,
+      "version": "0.1.22",
+      "via": false
+    }
+  ],
+  "inbox": [],
+  "forwards": {},
+  "docVersions": {}
+}

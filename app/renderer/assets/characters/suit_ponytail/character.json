@@ -1,0 +1,133 @@
+{
+  "id": "suit_ponytail",
+  "name": "Ponytail Suit",
+  "canvas": [
+    512,
+    768
+  ],
+  "foot": [
+    256,
+    740
+  ],
+  "seat": [
+    256,
+    520
+  ],
+  "frame": "frames/{pose}_{facing}_{frame:02}.png",
+  "appearance": {
+    "hair": "ponytail",
+    "outfit": "single-breasted trouser suit",
+    "based_on": "paper_worker_female V5"
+  },
+  "poses": {
+    "idle": {
+      "fps": 4,
+      "loop": true,
+      "front": 2,
+      "back": 2
+    },
+    "walk": {
+      "fps": 10,
+      "loop": true,
+      "front": 6,
+      "back": 6
+    },
+    "sit_type": {
+      "fps": 6,
+      "loop": true,
+      "front": 4,
+      "back": 4
+    },
+    "sit_idle": {
+      "fps": 2,
+      "loop": true,
+      "front": 2,
+      "back": 2
+    },
+    "sit_think": {
+      "fps": 2,
+      "loop": true,
+      "front": 2,
+      "back": 2
+    },
+    "wave": {
+      "fps": 8,
+      "loop": true,
+      "front": 4,
+      "back": 4
+    },
+    "cheer": {
+      "fps": 10,
+      "loop": false,
+      "front": 4,
+      "back": 4,
+      "then": "sit_idle"
+    }
+  },
+  "recolor": {
+    "mask": "masks/{pose}_{facing}_{frame:02}.png",
+    "channels": {
+      "r": "hair",
+      "g": "clothes"
+    },
+    "fixed": [
+      "white shirt",
+      "charcoal tie",
+      "skin",
+      "brown shoes",
+      "white border"
+    ],
+    "mask_filter": "nearest",
+    "mask_color_space": "linear data"
+  },
+  "palettes": [
+    {
+      "id": "navy",
+      "name": "Navy",
+      "hair": "#514038",
+      "clothes": "#34475f"
+    },
+    {
+      "id": "charcoal",
+      "name": "Charcoal",
+      "hair": "#39333e",
+      "clothes": "#4b4d58"
+    },
+    {
+      "id": "slate",
+      "name": "Slate",
+      "hair": "#d9b777",
+      "clothes": "#63758e"
+    },
+    {
+      "id": "olive",
+      "name": "Olive",
+      "hair": "#78472f",
+      "clothes": "#677663"
+    },
+    {
+      "id": "plum",
+      "name": "Plum",
+      "hair": "#b8b9c5",
+      "clothes": "#796079"
+    },
+    {
+      "id": "sand",
+      "name": "Sand",
+      "hair": "#353b48",
+      "clothes": "#b3a78b"
+    },
+    {
+      "id": "brown",
+      "name": "Brown",
+      "hair": "#c98c54",
+      "clothes": "#866957"
+    },
+    {
+      "id": "blue",
+      "name": "Blue",
+      "hair": "#423b56",
+      "clothes": "#557da6"
+    }
+  ]
+}

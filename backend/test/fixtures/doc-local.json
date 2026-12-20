@@ -1,0 +1,31 @@
+{
+ "value": {
+  "spaces": [
+   {
+    "folder": "/Users/demo",
+    "id": "sp8b54bcc8cf9f9b80031b0e06fc55fbdf",
+    "name": "",
+    "tabs": [
+     {
+      "id": "tb57f6a6fd1d9153b19d9abf129cbf4e73",
+      "name": "",
+      "root": {
+       "children": [
+        {
+         "content": {
+          "terminal": "t7"
+         },
+         "id": "p121befc80e36f9c7d49e087c63f35d30",
+         "type": "block"
+        }
+       ],
+       "id": "tb57f6a6fd1d9153b19d9abf129cbf4e73",
+       "type": "row"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "version": 12
+}

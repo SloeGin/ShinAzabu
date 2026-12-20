@@ -1,0 +1,13 @@
+.superpowers/
+# design specs and plans written while building: kept local, not published
+docs/superpowers/
+node_modules/
+.venv/
+.DS_Store
+__pycache__/
+.worktrees/
+app/dist/
+app/dist-web/
+
+# art sources and renders (1.2 GB): kept out of git
+/assets/
