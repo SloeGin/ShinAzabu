@@ -52,10 +52,17 @@ Building, tests, development flags and the code layout: [docs/development.md](do
 - **Terminals**: Hire → Shell starts an office terminal in that space and opens it in a terminal drawer beside the
   conversations (xterm.js; drag its left edge to resize, each terminal remembers its own width).
   Cmd+click on macOS or Ctrl+click on Linux opens a URL or a local absolute file path. On Linux, Ctrl+Shift+C copies the selection.
+  Shells you opened in Herdr itself have a desk in their space too.
   Closing the drawer keeps the shell running. Click its monitor to reopen it, or type `exit` in the shell to remove the desk.
   If you start an agent in the shell, you can switch between its chat and terminal. When the agent exits back to the shell,
   the desk becomes an office terminal again.
 - **Inbox**: permission asks first, then agents that finished while you weren't looking (follows Herdr's "seen").
+- **Mods**: a mod is a folder you drop into `~/.config/shinazabu/mods/`. It can put a small model (a fax, say) in
+  the office's near corner or the meeting room, open a panel beside the conversations, add entries to the inbox and send
+  notifications. Settings → Mods turns them on (after a consent step), gives them an area and shows their status; the
+  reception computer lists the mods that have no area. How to write one: [docs/mods.md](docs/mods.md). Ready-made mods
+  are in `examples/mods/`: [Google Chat](examples/mods/google-chat/README.md) (your own chats in the inbox, read and
+  reply in a panel; setup in its README) and `hello-fax`, the minimal sample.
 - **Toolbar**: ＋ New floor (add an ssh machine with `hc machine add`), Spaces (per space: look at it, Hire, Manage,
   Ports on a remote space, Close; Manage lists the space's agents and terminals — click one to open its drawer,
   Dismiss / Close ends it after a second click, or a 1.5 s hold when it is busy), Ports (remote port forwarding for
@@ -77,10 +84,12 @@ Cmd is Ctrl off the Mac, except Cmd+W, Cmd+O and Cmd+arrow keys, which are Alt+W
 | Cmd+W (Alt+W off the Mac) | Closes what is on top: an open form, then the quick radial, then the active drawer (a terminal drawer only hides; its shell keeps running). Never closes the window; on the Mac Cmd+Shift+W and Cmd+Q do, elsewhere the window's × or Alt+F4. |
 | Cmd+O (Alt+O off the Mac) | Opens the New space form for the floor you are on, as the dock's button does; also from inside a terminal. |
 | F11 | Full screen on / off, like the toolbar's ⛶ (on the Mac the system's Ctrl+Cmd+F works too). |
-| Shift+Esc | Folds every open drawer into a strip, also from inside a terminal (where Esc is the shell's); none closes. A click on a strip (or Cmd+← / Cmd+→) opens that one again. |
-| Cmd+← / Cmd+→ (Alt+← / Alt+→ off the Mac) | The drawer to the left / right becomes active; with no drawer focused (after a click outside them), → goes to the leftmost and ← to the rightmost. On the Mac, in a text field it first moves the caret to the line's start / end. |
-| Cmd+↑ / Cmd+↓ (Alt+↑ / Alt+↓ off the Mac) | Turns the active agent's drawer over, chat ⇄ terminal, as its switch button does. The first press switches views, preserving the draft’s caret or selection. |
-| Esc | Goes back one step: in the quick radial from Find or Dismiss to the first ring, then closes it; otherwise closes the open form or list, or else folds the active drawer into a strip and moves the focus to the open drawer on its left (on its right from the leftmost; none left: the focus leaves the drawers). Cmd+W closes it. While an input method is composing, Esc cancels the candidate instead. |
+| Shift+Cmd+↓ (Shift+Alt+↓ off the Mac) | Folds every open drawer into a strip, also from inside a terminal (where Esc is the shell's); none closes. A click on a strip opens it again; Cmd+← / Cmd+→ can enter strips with reminders. |
+| Cmd+← / Cmd+→ (Alt+← / Alt+→ off the Mac) | The eligible drawer to the left / right becomes active, skipping manually folded drawers without reminders; with no drawer focused (after a click outside them), → goes to the leftmost and ← to the rightmost. On the Mac, in a text field it first moves the caret to the start / end of the whole text; the next press switches. |
+| Shift+Cmd+← / → (Shift+Alt off the Mac) | Moves the active drawer left / right. On the Mac, in a text field it first selects to the line's start / end; it moves once the caret sits at that end of the field with nothing selected. |
+| Cmd+↑ (Alt+↑ off the Mac) | Turns the active agent's drawer over, chat ⇄ terminal, as its switch button does. The first press switches views, preserving the draft’s caret or selection. |
+| Cmd+↓ (Alt+↓ off the Mac) | Folds the active drawer into a strip and focuses the drawer on its left that has not been manually folded (on its right from the leftmost; none left: the focus leaves the drawers). Cmd+W closes it. |
+| Esc | Goes back one step in the quick radial, or dismisses an open form or list. While an input method is composing, Esc cancels the candidate. |
 | Enter | Sends the message. Shift+Enter (or Alt+Enter) is a new line. In a form, Enter submits (Cmd+Enter in a multi-line field). |
 | ↑ / ↓, Tab | In a folder field: move through the suggestions; Tab completes. |
 | F1 | Debug overlay. |
@@ -90,6 +99,7 @@ Cmd is Ctrl off the Mac, except Cmd+W, Cmd+O and Cmd+arrow keys, which are Alt+W
 | Drag | Turn the camera. |
 | Right-drag (or Cmd/Ctrl/Shift+drag) | Pan. |
 | Scroll | Zoom. |
+| Click a mod's model, or the reception computer | A mod's model opens its panel. The reception computer opens a ring of the mods that have no area, plus Manage (Settings → Mods). |
 | Click a person or their monitor | Open their drawer (and call them back to their desk). |
 | Click a space's sign | The radial menu offers Hire, Dismiss and Close. Click its center to find an agent or terminal. Hover to locate them, then click to open their drawer. Closing and dismissing need a second click, and a second click within 1.5 s is ignored. An agent that is working (or waiting for approval) or a terminal still running a program says so, and after those 1.5 s is dismissed only by holding its slice (or Manage's button) for another 1.5 s. |
 | Drop files on a chat or terminal | Puts their paths into the message or the terminal prompt. |
@@ -130,6 +140,18 @@ Settings live in `~/.config/shinazabu/config.json`. Set `SHINAZABU_CONFIG_DIR` t
 - Notifications: shown by the app itself (Electron), so a click brings the window forward and opens that person. A
   backend run without the app uses `notify-send` (libnotify); without it there are none, silently.
 - Sounds: `paplay`, playing freedesktop's `complete.oga` (done) and `dialog-warning.oga` (needs you).
+
+## Codex terminals on local and SSH machines
+
+New space and Hire use herdr-core's terminal.run for both local and SSH rooms.
+Each new or resumed Codex terminal starts its own App Server on the target machine.
+No launcher installation is required there. The terminal connects through a Unix socket under
+`~/.cache/shinazabu/codex/pane.XXXXXXXX/`. The server exits with its terminal.
+Compatible local clients such as PSV Agent Remote can connect to these sockets
+to read and control sessions. No TCP listener is opened.
+
+If the server cannot start, Office falls back to `codex --no-daemon`. To use standalone Codex for all rooms,
+start the Office backend with `SHINAZABU_CODEX_SERVER=0`.
 
 ## Known limits
 

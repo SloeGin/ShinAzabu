@@ -40,7 +40,7 @@ export class Posts {
   /** Call with every new world state: records transitions (the first look records nothing, like the feed). */
   observe(state) {
     const people = state?.people ?? [];
-    const now = new Map(people.map((p) => [p.address, { state: p.state, turn: Number(p.turn) || 0 }]));
+    const now = new Map(people.map((p) => [p.address, { state: p.state, turn: Number(p.turn) || 0, since: p.since ?? null }]));
     const first = !this.prev, t = this.now();
     this.prev = now;
     // an agent can drop out for a moment (its status blinked off): its posts and last state stay; only one gone for a
@@ -56,7 +56,8 @@ export class Posts {
       const was = w.state, turn = Number(p.turn) || 0;
       // an agent that only reports done (Codex, no "working" for a turn typed in its terminal) stays done while nobody
       // looks at it; its turn counter going up is the next finished turn
-      const nextTurn = p.state === "done" && was === "done" && turn > w.turn;
+      // one whose subagents still run (background) wakes up and ends another turn with the same counter: its end moved
+      const nextTurn = p.state === "done" && was === "done" && (turn > w.turn || (!!p.background && (p.since ?? null) !== w.since));
       if (was === p.state && !nextTurn) continue;
       if (p.state === "blocked") this.#later(ASK_WAIT_MS, () => this.#addAsk(p.address, p.since));
       else if (p.state === "done" || (was === "working" && p.state === "idle")) this.#later(SETTLE_MS, () => this.#addReply(p.address, "done", p.since, turn));
@@ -174,8 +175,34 @@ export class Posts {
       if (top?.kind === kind && top.markdown === md &&
           (r?.at != null ? top.at === r.at : source === "screen" || top.turn === turn)) return;
     }
+    if (app === "claude-code" && source === "transcript" && !seeded) await this.#addMissed(address);
     if (prompt) this.addPrompt(address, prompt, { source: "transcript", seeded });
     this.#push(address, { kind, markdown: md.trim() ? md : t("完成了。"), source, since, turn, ...(r?.at != null ? { at: r.at } : {}), ...(seeded ? { seeded } : {}) });
+  }
+  /**
+   * The state is looked at every few seconds, and a finished subagent wakes its agent at once: a turn can end and the
+   * next begin in between. The transcript's turns after the last recorded answer, but its newest (recorded by the
+   * caller), are put in their place.
+   */
+  async #addMissed(address) {
+    const prev = (this.byAddr.get(address) ?? []).find((x) => x.kind === "done");
+    if (prev?.since == null || !this.fetchHistory) return;
+    let r;
+    try { r = await this.fetchHistory(address, this.limit); } catch { return; }
+    const known = this.session.get(address);
+    if (!Array.isArray(r?.turns) || (known && r.session && r.session !== known)) return;
+    const list = [...(this.byAddr.get(address) ?? [])];
+    const put = (post) => {
+      if (list.some((x) => x.kind === post.kind && x.markdown === post.markdown)) return;
+      const i = list.findIndex((x) => x.at <= post.at);
+      list.splice(i < 0 ? list.length : i, 0, { id: `${address}#${++this.seq}`, source: "transcript", since: null, ...post });
+    };
+    for (const tn of [...r.turns].reverse()) {
+      if (tn.last || tn.at == null || tn.at <= prev.since) continue;
+      if (tn.prompt) put({ at: tn.promptAt ?? tn.at, kind: "prompt", text: tn.prompt, markdown: tn.prompt });
+      put({ at: tn.at, kind: "done", markdown: tn.reply, turn: null });
+    }
+    this.byAddr.set(address, list);   // the caller's push trims it and tells the panel
   }
   /** The person said something to this agent (sent from the office, or found in its transcript). */
   addPrompt(address, text, { source = "office", seeded = false } = {}) {

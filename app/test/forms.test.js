@@ -765,15 +765,288 @@ test("settings: a Shortcuts tab lists the keys with this platform's modifier, an
   const keysOf = (list) => list.keys.map((r) => r.keys);
   assert.ok(keysOf(mac).includes("⌘W") && keysOf(mac).includes("⌘← / ⌘→"));
   assert.ok(keysOf(pc).includes("Alt+W") && keysOf(pc).includes("Alt+O") && !keysOf(pc).includes("Ctrl+W") && keysOf(pc).includes("Alt+← / Alt+→"));
-  for (const k of ["Esc", "Shift+Esc", "F11", "F1"]) assert.ok(keysOf(mac).includes(k), k);
+  for (const k of ["Esc", "Shift+⌘↓", "⌘↑", "⌘↓", "F11", "F1"]) assert.ok(keysOf(mac).includes(k), k);
   assert.ok(mac.mouse.length >= 5 && mac.mouse.every((r) => r.keys && r.what));
   const form = new SettingsForm({ host, request: async () => ({}) });
-  assert.deepEqual([...form.tabs.keys()], ["general", "agent", "keys"]);
+  assert.deepEqual([...form.tabs.keys()], ["general", "agent", "keys", "mods"]);
   assert.equal(form.tabs.get("agent").textContent, "Agent");
   form.tabs.get("keys").click();
   const pane = form.panes.get("keys");
   assert.equal(pane.hidden, false);
   assert.equal(form.panes.get("general").hidden, true);
   assert.ok(pane.querySelectorAll("kbd").length >= mac.keys.length);
-  assert.match(pane.textContent, /Shift\+Esc/);
+  assert.match(pane.textContent, /Shift\+(?:⌘|Alt\+)↓/);
+  assert.ok(keysOf(pc).includes("Shift+Alt+↓"));
+});
+
+// ---- Settings → Mods: a live tab (mod_set at once, never through settings_set) ----
+const modFixture = () => [
+  { id: "hello-fax", name: "Hello <b>Fax</b>", version: "1.0.0", icon: "icon.png", panel: "panel/index.html", area: null, glass: null,
+    manifestArea: { model: "area.glb" }, enabled: false, consented: false, status: "stopped", reason: null,
+    log: ["l1", "l2", "l3", "l4", "l5", "l6", "l7"], unread: 0, state: "idle", entries: [] },
+  { id: "broken", name: "broken", version: "", icon: null, panel: null, area: null, glass: null, manifestArea: null,
+    enabled: false, consented: false, status: "invalid", reason: "mod.json: name is missing", log: [], unread: 0, state: "idle", entries: [] },
+  { id: "ticker", name: "Ticker", version: "0.2.0", icon: null, panel: null, area: null, glass: null, manifestArea: null,
+    enabled: true, consented: true, status: "failed", reason: null, log: ["crashed"], unread: 0, state: "idle", entries: [] },
+];
+async function modsForm({ mods = modFixture(), results = new Map(), handlers = {} } = {}) {
+  const { host } = dom();
+  const { SettingsForm } = await import("../renderer/ui/settings.js");
+  const ref = { mods, results };
+  const rec = recorder(handlers);
+  const form = new SettingsForm({ host, request: rec.request, mods: () => ref.mods, areaResults: () => ref.results });
+  await form.open();
+  form.showTab("mods");
+  const row = (id) => form.panes.get("mods").querySelector(`.mod-row[data-id="${id}"]`);
+  return { form, ref, rec, row };
+}
+
+test("settings mods tab: lists mods with status and reason", async () => {
+  const results = new Map([["hello-fax", { error: "模型太高" }], ["ticker", { error: "stale" }], ["gone", { error: "gone too" }]]);
+  const { form, row } = await modsForm({ results });
+  assert.deepEqual([...form.tabs.keys()], ["general", "agent", "keys", "mods"]);
+  assert.equal(form.panes.get("mods").hidden, false);
+  assert.deepEqual([...form.panes.get("mods").querySelectorAll(".mod-row")].map((r) => r.dataset.id), ["hello-fax", "broken", "ticker"]);
+  const fax = row("hello-fax");
+  assert.equal(fax.querySelector(".mod-name").textContent, "Hello <b>Fax</b>", "world strings as text");
+  assert.equal(fax.querySelector(".mod-name b"), null);
+  assert.equal(fax.querySelector(".mod-version").textContent, "1.0.0");
+  assert.equal(fax.querySelector("img.mod-icon").getAttribute("src"), "shinazabu-mod://hello-fax/icon.png");
+  assert.equal(fax.querySelector(".mod-status").textContent, "已停止");
+  assert.deepEqual([...fax.querySelectorAll(".mod-log li")].map((l) => l.textContent), ["l3", "l4", "l5", "l6", "l7"], "the last 5 log lines");
+  assert.match(fax.querySelector(".mod-error").textContent, /模型太高/, "the area model's load error");
+  const broken = row("broken");
+  assert.equal(broken.querySelector(".mod-status").textContent, "无效");
+  assert.equal(broken.querySelector(".mod-reason").textContent, "mod.json: name is missing");
+  assert.equal(broken.querySelector("img.mod-icon"), null);
+  assert.equal(broken.querySelector(".mod-enable").disabled, true, "an invalid mod cannot be enabled");
+  assert.equal(row("ticker").querySelector(".mod-status").textContent, "失败");
+  assert.equal(row("ticker").querySelector(".mod-enable").checked, true);
+  assert.equal(row("ticker").querySelector(".mod-error").hidden, true, "a result for a mod without an area model is stale");
+  assert.equal(row("ticker").querySelector(".mod-error").textContent, "");
+  assert.doesNotMatch(form.panes.get("mods").textContent, /gone too/, "results of mods no longer in the world are not shown");
+});
+
+test("settings mods tab: empty state points to the mods folder and docs/mods.md", async () => {
+  const { form } = await modsForm({ mods: [] });
+  const pane = form.panes.get("mods");
+  assert.equal(pane.querySelectorAll(".mod-row").length, 0);
+  assert.match(pane.querySelector(".mods-empty").textContent, /~\/\.config\/shinazabu\/mods.*docs\/mods\.md/);
+});
+
+test("settings mods tab: first enable asks consent, then sends consent:true; later enables do not ask", async () => {
+  const { form, ref, rec, row } = await modsForm();
+  const box = () => row("hello-fax").querySelector(".mod-enable");
+  const consent = () => row("hello-fax").querySelector(".mod-consent");
+  box().click();
+  assert.deepEqual(rec.ops("mod_set"), [], "nothing is sent before consent");
+  assert.ok(consent(), "the consent text is shown inline");
+  assert.match(consent().textContent, /它自己的文件夹、网络（TCP/);
+  assert.match(consent().textContent, /本机套接字.*模组进程里的一道检查.*不是系统沙箱/, "says plainly what keeps local sockets out");
+  assert.equal(box().checked, false);
+  consent().querySelector(".mod-consent-cancel").click();
+  assert.equal(consent(), null);
+  assert.deepEqual(rec.ops("mod_set"), []);
+  box().click();
+  consent().querySelector(".mod-consent-ok").click();
+  await tick();
+  assert.deepEqual(rec.ops("mod_set"), [{ id: "hello-fax", enabled: true, consent: true }]);
+  // the world now says consented; turned off and on again: no question
+  ref.mods = ref.mods.map((m) => (m.id === "hello-fax" ? { ...m, consented: true, enabled: true, status: "running" } : m));
+  form.update();
+  assert.equal(consent(), null);
+  assert.equal(box().checked, true);
+  box().click();
+  await tick();
+  ref.mods = ref.mods.map((m) => (m.id === "hello-fax" ? { ...m, enabled: false, status: "stopped" } : m));
+  form.update();
+  box().click();
+  await tick();
+  assert.equal(consent(), null);
+  assert.deepEqual(rec.ops("mod_set").slice(1), [{ id: "hello-fax", enabled: false }, { id: "hello-fax", enabled: true }]);
+});
+
+test("settings mods tab: area select offers only fitting areas; a mod with no model gets none", async () => {
+  const results = new Map([["hello-fax", { fits: ["meeting"] }]]);
+  const { form, ref, row } = await modsForm({ results });
+  const opts = () => [...row("hello-fax").querySelectorAll("select.mod-area option")].map((o) => o.value);
+  assert.deepEqual(opts(), ["", "meeting"]);
+  assert.equal(row("ticker").querySelector("select.mod-area"), null);
+  assert.equal(row("broken").querySelector("select.mod-area"), null);
+  ref.results = new Map([["hello-fax", { fits: ["near", "meeting"] }]]);
+  form.update();
+  assert.deepEqual(opts(), ["", "near", "meeting"]);
+  ref.results = new Map([["hello-fax", { error: "too tall" }]]);
+  form.update();
+  assert.deepEqual(opts(), [""], "a model that failed to load fits nowhere");
+  // the office loads a model only once it has an area: not measured yet, both areas are offered (with a hint)
+  ref.results = new Map();
+  form.update();
+  assert.deepEqual(opts(), ["", "near", "meeting"]);
+  assert.ok(row("hello-fax").querySelector(".mod-area-hint"));
+  // measured and placed where it does not fit: the select still shows where it is
+  ref.mods = ref.mods.map((m) => (m.id === "hello-fax" ? { ...m, area: "near" } : m));
+  ref.results = new Map([["hello-fax", { fits: ["meeting"] }]]);
+  form.update();
+  assert.deepEqual(opts(), ["", "near", "meeting"]);
+  assert.equal(row("hello-fax").querySelector("select.mod-area").value, "near");
+  assert.match(row("hello-fax").querySelector("select.mod-area option[value=near]").textContent, /放不下/);
+});
+
+test("settings mods tab: choosing the meeting room sends mod_set {id, area:\"meeting\"}; None sends null; Save never carries mods", async () => {
+  const results = new Map([["hello-fax", { fits: ["near", "meeting"] }]]);
+  const { form, ref, rec, row } = await modsForm({ results });
+  const sel = () => row("hello-fax").querySelector("select.mod-area");
+  sel().value = "meeting";
+  sel().dispatchEvent(new globalThis.document.defaultView.Event("change"));
+  await tick();
+  assert.deepEqual(rec.ops("mod_set"), [{ id: "hello-fax", area: "meeting" }]);
+  ref.mods = ref.mods.map((m) => (m.id === "hello-fax" ? { ...m, area: "meeting" } : m));
+  form.update();
+  assert.equal(sel().value, "meeting");
+  sel().value = "";
+  sel().dispatchEvent(new globalThis.document.defaultView.Event("change"));
+  await tick();
+  assert.deepEqual(rec.ops("mod_set")[1], { id: "hello-fax", area: null });
+  // the form's Save is settings only
+  assert.equal("mods" in formValues({ mods: { enabled: { x: true } } }), false);
+  await form.submit();
+  const set = rec.ops("settings_set");
+  assert.equal(set.length, 1);
+  assert.deepEqual(Object.keys(set[0]), ["settings"]);
+  assert.equal("mods" in set[0].settings, false);
+});
+
+test("settings mods tab: Open mods folder / Rescan send their ops", async () => {
+  const { form, rec } = await modsForm();
+  form.openFolderBtn.click();
+  form.rescanBtn.click();
+  await tick();
+  assert.deepEqual(rec.calls.filter((c) => c[0].startsWith("mod_")).map((c) => c[0]), ["mod_open_folder", "mod_rescan"]);
+});
+
+test("settings mods tab: a refused mod_set shows its error in the tab", async () => {
+  const { form, rec, row } = await modsForm({ mods: modFixture().map((m) => ({ ...m, consented: true })), handlers: { mod_set: () => Promise.reject(new Error("nope")) } });
+  row("hello-fax").querySelector(".mod-enable").click();
+  await tick(); await tick();
+  assert.deepEqual(rec.ops("mod_set"), [{ id: "hello-fax", enabled: true }]);
+  assert.match(form.modsNote.textContent, /nope/);
+  assert.equal(row("hello-fax").querySelector(".mod-enable").checked, false, "the switch goes back to what the world says");
+});
+
+test("settings: 中文 strings exist for every new key (every t() key in settings.js has an English text)", async () => {
+  const fs = await import("node:fs");
+  const { EN } = await import("../renderer/i18n-en.js");
+  const src = fs.readFileSync(new URL("../renderer/ui/settings.js", import.meta.url), "utf8");
+  const keys = [...src.matchAll(/\bt\("((?:[^"\\]|\\.)*)"/g)].map((m) => JSON.parse(`"${m[1]}"`));
+  assert.ok(keys.length > 70);
+  assert.deepEqual(keys.filter((k) => !Object.hasOwn(EN, k)), []);
+  for (const k of ["打开模组文件夹", "重新扫描", "运行中", "已停止", "失败", "无效"]) assert.ok(keys.includes(k), k);
+});
+
+test("settings mods tab: a log line or status change from another mod updates its text in place; a focused select stays", async () => {
+  const results = new Map([["hello-fax", { fits: ["near", "meeting"] }]]);
+  const { form, ref, rec, row } = await modsForm({ results });
+  const pane = form.panes.get("mods");
+  const sel = row("hello-fax").querySelector("select.mod-area");
+  const box = row("hello-fax").querySelector(".mod-enable");
+  const faxRow = row("hello-fax");
+  sel.focus();
+  assert.equal(globalThis.document.activeElement, sel);
+  ref.mods = ref.mods.map((m) => (m.id === "ticker" ? { ...m, status: "running", log: [...m.log, "new line"] } : m.id === "hello-fax" ? { ...m, log: [...m.log, "l8"] } : m));
+  form.update();
+  assert.equal(row("hello-fax"), faxRow, "the row is the same element");
+  assert.ok(sel.isConnected, "the select is still attached");
+  assert.equal(row("hello-fax").querySelector("select.mod-area"), sel);
+  assert.equal(row("hello-fax").querySelector(".mod-enable"), box);
+  assert.equal(globalThis.document.activeElement, sel);
+  assert.deepEqual([...row("ticker").querySelectorAll(".mod-log li")].map((l) => l.textContent), ["crashed", "new line"]);
+  assert.equal(row("ticker").querySelector(".mod-status").textContent, "运行中");
+  assert.deepEqual([...faxRow.querySelectorAll(".mod-log li")].map((l) => l.textContent), ["l4", "l5", "l6", "l7", "l8"]);
+  // the control just used keeps its focus through the op (not rebuilt while it runs or after it)
+  sel.value = "meeting";
+  sel.dispatchEvent(new globalThis.document.defaultView.Event("change"));
+  await tick();
+  assert.deepEqual(rec.ops("mod_set"), [{ id: "hello-fax", area: "meeting" }]);
+  assert.ok(sel.isConnected);
+  assert.equal(globalThis.document.activeElement, sel);
+  // the set of mods changes: a row is added and one removed, the others stay
+  ref.mods = [...ref.mods.filter((m) => m.id !== "broken"), { ...modFixture()[2], id: "zeta", name: "Zeta" }];
+  form.update();
+  assert.deepEqual([...pane.querySelectorAll(".mod-row")].map((r) => r.dataset.id), ["hello-fax", "ticker", "zeta"]);
+  assert.equal(row("hello-fax"), faxRow);
+  assert.equal(globalThis.document.activeElement, sel);
+  ref.mods = [];
+  form.update();
+  assert.equal(pane.querySelectorAll(".mod-row").length, 0);
+  assert.ok(pane.querySelector(".mods-empty"));
+});
+
+// ---- mods in the fake world: the hello-fax sample without a process (fake ops answer every mod_* op)
+test("demo world: hello-fax is enabled in the near plot with unread entries; withManifests fills manifestArea from mod.json", async () => {
+  const { withManifests } = await import("../renderer/fakeworld.js");
+  const w = demoWorld();
+  const m = w.mods.find((x) => x.id === "hello-fax");
+  assert.ok(m);
+  assert.equal(m.enabled, true); assert.equal(m.consented, true); assert.equal(m.area, "near"); assert.equal(m.status, "running");
+  assert.equal(m.panel, "panel/index.html"); assert.equal(m.icon, "icon.svg");
+  assert.ok(m.entries.length > 0);
+  assert.equal(m.unread, m.entries.length); assert.equal(m.state, "unread");
+  assert.equal(m.manifestArea, null, "filled once mod.json is fetched");
+  const { readFile } = await import("node:fs/promises");
+  const manifest = JSON.parse(await readFile(new URL("../../examples/mods/hello-fax/mod.json", import.meta.url), "utf8"));
+  const w2 = withManifests(w, { "hello-fax": manifest, nobody: manifest });
+  const a = w2.mods.find((x) => x.id === "hello-fax").manifestArea;
+  assert.deepEqual(a, { model: "area.glb", entry: "Fax", glass: true, states: manifest.area.states, events: manifest.area.events, bindings: manifest.area.bindings });
+  assert.equal(w.mods[0].manifestArea, null, "the world is not changed in place");
+  assert.equal(withManifests(w, {}).mods[0].manifestArea, null);
+});
+
+test("fake mod ops: mod_set moves the area / disables, the others answer null, an unknown mod is refused", async () => {
+  let w = demoWorld();
+  const ops = fakeOps(() => w, () => {}, { setWorld: (x) => { w = x; } });
+  const fax = () => w.mods.find((x) => x.id === "hello-fax");
+  await ops("mod_set", { id: "hello-fax", area: "meeting" });
+  assert.equal(fax().area, "meeting");
+  await ops("mod_set", { id: "hello-fax", area: null });
+  assert.equal(fax().area, null);
+  await ops("mod_set", { id: "hello-fax", enabled: false });
+  assert.equal(fax().enabled, false);
+  await ops("mod_set", { id: "hello-fax", enabled: true, consent: true });
+  assert.equal(fax().enabled, true);
+  for (const [op, args] of [["mod_rescan", {}], ["mod_open_folder", {}], ["mod_panel_open", { id: "hello-fax", entryId: "x" }], ["mod_panel_close", { id: "hello-fax" }], ["mod_panel_face", { id: "hello-fax", face: "a", index: 0 }], ["mod_panel_visible", { id: "hello-fax", visible: true }], ["mod_inbox_pick", { id: "hello-fax", entryId: "x" }]])
+    assert.equal(await ops(op, args), null, op);
+  await assert.rejects(ops("mod_set", { id: "nobody", enabled: true }), /unknown mod/);
+  await assert.rejects(ops("mod_panel_send", { id: "nobody", msg: {} }), /unknown mod/);
+});
+
+test("fake mod ops: the panel's ready gets the list; readAll clears entries, unread 0, state idle", async () => {
+  let w = demoWorld();
+  const posted = [];
+  const ops = fakeOps(() => w, () => {}, { setWorld: (x) => { w = x; }, modPanel: (id, msg) => posted.push([id, msg]) });
+  const fax = () => w.mods.find((x) => x.id === "hello-fax");
+  const entries = fax().entries;
+  assert.equal(await ops("mod_panel_send", { id: "hello-fax", msg: { type: "ready" } }), null);
+  assert.deepEqual(posted, [["hello-fax", { type: "messages", entries }]]);
+  await ops("mod_panel_send", { id: "hello-fax", msg: { type: "readAll" } });
+  assert.deepEqual([fax().entries, fax().unread, fax().state], [[], 0, "idle"]);
+  assert.deepEqual(posted.at(-1), ["hello-fax", { type: "messages", entries: [] }]);
+});
+
+test("fake mod timer: adds an entry (idle → state unread, then newMessage each time), posts the list to the panel; stop() ends it", async () => {
+  let w = demoWorld();
+  w = { ...w, mods: w.mods.map((m) => ({ ...m, entries: [], unread: 0, state: "idle" })) };
+  const events = [], posted = [];
+  const ops = fakeOps(() => w, () => {}, { setWorld: (x) => { w = x; }, modEvent: (id, e) => events.push([id, e]), modPanel: (id, msg) => posted.push([id, msg]), modEvery: 20 });
+  await new Promise((r) => setTimeout(r, 55));
+  ops.stop();
+  const fax = w.mods.find((x) => x.id === "hello-fax");
+  const n = fax.entries.length;
+  assert.ok(n >= 2, `entries ${n}`);
+  assert.equal(fax.unread, n); assert.equal(fax.state, "unread");
+  assert.ok(fax.entries[0].at >= fax.entries[1].at, "newest first");
+  assert.equal(events.length, n - 1, "the first entry plays print through the unread state's enter"); assert.ok(events.every((e) => e[0] === "hello-fax" && e[1] === "newMessage"));
+  assert.deepEqual(posted.at(-1), ["hello-fax", { type: "messages", entries: fax.entries }]);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(w.mods[0].entries.length, n, "stopped");
 });

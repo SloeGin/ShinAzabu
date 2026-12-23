@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Google Chat</title>
+  <link rel="stylesheet" href="panel.css">
+  <script type="module" src="panel.js"></script>
+</head>
+<body>
+  <div id="status" class="status" hidden>
+    <p id="statusText"></p>
+    <button id="signIn" class="btn primary" type="button" hidden></button>
+  </div>
+
+  <section id="list" class="face" hidden>
+    <div class="search-row"><input id="search" type="search" autocomplete="off" spellcheck="false"></div>
+    <div id="convs"></div>
+    <p id="noConvs" class="quiet" hidden></p>
+    <footer class="list-foot"><button id="signOut" class="link" type="button"></button></footer>
+  </section>
+
+  <section id="chat" class="face" hidden>
+    <div class="title-row">
+      <button id="back" class="back" type="button">‹</button>
+      <h1 id="convName"></h1>
+      <button id="mute" class="mute" type="button" hidden></button>
+    </div>
+    <div id="scroll" class="scroll">
+      <button id="earlier" class="btn earlier" type="button" hidden></button>
+      <p id="convNote" class="quiet" hidden></p>
+      <ol id="msgs"></ol>
+    </div>
+    <button id="newReplies" class="new-replies" type="button" hidden></button>
+    <div id="composer" class="composer">
+      <div class="row">
+        <textarea id="text" rows="1"></textarea>
+        <button id="send" class="btn primary" type="button"></button>
+      </div>
+      <p id="sendNote" class="note"></p>
+    </div>
+  </section>
+
+  <div id="viewer" class="viewer" tabindex="-1" role="dialog" hidden></div>
+  <div id="picker" class="picker" hidden>
+    <input id="pickerSearch" type="search" autocomplete="off" spellcheck="false">
+    <div id="pickerGrid" class="grid"></div>
+  </div>
+</body>
+</html>

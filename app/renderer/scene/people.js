@@ -285,9 +285,12 @@ const put = (a, o, x, y, z, w) => { a[o] = x; a[o + 1] = y; a[o + 2] = z; if (w 
 
 /**
  * ctx: { scene, weather? } (office ctx). opts: { camera, canvas? (picking), getFloor? () → office floor (elevator
- * doors), bodies: makeBodies(...) result, onClick?(address), dom?: false to skip pointer listeners }.
+ * doors), bodies: makeBodies(...) result, onClick?(address), dom?: false to skip pointer listeners,
+ * pickExtra?(ray) → { address, distance }, pickSign?(ray) → { room, distance },
+ * pickThing?(ray) → { thing, distance } (a mod's entry object "mod:<id>", the reception computer "reception"),
+ * onThingHover?(thing | null) when the thing under the pointer changes }.
  */
-export function createPeople(ctx, { camera, canvas = null, getFloor = () => null, bodies, onClick = null, pickExtra = null, pickSign = null, wander: wanderOn = true } = {}) {
+export function createPeople(ctx, { camera, canvas = null, getFloor = () => null, bodies, onClick = null, pickExtra = null, pickSign = null, pickThing = null, onThingHover = null, wander: wanderOn = true } = {}) {
   const T = R();
   if (!bodies?.length) throw new Error("createPeople: no character bodies");
   const group = new T.Group(); group.name = "office-people";
@@ -663,7 +666,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     }
     if (pickAt) {
       const h = target(pickAt[0], pickAt[1]);
-      pickAt = null; setHover(h?.address ?? null, !!h?.room);   // a space's sign is clickable too (its quick radial)
+      pickAt = null; setHover(h?.address ?? null, !!h?.room || !!h?.thing, h?.thing ?? null);   // a space's sign and a thing are clickable too
     }
   }
 
@@ -672,12 +675,13 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
   function pick(nx, ny) { return pickHit(nx, ny)?.address ?? null; }
   /** pickExtra / pickSign answers: { address | room, distance }; a bare id counts as behind every sticker. */
   const hitOf = (v, key) => (v == null ? null : typeof v === "object" ? (v[key] != null ? { [key]: v[key], distance: v.distance ?? Infinity } : null) : { [key]: v, distance: Infinity });
-  /** What a click at (nx, ny) lands on: the nearest to the camera of a sticker, someone's computer (pickExtra) and a
-   *  space's sign (pickSign) → { address } | { room } | null. */
+  /** What a click at (nx, ny) lands on: the nearest to the camera of a sticker, someone's computer (pickExtra), a
+   *  space's sign (pickSign) and a thing (pickThing: a mod's entry object, the reception computer)
+   *  → { address } | { room } | { thing } | null. */
   function target(nx, ny) {
     const p = pickHit(nx, ny);
     let best = p ? { address: p.address, distance: p.t } : null;
-    for (const h of [hitOf(pickExtra?.(ray), "address"), hitOf(pickSign?.(ray), "room")]) if (h && (!best || h.distance < best.distance)) best = h;
+    for (const h of [hitOf(pickExtra?.(ray), "address"), hitOf(pickSign?.(ray), "room"), hitOf(pickThing?.(ray), "thing")]) if (h && (!best || h.distance < best.distance)) best = h;
     return best;
   }
   /** { address, t } of the nearest sticker under (nx, ny) (t: distance along the ray), or null; leaves `ray` set. */
@@ -700,10 +704,12 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     }
     return best ? { address: best, t: bt } : null;
   }
-  function setHover(a, sign = false) {
+  let hoverThing = null;
+  function setHover(a, sign = false, thing = null) {
     hovered = a;
     const c = a || sign ? "pointer" : "";
     if (canvas && c !== cursor) { cursor = c; canvas.style.cursor = c; }
+    if (thing !== hoverThing) { hoverThing = thing; onThingHover?.(thing); }
   }
   const toNdc = (ev) => { const b = canvas.getBoundingClientRect(); return [((ev.clientX - b.left) / b.width) * 2 - 1, -((ev.clientY - b.top) / b.height) * 2 + 1]; };
   let down = null;
@@ -716,9 +722,10 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     if (moved > 5) return;                                       // an orbit drag, not a click
     const [x, y] = toNdc(ev), h = target(x, y);                  // whichever is nearest the camera: sticker, computer, sign
     if (h?.address) { api.emitClick(h.address); return; }
-    const room = h?.room ?? null;
-    if (room && typeof window !== "undefined" && window.dispatchEvent && typeof CustomEvent === "function") {
-      window.dispatchEvent(new CustomEvent("sign-click", { detail: { room, x: ev.clientX, y: ev.clientY } }));
+    const room = h?.room ?? null, thing = h?.thing ?? null;
+    if ((room || thing) && typeof window !== "undefined" && window.dispatchEvent && typeof CustomEvent === "function") {
+      if (room) window.dispatchEvent(new CustomEvent("sign-click", { detail: { room, x: ev.clientX, y: ev.clientY } }));
+      else window.dispatchEvent(new CustomEvent("thing-click", { detail: { thing, x: ev.clientX, y: ev.clientY } }));   // "mod:<id>" | "reception"
     }
   };
   if (canvas?.addEventListener) {

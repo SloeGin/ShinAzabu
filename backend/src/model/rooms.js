@@ -3,6 +3,9 @@ import os from "node:os";
 
 export const isEmbedded = (labels) => labels?.["shinazabu.embedded"] === "1";
 
+/** Started through the agent launcher (Herdr's or actions.js agentArgv): an agent, also before it reports a status. */
+const isAgentLaunch = (argv) => argv?.[0] === "sh" && argv[1] === "-c" && String(argv[3] ?? "").startsWith("exec ");
+
 const machineOf = (address) => {
   const i = address.indexOf("/");
   return i < 0 ? "" : address.slice(0, i);
@@ -29,8 +32,21 @@ const firstTerminal = (node) => {
   return null;
 };
 
-/** turnEnded: addresses of agents herdr-core calls working whose turn already ended (a background shell still runs). */
-export function roomsFrom({ docs = {}, terminals = [], machines = [], turnEnded = new Set() } = {}) {
+/** Label: the end (ms) of the last turn seen while the core still called the agent working (see roomsFrom). */
+export const SEEN_END = "shinazabu.seen_end";
+
+/** How many subagents of this terminal's agent are at work (the core keeps them in its records, by id). */
+export const runningAgents = (t) => Object.values(t?.records ?? {}).filter((r) => r?.state === "working").length;
+
+/**
+ * turnEnded: address → end (ms, 0 when unknown) of agents herdr-core calls working whose turn already ended (a
+ * background shell or a subagent still runs). The core's turn number goes up only once it stops calling them working,
+ * so whether such a turn was seen is told by its end (SEEN_END).
+ *
+ * Every shell in a space is an office terminal (embedded: a desk, a drawer, Manage), whoever opened it. Not yet: an
+ * agent still starting, and one that just lost its status (wasAgent: addresses), until services/leftover.js labels it.
+ */
+export function roomsFrom({ docs = {}, terminals = [], machines = [], turnEnded = new Map(), wasAgent = new Set() } = {}) {
   const online = (m) => !m || machines.some((x) => x.name === m && x.state === "connected");
   const rooms = [];
   const liveTerms = new Map(terminals.filter((t) => t.state === "live").map((t) => [t.address, t]));
@@ -84,19 +100,24 @@ export function roomsFrom({ docs = {}, terminals = [], machines = [], turnEnded 
     if (t.status && typeof t.status === "object") {
       const turn = Number(t.turn) || 0;
       const seenTurn = Number(t.labels?.["herdr.seen"]) || 0;
-      let state = t.status.state, background = null;
-      if (state === "working" && turnEnded.has(t.address)) { state = "done"; background = t.status.msg ?? null; }
-      if (state === "done" && seenTurn >= turn) state = "idle";
+      const end = t.status.state === "working" ? turnEnded.get(t.address) : undefined;
+      let state = t.status.state, background = null, seen = seenTurn >= turn;
+      if (end !== undefined) {
+        const n = runningAgents(t);
+        state = "done"; background = t.status.msg ?? (n ? `${n} agent${n > 1 ? "s" : ""} still running` : null);
+        if (end) seen = Number(t.labels?.[SEEN_END]) === end;
+      }
+      if (state === "done" && seen) state = "idle";
       const tn = tabName.get(tab) ?? "";
       const name = t.labels?.["herdr.display"] || t.labels?.display ||
         (tn && !/^\d+$/.test(tn) ? tn : "") || t.title || t.address;
       people.push({
         address: t.address, room, tab, name, app: t.status.app ?? null, state,
-        seenTurn, turn, since: t.status_ms ?? null, parent: parent ?? null,
+        seenTurn, turn, since: end || (t.status_ms ?? null), parent: parent ?? null,
         activity: null, title: t.title ?? "", background,
       });
     } else if (room) {
-      shells.push({ address: t.address, room, tab, title: t.title ?? "", embedded: isEmbedded(t.labels) });
+      shells.push({ address: t.address, room, tab, title: t.title ?? "", embedded: isEmbedded(t.labels) || !(wasAgent.has(t.address) || isAgentLaunch(t.argv)) });
     }
   }
   return { rooms, people, shells };

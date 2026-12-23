@@ -285,3 +285,220 @@ test("a wheel burst is one user gesture: start, a change per event, end after th
     cam.dispose();
   } finally { T.OrbitControls = saved; }
 });
+
+// ---------------------------------------------------------------- mod areas on the floors (modplots.js)
+
+async function modSetup() {
+  if (!globalThis.THREE) {
+    const code = await (await import("node:fs/promises")).readFile(new URL("../renderer/vendor/three/three.min.js", import.meta.url), "utf8");
+    new Function("window", "self", code + "\n;globalThis.THREE = THREE;").call(globalThis, undefined, undefined);
+  }
+  if (!globalThis.document) {
+    const grad = { addColorStop() {} };
+    const ctx = new Proxy({}, {
+      get: (t, k) => (k in t ? t[k] : k === "createLinearGradient" || k === "createRadialGradient" ? () => grad : () => {}),
+      set: (t, k, v) => { t[k] = v; return true; },
+    });
+    globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
+  }
+  const T = globalThis.THREE;
+  const { buildFloor } = await import("../renderer/scene/floor.js");
+  const { createModPlots, nearestThing } = await import("../renderer/scene/modplots.js");
+  const { AreaAnimator } = await import("../renderer/scene/modarea.js");
+  const { toon } = await import("../renderer/scene/style.js");
+  const scene = new T.Scene();
+  const floor = (center) => buildFloor({ scene, lights: new LightRegistry(), fader: new Fader(), weather: { name: "day", roofs: [] }, now: () => new Date(2026, 11, 4, 12) }, { w: 20, d: 20, center });
+  const AREA = { model: "area.glb", entry: "Printer", glass: true, states: { idle: { clip: "wait" }, busy: { clip: "work" } }, events: { ping: { play: "beep" } }, bindings: [{ count: "unread", show: ["Paper1", "Paper2"] }] };
+  /** A 0.8 m model: a base box and a Printer node holding its own box; two paper sheets for the unread binding. */
+  const model = () => {
+    const root = new T.Group();
+    const base = new T.Mesh(new T.BoxGeometry(1.2, 0.4, 0.8), toon(0x6c7a89)); base.position.y = 0.2; base.name = "Base";
+    const entry = new T.Group(); entry.name = "Printer"; entry.position.set(0.3, 0.4, 0);
+    const body = new T.Mesh(new T.BoxGeometry(0.4, 0.4, 0.4), toon(0xd8d2c6)); body.position.y = 0.2; entry.add(body);
+    const p1 = new T.Object3D(); p1.name = "Paper1"; const p2 = new T.Object3D(); p2.name = "Paper2";
+    root.add(base, entry, p1, p2);
+    return root;
+  };
+  const clip = (name) => new T.AnimationClip(name, 1, [new T.NumberKeyframeTrack("Base.position[x]", [0, 1], [0, 0.1])]);
+  const clips = ["wait", "work", "beep"].map(clip);
+  const loads = [], results = [];
+  let answer = (url, area) => { const root = model(); return { root, animator: new AreaAnimator(root, clips, area), fits: ["near", "meeting"] }; };
+  const load = async (url, area) => { loads.push(url); return answer(url, area); };
+  const plots = createModPlots({ load, onResult: (r) => results.push(r) });
+  const mod = (o = {}) => ({ id: "printer", name: "Printer", version: "1.0.0", icon: null, area: "near", glass: true, manifestArea: AREA, enabled: true, consented: true, status: "running", reason: null, log: [], unread: 0, state: "idle", entries: [], ...o });
+  const tall = (f) => { let hi = 0; f.group.getObjectByName("plot-near").traverse((o) => { if (o.isMesh && !o.userData.outline) { o.updateWorldMatrix(true, false); hi = Math.max(hi, new T.Box3().setFromObject(o).max.y); } }); return hi > 1; };
+  return { T, scene, floor, plots, mod, loads, results, tall, nearestThing, setAnswer: (f) => { answer = f; }, model, clips, AREA };
+}
+
+test("setMods puts the model in both floors' near plot and restores plants when the mod is disabled", async () => {
+  const { floor, plots, mod, loads, results, tall } = await modSetup();
+  const a = floor({ x: 0, z: 0 }), b = floor({ x: 40, z: 0 });
+  plots.attach(a); plots.attach(b);
+  assert.ok(tall(a) && tall(b), "default plants");
+  plots.setMods([mod()]);
+  await plots.settled();
+  plots.setMods([mod()]);                                  // the same world again: nothing reloads
+  await plots.settled();
+  assert.deepEqual(loads, ["shinazabu-mod://printer/area.glb"], "loaded once for both floors");
+  assert.deepEqual(results, [{ id: "printer", fits: ["near", "meeting"] }]);
+  const ga = a.areaGroup("near"), gb = b.areaGroup("near");
+  assert.ok(ga && gb && ga !== gb);
+  assert.equal(ga.children.length, 1); assert.equal(gb.children.length, 1);
+  const ma = ga.children[0].getObjectByName("Base"), mb = gb.children[0].getObjectByName("Base");
+  assert.notEqual(ma, mb, "a clone per floor");
+  assert.equal(ma.geometry, mb.geometry, "clones share geometry");
+  assert.ok(!tall(a) && !tall(b), "plants gone");
+  assert.equal(a.areaGroup("meeting"), null);
+  let freed = false; ma.geometry.addEventListener("dispose", () => { freed = true; });
+  plots.setMods([mod({ enabled: false })]);
+  assert.equal(a.areaGroup("near"), null); assert.equal(b.areaGroup("near"), null);
+  assert.ok(tall(a) && tall(b), "plants back");
+  assert.equal(freed, true, "the model is freed when no longer used");
+  // a floor rebuilt later (attach) gets the area again
+  plots.setMods([mod()]); await plots.settled();
+  const c = floor({ x: 80, z: 0 }); plots.attach(c);
+  assert.equal(c.areaGroup("near").children.length, 1);
+  assert.equal(loads.length, 2, "re-enabled: loaded again");
+  plots.detach(c); c.dispose();
+  plots.dispose(); a.dispose(); b.dispose();
+});
+
+test("a box-sized model fills either plot's mod box exactly; its front (+z) faces where people come from: the office (-z) on the near plot, the door (+z) in the meeting room", async () => {
+  const { T, floor, plots, mod, setAnswer, clips } = await modSetup();
+  const { AreaAnimator } = await import("../renderer/scene/modarea.js");
+  const { planFloor, modBox, MOD_BOX } = await import("../renderer/scene/floorplan.js");
+  const { toon } = await import("../renderer/scene/style.js");
+  // a model exactly the box's size (3.8 along its x, 3.0 along its front axis z), 1.0 high, its origin at the box centre
+  const big = () => {
+    const root = new T.Group();
+    const m = new T.Mesh(new T.BoxGeometry(MOD_BOX.dx1 - MOD_BOX.dx0, 1, MOD_BOX.dz1 - MOD_BOX.dz0), toon(0x6c7a89)); m.position.y = 0.5; m.name = "Printer";
+    root.add(m);
+    return root;
+  };
+  setAnswer((url, area) => { const root = big(); return { root, animator: new AreaAnimator(root, clips, area), fits: ["near", "meeting"] }; });
+  const center = { x: 3, z: -5 }, f = floor(center); plots.attach(f);
+  const P = planFloor(20, 20);
+  const worldBox = (which) => { const b = modBox(P.plots[which], which); return { x0: b.x0 + center.x, x1: b.x1 + center.x, z0: b.z0 + center.z, z1: b.z1 + center.z }; };
+  const fitsIn = (root, b) => {
+    root.updateWorldMatrix(true, true);
+    const bb = new T.Box3().setFromObject(root), e = 1e-6;
+    assert.ok(bb.min.x >= b.x0 - e && bb.max.x <= b.x1 + e && bb.min.z >= b.z0 - e && bb.max.z <= b.z1 + e, `${JSON.stringify([bb.min, bb.max])} vs ${JSON.stringify(b)}`);
+    return bb;
+  };
+  for (const which of ["near", "meeting"]) {
+    plots.setMods([mod({ area: which, version: `1.0.${which.length}` })]); await plots.settled();
+    const g = f.areaGroup(which), root = g.children[0];
+    assert.ok(Math.abs(g.rotation.y - (which === "near" ? Math.PI : 0)) < 1e-9, which);
+    const bb = fitsIn(root, worldBox(which));
+    assert.ok(Math.abs(bb.max.x - bb.min.x - 3.8) < 1e-6 && Math.abs(bb.max.z - bb.min.z - 3.0) < 1e-6, `${which}: filled edge to edge`);
+    const front = new T.Vector3(0, 0, 1).applyQuaternion(root.getWorldQuaternion(new T.Quaternion()));
+    assert.ok(which === "near" ? front.z < -0.999 : front.z > 0.999, `${which} front ${front.toArray()}`);
+  }
+  // the unread marker sits above the entry object
+  plots.setMods([mod({ area: "near", version: "1.0.4", unread: 3 })]); await plots.settled();
+  const root = f.areaGroup("near").children[0], sp = root.getObjectByProperty("isSprite", true);
+  root.updateWorldMatrix(true, true);
+  const eb = new T.Box3().setFromObject(root.getObjectByName("Printer")), sw = sp.getWorldPosition(new T.Vector3());
+  assert.ok(sw.y > eb.max.y && Math.abs(sw.x - (eb.min.x + eb.max.x) / 2) < 1e-6 && Math.abs(sw.z - (eb.min.z + eb.max.z) / 2) < 1e-6, "marker centred above the entry");
+  plots.dispose(); f.dispose();
+});
+
+test("a model that does not fit near is not placed there and reports fits", async () => {
+  const { floor, plots, mod, results, setAnswer, model, clips, tall } = await modSetup();
+  const { AreaAnimator } = await import("../renderer/scene/modarea.js");
+  setAnswer((url, area) => { const root = model(); return { root, animator: new AreaAnimator(root, clips, area), fits: ["meeting"] }; });
+  const f = floor({ x: 0, z: 0 }); plots.attach(f);
+  plots.setMods([mod()]); await plots.settled();
+  assert.equal(f.areaGroup("near"), null, "too tall for near");
+  assert.ok(tall(f));
+  assert.deepEqual(results, [{ id: "printer", fits: ["meeting"] }]);
+  plots.setMods([mod({ area: "meeting", glass: false })]); await plots.settled();
+  assert.equal(f.areaGroup("meeting").children.length, 1, "fits the meeting room");
+  assert.equal(results.length, 1, "same version: not reloaded");
+  plots.setMods([mod({ area: "meeting", status: "invalid" })]);
+  assert.equal(f.areaGroup("meeting"), null, "an invalid mod is never placed");
+  plots.dispose(); f.dispose();
+});
+
+test("a load error leaves the default content and reports the error", async () => {
+  const { floor, plots, mod, results, setAnswer, tall } = await modSetup();
+  setAnswer(() => ({ error: "model is taller than 2.6 m" }));
+  const f = floor({ x: 0, z: 0 }); plots.attach(f);
+  plots.setMods([mod()]); await plots.settled();
+  assert.equal(f.areaGroup("near"), null);
+  assert.ok(tall(f));
+  assert.deepEqual(results, [{ id: "printer", error: "model is taller than 2.6 m" }]);
+  setAnswer(() => { throw new Error("boom"); });
+  plots.setMods([mod({ version: "1.0.1" })]); await plots.settled();
+  assert.deepEqual(results[1], { id: "printer", error: "boom" }, "a new version loads again; a throw is an error too");
+  plots.dispose(); f.dispose();
+});
+
+test("unread marker appears at 1, shows 99+ over 99, hides at 0; state, events and unread drive the animator", async () => {
+  const { floor, plots, mod } = await modSetup();
+  const f = floor({ x: 0, z: 0 }); plots.attach(f);
+  plots.setMods([mod()]); await plots.settled();
+  assert.equal(plots.marker(f, "near"), null, "no marker at 0");
+  const root = f.areaGroup("near").children[0];
+  const shown = () => ["Paper1", "Paper2"].map((n) => root.getObjectByName(n).visible);
+  assert.deepEqual(shown(), [false, false], "a fresh placement at 0 unread hides the binding nodes (authored visible)");
+  plots.setMods([mod({ unread: 1 })]);
+  assert.deepEqual(plots.marker(f, "near"), { visible: true, text: "1" });
+  assert.deepEqual(shown(), [true, false], "setCount(unread)");
+  const sp = root.getObjectByProperty("isSprite", true);
+  root.updateWorldMatrix(true, true);
+  const top = new globalThis.THREE.Box3().setFromObject(root.getObjectByName("Printer")).max.y;
+  assert.ok(sp.getWorldPosition(new globalThis.THREE.Vector3()).y > top, "above the entry object");
+  plots.setMods([mod({ unread: 150 })]);
+  assert.deepEqual(plots.marker(f, "near"), { visible: true, text: "99+" });
+  plots.setMods([mod({ unread: 0 })]);
+  assert.deepEqual(plots.marker(f, "near"), { visible: false, text: "99+" });
+  assert.deepEqual(shown(), [false, false]);
+  const anim = plots.placement(f, "near").animator;
+  assert.equal(anim.state, "idle");
+  plots.setMods([mod({ state: "busy" })]);
+  assert.equal(anim.state, "busy");
+  plots.setMods([mod({ state: "busy", status: "stopped" })]);
+  assert.equal(anim.state, "idle", "a mod that is not running shows idle");
+  let ev = null; const orig = anim.trigger.bind(anim); anim.trigger = (e) => { ev = e; orig(e); };
+  plots.modEvent("printer", "ping"); plots.modEvent("other", "x");
+  assert.equal(ev, "ping");
+  // a fresh placement (another floor attached) at 2 unread shows exactly two sheets
+  plots.setMods([mod({ unread: 2 })]);
+  const g = floor({ x: 40, z: 0 }); plots.attach(g);
+  const r2 = g.areaGroup("near").children[0];
+  assert.deepEqual(["Paper1", "Paper2"].map((n) => r2.getObjectByName(n).visible), [true, true]);
+  assert.deepEqual(plots.marker(g, "near"), { visible: true, text: "2" });
+  plots.detach(g); g.dispose();
+  plots.update(0.1);
+  plots.dispose(); f.dispose();
+});
+
+test("the entry object is picked by ray and lit on hover; nearestThing picks the closest", async () => {
+  const { T, floor, plots, mod, nearestThing } = await modSetup();
+  const f = floor({ x: 0, z: 0 }); plots.attach(f);
+  plots.setMods([mod()]); await plots.settled();
+  const root = f.areaGroup("near").children[0];
+  root.updateWorldMatrix(true, true);
+  const body = root.getObjectByName("Printer").children[0], base = root.getObjectByName("Base");
+  const at = (o) => new T.Box3().setFromObject(o).getCenter(new T.Vector3());
+  const ray = new T.Raycaster();
+  ray.set(at(body).add(new T.Vector3(0, 5, 0)), new T.Vector3(0, -1, 0));
+  const hit = plots.pick(ray);
+  assert.equal(hit.thing, "mod:printer"); assert.ok(Math.abs(hit.distance - (5 - 0.2)) < 1e-6, String(hit.distance));
+  // 0.4 to the model's own -x (the near plot turns the model half round)
+  const side = new T.Vector3(-0.4, 0, 0).applyQuaternion(root.getWorldQuaternion(new T.Quaternion()));
+  ray.set(at(base).add(side).add(new T.Vector3(0, 5, 0)), new T.Vector3(0, -1, 0));
+  assert.equal(plots.pick(ray), null, "the rest of the model is not the entry");
+  const before = body.material, e0 = before.emissive.getHex(), baseMat = base.material;
+  plots.hover("mod:printer");
+  assert.notEqual(body.material, before);
+  assert.ok(body.material.emissive.r > before.emissive.r, "emissive lift");
+  assert.equal(before.emissive.getHex(), e0, "the shared toon material is untouched");
+  assert.equal(base.material, baseMat, "only the entry is lit");
+  plots.hover(null);
+  assert.equal(body.material, before);
+  assert.deepEqual(nearestThing(null, { thing: "a", distance: 3 }, { thing: "b", distance: 2 }), { thing: "b", distance: 2 });
+  assert.equal(nearestThing(null, null), null);
+  plots.dispose(); f.dispose();
+});

@@ -113,6 +113,9 @@ test("reconcile: a terminal the events left wrong is corrected from terminal.lis
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(changes, 1);
   assert.equal(w.reconcile([{ ...t7 }]), false, "same content: nothing redrawn");
+  const helped = { ...t7, records: { a1: { state: "working" } } };
+  assert.equal(w.reconcile([helped]), true, "a subagent started");
+  assert.equal(w.terminals.get("t7").records, helped.records);
   assert.equal(w.reconcile([]), true, "a terminal gone from the list is dropped");
 });
 
@@ -141,6 +144,20 @@ test("a status that clears for a moment (the shell briefly in the foreground) ke
   w.applyEvent({ type: "status", terminal: "t7", seq: 2, data: { status: null } });
   t += 3999; assert.ok(isAgent());
   t += 2; assert.ok(!isAgent(), "past the grace: no longer an agent");
-  assert.ok(w.get().shells.some((s) => s.address === "t7"));
+  const left = () => w.get().shells.find((s) => s.address === "t7");
+  assert.equal(left().embedded, false, "held back until the core confirms the agent left");
+  w.applyEvent({ type: "labels", terminal: "t7", seq: 3, data: { labels: { ...w.terminals.get("t7").labels, "shinazabu.embedded": "1" } } });
+  assert.equal(left().embedded, true);
   await sleep(150);
+});
+
+test("get() includes mods", async () => {
+  const w = new World();
+  assert.deepEqual(w.get().mods, []);
+  let changes = 0;
+  w.on("change", () => changes++);
+  w.setMods([{ id: "alpha", status: "running" }]);
+  assert.deepEqual(w.get().mods, [{ id: "alpha", status: "running" }]);
+  await sleep(150);
+  assert.equal(changes, 1);
 });

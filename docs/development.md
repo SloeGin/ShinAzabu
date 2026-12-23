@@ -64,6 +64,13 @@ digest of that output. Move old builds without a digest aside, or use `npm run b
 Desktop only (a fine pointer and a window of at least 900x600); otherwise a notice with the GitHub link. `?desktop=1` forces the desktop path (for automated checks);
 `?time=`, `?weather=` and `?view=` work like the CLI flags.
 
+## Mods
+
+The mod format is in [mods.md](mods.md). The sample mod is `examples/mods/hello-fax/`; the fake world (`--world demo|busy`)
+runs it. Its model is generated: `node tools/mod-sample/make-hello-fax.mjs` rewrites `area.glb` from the office's own shape
+helpers, with the vendored GLTFExporter (below). Run it again when the model format or limits change. It is a script for
+this one sample, not an authoring kit.
+
 ## Character art
 
 The people come from `art/characters/` (source frames and masks, committed; the catalog is `art/characters/catalog.json`).
@@ -100,3 +107,13 @@ The Electron version and the three.js, xterm.js 5.5.0, addon-fit 0.10.0 and addo
 upgrading means copying them again and checking sha256. The terminals draw with WebGL (the DOM renderer, xterm's
 fallback, lets rows with bold CJK or “ ” run past their columns) and fall back to the DOM renderer without it. Platform-specific notifications and sounds live in
 `backend/src/platform/`. The backend opens local files with `open` on macOS and `xdg-open` on Linux.
+
+sha256 of the vendored three.js r128 files (`app/renderer/vendor/three/`):
+
+- `three.min.js` `9274bbcec8d96168626c732b5d31c775aa8cfb7eaa0599bec0c175908a2c1ce2`
+- `GLTFLoader.js` `5c15967ba830918a9caea6338712c994c354bccd4edc4569bde411c3ec06a3e6`: from
+  `https://unpkg.com/three@0.128.0/examples/js/loaders/GLTFLoader.js` (non-module build, sets `THREE.GLTFLoader`);
+  loads mod area models (`scene/modarea.js`).
+- `GLTFExporter.js` `a228cae09518e5034600a1aec65c3b3453f706f8943e542721c63c5e5727499c`: from
+  `https://unpkg.com/three@0.128.0/examples/js/exporters/GLTFExporter.js` (non-module build, sets `THREE.GLTFExporter`);
+  not loaded by the app: only `tools/mod-sample/make-hello-fax.mjs` uses it, to write the sample mod's `area.glb`.

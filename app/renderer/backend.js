@@ -64,6 +64,8 @@ export class Backend {
       case "toast": this._emit("toast", m); break;
       case "term": this._emit("term", m); break;
       case "term_end": this._emit("term_end", m); break;
+      case "mod_event": this._emit("mod_event", m); break;   // a mod's one-shot area trigger { id, event }
+      case "mod_panel": this._emit("mod_panel", m); break;   // a mod's message to its open panel { id, msg }
       case "result": {
         const p = this._pending.get(m.id);
         if (!p) return;

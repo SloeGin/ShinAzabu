@@ -3,13 +3,15 @@ import { Store } from "./store.js";
 import { renderDebug } from "./debug.js";
 import { createOffice } from "./scene/office.js";
 import { Floors } from "./floors.js";
-import { fakeWorld, withWalkIn, fakeOps, fakeTerm } from "./fakeworld.js";
+import { fakeWorld, withWalkIn, fakeOps, fakeTerm, withManifests, fakeMods } from "./fakeworld.js";
 import { parseFloor } from "./scene/bounds.js";
+import { planFloor } from "./scene/floorplan.js";
 import { createMarkdown } from "./ui/markdown.js";
 import { Conversations, whenPerson, MIN_LEFT_FREE } from "./ui/conversations.js";
+import { isModAddress } from "./ui/modpanel.js";
 import { termClient } from "./ui/terminal.js";
 import { InboxView, describe } from "./ui/inbox.js";
-import { escCloses, drawerSwitch, drawerFlip } from "./ui/keys.js";
+import { escCloses, drawerSwitch, drawerMove, caretToEnd, drawerFlip, drawerFold, drawerFoldAll, caretJump, flipKey, modKeyEvent } from "./ui/keys.js";
 import { NewRoomForm, HireForm, WELCOME_APPS } from "./ui/new_room.js";
 import { NewFloorForm } from "./ui/new_floor.js";
 import { PortsPanel, ShownSync, shownRoom } from "./ui/ports.js";
@@ -71,6 +73,9 @@ try {
   el.hidden = false;
 }
 noSceneFinish({ welcome, dev: ov.dev === "1", office: window.__office, finish: () => window.shinazabu.finishWelcome?.() });
+/** Mod area model load results: id → { fits } | { error } (Settings shows why a model is not in the office). */
+const areaResults = new Map();
+window.__areaResults = areaResults;
 // F4: one floor per machine, desk-pod zones from the world (or a fake world: --world demo | busy)
 if (window.__office) {
   const fb = parseFloor(ov.floor);
@@ -78,30 +83,49 @@ if (window.__office) {
     office: window.__office, host: document.getElementById("floors"), fade: document.getElementById("floorfade"),
     minFloor: fb ? { w: fb.maxX - fb.minX, d: fb.maxZ - fb.minZ } : null,
     machine: typeof ov.machine === "string" ? (ov.machine === "local" ? null : ov.machine) : undefined,
-    selection: () => (window.__ui?.panel?.isOpen ? window.__ui.panel.address : null),
+    selection: () => (window.__ui?.panel?.isOpen && !isModAddress(window.__ui.panel.address) ? window.__ui.panel.address : null),
     onAdd: welcome ? null : () => window.__ui?.addFloor?.(),   // the ＋ after the floor tabs (none on the welcome floor: no other floors)
     localLabel,
   });
   window.__floors = floors;
   let fake = fakeWorld(ov.world);
+  // the mod kit's preview (--mod-dir): only that mod, in the near plot, in --mod-state with --mod-unread messages
+  if (fake && typeof ov.mod === "string") fake = { ...fake, mods: fakeMods({ id: ov.mod, state: ov.modstate ?? "idle", unread: Number(ov.modunread) || 0 }) };
   if (fake && typeof ov.realweather === "string") {
     const [kind, fog] = ov.realweather.split(":");
     fake = { ...fake, weather: { kind: ["rain", "snow", "fog"].includes(kind) ? kind : null, fog: fog || null, place: "Test", source: "city", at: Date.now() } };
   }
   window.__fakeWorld = fake;
   const show = () => { try { floors.setWorld(fake ?? store.state); } catch (e) { console.error("floors failed:", e); } window.__ui?.refresh(); };
-  // F7: fake new_room / hire add to the fake world (the new zone appears, the person walks in)
-  window.__setFakeWorld = (w) => { if (!fake) return; fake = w; window.__fakeWorld = w; show(); };
+  // F7: fake new_room / hire add to the fake world (the new zone appears, the person walks in); fake mod ops change its mods
+  window.__setFakeWorld = (w) => { if (!fake) return; fake = w; window.__fakeWorld = w; syncMods(); show(); };
   if (!fake) store.on("change", show);
   // real weather (backend state.weather; a fake world can carry its own for shots)
   const syncWeather = () => window.__office?.setRealWeather?.((fake ?? store.state)?.weather ?? null);
   if (!fake) store.on("change", syncWeather);
   syncWeather();
+  // mod areas: world mods → every floor's near plot / meeting room; one-shot area triggers from the backend. Load
+  // results (fits or error) are kept per mod for Settings; nothing is sent to the backend.
+  window.__office.onAreaResult((r) => { areaResults.set(r.id, r.error ? { error: r.error } : { fits: r.fits }); if (window.__ui?.settings?.isOpen) window.__ui.settings.renderMods(); });
+  // (patches change the world in place, so every change is passed on; setMods only acts on what differs)
+  const syncMods = () => window.__office?.setMods((fake ?? store.state)?.mods ?? []);
+  if (!fake) store.on("change", syncMods);
+  syncMods();
+  // a fake world's mods (examples/mods, served by the main process in fake-world mode) get their area from mod.json
+  if (fake?.mods?.length) {
+    const ids = fake.mods.map((m) => m.id);
+    Promise.all(ids.map((id) => fetch(`shinazabu-mod://${id}/mod.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null)))
+      .then((list) => window.__setFakeWorld(withManifests(fake, Object.fromEntries(ids.map((id, i) => [id, list[i]])))));
+  }
+  backend.on("mod_event", (m) => { if (typeof m?.id === "string" && typeof m?.event === "string") window.__office?.modEvent(m.id, m.event, m.count); });
   show();
   // F5 shots: --walkin <ms> adds a person to the fake world after that long (they walk in from the elevator);
   // --focus <address> puts the camera close on that person's seat (--focus @x,z: on that floor point)
   if (fake && Number(ov.walkin) > 0) setTimeout(() => { fake = withWalkIn(fake); window.__fakeWorld = fake; show(); }, Number(ov.walkin));
   if (typeof ov.focus === "string") setTimeout(() => {
+    const plot = /^plot:(near|meeting)$/.exec(ov.focus)?.[1];   // --focus plot:near: close on that mod plot's centre
+    const fl = plot && floors.plan?.floor, pr = fl && planFloor(fl.w, fl.d).plots[plot];   // plots are floor-local
+    if (pr) { const c = floors.plan.center ?? { x: 0, z: 0 }; window.__office.setView("person", { x: (pr.x0 + pr.x1) / 2 + c.x, z: (pr.z0 + pr.z1) / 2 + c.z }); return; }
     const at = /^@(-?[\d.]+),(-?[\d.]+)$/.exec(ov.focus);   // --focus @x,z: a point on the floor (floor-local, metres)
     if (at) { const c = floors.plan?.center ?? { x: 0, z: 0 }; window.__office.setView("person", { x: +at[1] + c.x, z: +at[2] + c.z }); return; }
     const s = floors.plan?.seats?.[ov.focus];
@@ -115,6 +139,7 @@ window.__backend = backend; window.__store = store;
 const fakeState = () => window.__fakeWorld ?? null;
 const ui = (() => {
   const getState = () => fakeState() ?? store.state;
+  // (a fake world's hello-fax gets a new fax every minute, as its process would every few; not during --perf)
   // what the drawers leave free on the left while the tour runs: its hint card's room (grows with a big window)
   let tourLeft = MIN_LEFT_FREE, panel = null;
   // the welcome world runs the tour: it hears the fake ops and drives the fake terminals (one tourTerm per tour)
@@ -122,7 +147,11 @@ const ui = (() => {
     office: () => window.__office, floors: () => window.__floors, host: document.getElementById("ui"), web: ov.web === "1", weatherNotice: ov.weatherNotice === "1",
     leftFree: (px) => { tourLeft = px; if (panel) panel.minLeftFree = px; },
     finish: () => { if (panel) panel.minLeftFree = 0; window.shinazabu.finishWelcome?.(); } }) : null;
-  const fakeRequest = fakeState() ? fakeOps(getState, undefined, { setWorld: (w) => window.__setFakeWorld?.(w), toast: (t) => toasts?.show(t) }) : null;
+  const fakeRequest = fakeState() ? fakeOps(getState, undefined, {
+    setWorld: (w) => window.__setFakeWorld?.(w), toast: (t) => toasts?.show(t),
+    modPanel: (id, msg) => panel.deliverMod(id, msg), modEvent: (id, event, count) => window.__office?.modEvent(id, event, count),
+    modEvery: ov.perf || ov.mod || welcome ? 0 : 60_000,
+  }) : null;
   const request = tour ? tourOps(fakeRequest, tour) : fakeRequest ?? ((op, args) => backend.request(op, args));
   let toasts = null;
   const connected = () => !!fakeState() || backend.status === "connected";
@@ -142,13 +171,19 @@ const ui = (() => {
   panel = new Conversations({
     host, getState, request, connected, markdown: createMarkdown(window), term, views, drafts, storage, defaultView: () => agentView, localLabel,
     onTermActive: (a) => people()?.setActive?.(a),
-    onActivate: (a) => people()?.select(a),
-    onClose: (a, next) => { if (people()?.selected === a) people().select(next ?? null); },
-    onOpen: (open) => people()?.setOpen?.(open),   // an open drawer keeps its agent at the desk
+    // a mod's panel ("mod:<id>") is never a person: the scene's selection stays as it is
+    onActivate: (a) => { if (!isModAddress(a)) people()?.select(a); },
+    onClose: (a, next) => { if (people()?.selected === a) people().select(next && !isModAddress(next) ? next : null); },
+    onOpen: (open) => people()?.setOpen?.(open.filter((a) => !isModAddress(a))),   // an open drawer keeps its agent at the desk
+    onModFocus: (on) => window.shinazabu?.setModFocus?.(on),   // a mod page has the focus: main catches (Shift+)Cmd+←/→ and Esc (onModKey)
     // while the welcome tour runs the drawers leave the left free for its hint card; a real office folds only for room
     minLeftFree: tour ? tourLeft : 0,
   });
   // forgetMemory(address): gone for good (dismissed, or its space closed): nothing kept for it — its view, its terminal's width
+  // a mod's messages to its panel (dropped when its panel is not open)
+  backend.on("mod_panel", (m) => { if (typeof m?.id === "string") panel.deliverMod(m.id, m.msg); });
+  /** A mod's panel: from an inbox entry (entryId), its area's entry object, or the reception computer's radial. */
+  const openMod = (address, entryId) => panel.open(address, { entryId });
   const isTerminal = (address) => (getState().shells ?? []).some((s) => s.address === address && s.embedded);
   /** An office terminal's drawer (its desk's monitor, management, a hired shell). */
   const openTerminal = (address) => { people()?.select(address); return panel.open(address, { kind: "terminal" }); };
@@ -161,8 +196,14 @@ const ui = (() => {
     if (isTerminal(address)) return openTerminal(address);
     people()?.select(address); people()?.summon?.(address); return panel.open(address);
   };
+  /** A mod's inbox entry picked (inbox row, or a notification that names it). */
+  const pickModEntry = (id, entryId) => {
+    Promise.resolve().then(() => request("mod_inbox_pick", { id, entryId })).catch(() => {});   // the mod learns its entry was picked; the panel opens regardless
+    openMod("mod:" + id, entryId);
+  };
   /** Inbox pick: switch to the person's floor if needed, put the camera on them, select them and open the panel. */
-  const focusPerson = (address) => {
+  const focusPerson = (address, entryId) => {
+    if (isModAddress(address)) { if (entryId === undefined) openMod(address); else pickModEntry(address.slice(4), entryId); return; }   // a mod's notification: its panel, no camera move
     picked(address);
     const floors = window.__floors, office = window.__office;
     const { machine } = describe(getState(), address);
@@ -176,7 +217,7 @@ const ui = (() => {
     };
     if (floors && (floors.current ?? null) !== (machine ?? null) && floors.switchTo(machine)) setTimeout(look, 600); else look();
   };
-  const inbox = new InboxView({ host, onPick: focusPerson, localLabel });
+  const inbox = new InboxView({ host, onPick: focusPerson, localLabel, onPickMod: pickModEntry });
 
   // ---- F7: new space, hire (an agent or an office terminal), ports, settings ----
   toasts = new Toasts({ host });
@@ -231,7 +272,7 @@ const ui = (() => {
     onAdded: (r) => { toasts.show({ title: t("新楼层加好了"), body: `${r?.name ?? ""}${r?.target && r.target !== r.name ? ` · ${r.target}` : ""}` }); if (r?.name) goFloor(r.name); },
   });
   const replay = !fakeState() && window.shinazabu.replayWelcome ? () => window.shinazabu.replayWelcome() : null;
-  const settings = new SettingsForm({ host, request, connected, replay, weather: () => getState()?.weather ?? null, onSaved: (v) => {
+  const settings = new SettingsForm({ host, request, connected, replay, weather: () => getState()?.weather ?? null, mods: () => getState()?.mods ?? [], areaResults: () => areaResults, onSaved: (v) => {
     agentView = v.agentView;
     if (v.chatHistory !== chatHistory) { chatHistory = v.chatHistory; panel.refreshPosts(); }
     toasts.show({ title: t("设置已保存") });
@@ -296,16 +337,44 @@ const ui = (() => {
       forget: (address) => { window.__floors?.forget(address); forgetMemory(address); },
       roomClosed: (addresses) => addresses.forEach(forgetMemory),
       toast: (x) => toasts.show(x),
+      openMod: (id) => openMod("mod:" + id),
+      manageMods: () => { closeForms(); settings.open(); settings.showTab("mods"); },
     },
   });
-  // Cmd+← / Cmd+→ (Alt off the Mac): the drawer to the left / right becomes active (capture: a terminal drawer keeps its keys to itself)
-  window.addEventListener("keydown", (e) => {
+  // Cmd+← / Cmd+→ (Alt off the Mac): the drawer to the left / right becomes active; with Shift the active drawer moves
+  // there (capture: a terminal drawer keeps its keys to itself)
+  const drawerKeys = (e) => {
     if (!panel.isOpen || forms.some((f) => f.isOpen)) return;
+    // in a text field the caret goes to the start / end of the whole text first; the switch comes once it is there
+    if (caretToEnd(e, e.target)) { e.preventDefault(); e.stopPropagation(); return; }
+    // Shift+Cmd+← / → (Shift+Alt off the Mac): the active drawer moves one place left / right
+    const to = drawerMove(e, e.target);
+    if (to && panel.move(to)) { e.preventDefault(); e.stopPropagation(); return; }
     const dir = drawerSwitch(e, e.target);
     if (dir && panel.cycle(dir)) { e.preventDefault(); e.stopPropagation(); return; }
-    // Cmd+↑ / Cmd+↓: the active drawer turns over, chat ⇄ terminal (a held key turns it once)
-    if (drawerFlip(e, e.target)) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) panel.flip(); }
-  }, true);
+    // In the browser, handle the vertical shortcuts here; Electron catches them in main.
+    if (!window.shinazabu?.onFlip && drawerFlip(e, e.target)) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) panel.flip(-1); }
+    if (!window.shinazabu?.onFoldPanel && drawerFold(e, e.target)) { e.preventDefault(); e.stopPropagation(); if (!e.repeat && !panel.composing && !panel.fold()) caretJump(e.target, 1); }
+    if (!window.shinazabu?.onFoldPanels && drawerFoldAll(e, e.target)) { e.preventDefault(); e.stopPropagation(); if (!e.repeat && !panel.composing) panel.foldAll(); }
+  };
+  window.addEventListener("keydown", drawerKeys, true);
+  // Cmd+↑ (sent by main, so a mod panel's page cannot swallow it): the active drawer turns over; when nothing
+  // turns, a text field with the focus (a form's, a dialog's, a composer's) gets the caret jump main took from it
+  window.shinazabu?.onFlip?.((dir) => { flipKey(dir, (d) => panel.isOpen && !forms.some((f) => f.isOpen) && panel.flip(d), document.activeElement); });
+  window.shinazabu?.onFoldPanel?.(() => {
+    if (panel.composing) return;
+    if (!panel.isOpen || forms.some((f) => f.isOpen) || !panel.fold()) caretJump(document.activeElement, 1);
+  });
+  // Cmd+← / Cmd+→ (also with Shift) / Esc while a mod panel's page has the focus (main catches them: the page gets no
+  // key event): the page is asked first; not used there, or no answer within 150 ms → the office switches drawers /
+  // moves the active drawer or handles Esc (panel.modKey). No page has the focus after all: the office's own key handling, as
+  // if the key had reached the office page.
+  window.shinazabu?.onModKey?.((key, shift = false) => panel.modKey(key, {
+    shift,
+    blocked: () => forms.some((f) => f.isOpen),
+    office: () => { const e = modKeyEvent(key, document.activeElement, undefined, shift); if (key === "Escape") officeKeys(e); else drawerKeys(e); },
+  }));
+  window.shinazabu?.onWindowFocus?.(() => panel.pageFocus());
   // a press outside the drawers (the scene, the dock, the inbox) takes the keyboard focus away from them
   window.addEventListener("pointerdown", (e) => panel.pointerDown(e.target), true);
   // Cmd+W (sent by main instead of closing the window): an open form or the quick radial first, else the active drawer;
@@ -316,8 +385,8 @@ const ui = (() => {
     if (radial.isOpen) { radial.close(); return; }
     if (panel.isOpen) panel.close();
   });
-  // Shift+Esc: every drawer folds into a strip (none closes); a click on a strip opens that one again
-  window.shinazabu?.onFoldPanels?.(() => panel.foldAll());
+  // Shift+Cmd+↓: every drawer folds into a strip (none closes); a click on a strip opens that one again
+  window.shinazabu?.onFoldPanels?.(() => { if (!panel.composing) panel.foldAll(); });
   // Cmd+O: the New space form on this floor, as the dock's button opens it (other forms and the quick radial give way);
   // opened from the keyboard, the keyboard goes to its folder field (not on to a terminal drawer still focused)
   window.shinazabu?.onNewRoom?.(() => {
@@ -325,10 +394,12 @@ const ui = (() => {
     newRoom.folder?.focus?.();
   });
   // a desktop notification was clicked: that person, on their floor, as an inbox pick does
-  window.shinazabu?.onOpenPerson?.((a) => focusPerson(a));
+  window.shinazabu?.onOpenPerson?.((a, entryId) => focusPerson(a, entryId));
   window.addEventListener("sign-click", (e) => { const d = e.detail; if (d?.room) radial.open(d.room, d.x, d.y); });
   window.addEventListener("person-click", (e) => { const a = e.detail?.address; if (a) openPerson(a); });
-  window.addEventListener("keydown", (e) => {
+  // a click on a mod area's entry object opens its panel (the reception computer: Task 10)
+  window.addEventListener("thing-click", (e) => { const th = e.detail?.thing; if (isModAddress(th)) openMod(th); else if (th === "reception") radial.openMods(e.detail.x, e.detail.y); });
+  const officeKeys = (e) => {
     // forms first (their own IME rule), then the ports panel and the space list, then F6's inbox and conversation
     for (const f of forms) if (f.handleKey(e)) { e.preventDefault(); return; }
     if (radial.handleKey(e)) { e.preventDefault(); return; }
@@ -336,9 +407,9 @@ const ui = (() => {
     if (e.key === "Escape") { const a = document.activeElement; if (a && a !== document.body && !typingTarget(a)) a.blur?.(); }
     if (!escCloses(e, panel.composing)) return;
     if (dock.handleKey(e) || ports.handleKey(e)) { e.preventDefault(); return; }
-    // Esc folds the active drawer into a strip, the focus goes to its neighbour (Cmd+W closes it, Shift+Esc folds all)
-    if (inbox.open) { inbox.toggle(false); e.preventDefault(); } else if (panel.fold()) e.preventDefault();
-  });
+    if (inbox.open) { inbox.toggle(false); e.preventDefault(); }
+  };
+  window.addEventListener("keydown", officeKeys);
   document.addEventListener("pointerdown", (e) => {
     radial.outside(e.target);
     if (inbox.open && !inbox.root.contains(e.target)) inbox.toggle(false);
@@ -361,7 +432,7 @@ const ui = (() => {
     if (hv != null) radial._hover(radial.slices[parseInt(hv, 10)]?.key ?? null);
     if (hv?.endsWith("!")) radial._pick(radial.slices[parseInt(hv, 10)]);   // …:<n>! also clicks it once (asks)
   }, 900);
-  // F7 shots: --form new[:<typed folder>] | hire:<roomId> | ports[:<roomId>] | settings[:general|terminal|keys] | spaces
+  // F7 shots: --form new[:<typed folder>] | hire:<roomId> | ports[:<roomId>] | settings[:general|agent|keys|mods] | spaces
   if (typeof ov.form === "string") setTimeout(() => {
     const [kind, arg] = [ov.form.split(":")[0], ov.form.slice(ov.form.indexOf(":") + 1)];
     const has = ov.form.includes(":");
@@ -382,6 +453,6 @@ const ui = (() => {
   const reconnected = () => { panel.reconnected(); shown.reset(); syncShown(); ports.reconnected(); forms.forEach((f) => f.reconnected()); };
   // the floor tabs' ＋: the new-floor panel drops from there; a second click puts it away
   const addFloor = () => { if (newFloor.isOpen) { newFloor.close(); return; } dock.toggleList(false); ports.close(); closeForms(); newFloor.open(); dock.update(); };
-  return { tour, tags, radial, panel, inbox, refresh, reconnected, focusPerson, newFloor, addFloor, newRoom, hire, settings, ports, dock, toasts, lookAt };
+  return { tour, tags, radial, panel, inbox, refresh, reconnected, focusPerson, openMod, newFloor, addFloor, newRoom, hire, settings, ports, dock, toasts, lookAt };
 })();
 window.__ui = ui;

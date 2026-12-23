@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ws://127.0.0.1:*">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; img-src 'self' shinazabu-mod:; style-src 'self' 'unsafe-inline'; connect-src ws://127.0.0.1:* shinazabu-mod:; frame-src shinazabu-mod:">
 <title>Shin Azabu</title>
 <link rel="stylesheet" href="vendor/xterm/xterm.css">
 <link rel="stylesheet" href="ui/styles.css">
@@ -46,6 +46,7 @@
 <div id="debug" hidden></div>
 <div id="ui"></div>
 <script src="vendor/three/three.min.js"></script>
+<script src="vendor/three/GLTFLoader.js"></script>
 <script src="vendor/three/OrbitControls.js"></script>
 <script src="vendor/three/CopyShader.js"></script>
 <script src="vendor/three/LuminosityHighPassShader.js"></script>

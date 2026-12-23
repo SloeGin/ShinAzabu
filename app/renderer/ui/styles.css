@@ -78,6 +78,7 @@
 .inbox-item + .inbox-item { margin-top: 4px; }
 .inbox-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .inbox-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--s-done); }
+.inbox-dot.mod { background: #8fa3b8; }
 .inbox-dot.ask { background: var(--s-blocked); box-shadow: 0 0 0 3px rgba(232, 119, 46, 0.2); }
 .inbox-name { font: 700 13px/1.3 var(--ui-font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .inbox-where { margin-left: auto; flex: none; max-width: 45%; font: 500 11px/1.3 var(--ui-font); color: var(--ink-3);
@@ -94,8 +95,8 @@
          font: 400 14px/1.65 var(--ui-font); animation: convo-in 0.18s ease-out; }
 .convo[hidden] { display: none; }
 .convo.active { z-index: 21; }
-/* the teal edge marks the drawer the keys go to; a click outside the drawers takes the focus (and the edge) away */
-.convo.active:focus-within { border-color: var(--teal); }
+/* the teal edge marks the drawer the keys go to (page-focus: a mod page in it has the focus, ui/conversations.js); a click outside the drawers takes the focus (and the edge) away */
+.convo.active:focus-within, .convo.active.page-focus { border-color: var(--teal); }
 .convo.dropping { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(28, 156, 140, 0.45), var(--shadow); }
 .convo.dropping .convo-text { border-color: var(--teal); background: rgba(28, 156, 140, 0.08); }
 /* a drawer that doesn't fit folds into a strip: its dot, its name downwards and ×; a click opens it again */
@@ -137,6 +138,9 @@
 .convo.flip-in { animation: convo-flip-in 0.16s ease-out 0.16s backwards; }
 @keyframes convo-flip-out { from { transform: perspective(6000px) rotateY(0deg); } to { transform: perspective(6000px) rotateY(90deg); } }
 @keyframes convo-flip-in { from { transform: perspective(6000px) rotateY(-90deg); } to { transform: perspective(6000px) rotateY(0deg); } }
+/* a mod's panel turning over to another face: the same card, one drawer, out then in (no wait between the halves) */
+.mod-drawer.turn-out { animation: convo-flip-out 0.16s ease-in forwards; pointer-events: none; }
+.mod-drawer.turn-in { animation: convo-flip-in 0.16s ease-out; }
 @media (prefers-reduced-motion: reduce) {
   .convo { animation: none; }
   .convo.finished:not(.folded)::after { animation: none; }
@@ -164,6 +168,14 @@
                     background: var(--paper-2); color: var(--ink); font: 700 16px/1.3 var(--ui-font); box-shadow: 0 0 0 3px rgba(28, 156, 140, 0.18); outline: none; }
 .convo-name-input[hidden], .convo-name[hidden] { display: none; }
 .convo-sub { font: 500 11.5px/1.4 var(--ui-font); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Wrap the model as one unit. The separator is clipped at the left edge when the model begins a new line. */
+.convo-identity { display: flex; flex-wrap: wrap; column-gap: 12px; }
+.convo-context, .convo-model { flex: none; max-width: 100%; }
+.convo-context, .convo-model-text { overflow: hidden; text-overflow: ellipsis; }
+.convo-model { position: relative; }
+.convo-model[hidden] { display: none; }
+.convo-model::before { content: "·"; position: absolute; right: 100%; width: 12px; text-align: center; }
+.convo-model-text { display: block; }
 .convo-state { flex: none; padding: 4px 9px; border-radius: 999px; font: 700 11px/1.2 var(--ui-font); background: var(--paper-2); color: var(--ink-2); }
 .convo-state.working { color: var(--s-working); }
 .convo-state.blocked { background: var(--orange-soft); color: var(--orange); }
@@ -401,13 +413,14 @@ textarea.dlg-input { resize: vertical; min-height: 64px; max-height: 220px; }
 .dlg-submit { padding: 9px 16px; font-size: 13px; }
 .dlg-section { margin: 4px 0 10px; font: 700 11px/1.2 var(--ui-font); color: var(--ink-3); letter-spacing: 0.08em; }
 .dlg-section + .dlg-switch { margin-top: 0; }
+.dlg-lang-help + .dlg-section { margin-top: 14px; }
 .dlg-switch { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 12px; cursor: pointer; }
 .dlg-switch input { margin: 3px 0 0; width: 16px; height: 16px; accent-color: var(--teal); flex: none; }
 .dlg-switch-text { display: flex; flex-direction: column; }
 .dlg-switch-label { font: 600 13.5px/1.35 var(--ui-font); }
 .dlg-switch .dlg-hint { margin-top: 2px; }
 .dlg-help { margin: -6px 0 6px; font: 400 12px/1.5 var(--ui-font); color: var(--ink-2); }
-.dlg-lang-help, .dlg-view-help { margin: 8px 0 6px; }
+.dlg-lang-help, .dlg-view-help, .dlg-replay + .dlg-help { margin: 8px 0 6px; }
 .dlg-lang-help[hidden] { display: none; }
 .dlg-tabs { display: flex; gap: 4px; margin: 0 0 14px; padding: 3px; border-radius: 10px; background: var(--paper-2); border: 1px solid var(--line); }
 .dlg-tab { flex: 1; padding: 7px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-2); font: 600 12.5px/1 var(--ui-font); cursor: pointer; }
@@ -429,6 +442,34 @@ textarea.dlg-input { resize: vertical; min-height: 64px; max-height: 220px; }
 .dlg-mac { margin-top: 6px; color: var(--ink-3); }
 .dlg-check { min-height: 18px; font: 500 12px/1.45 var(--ui-font); }
 .dlg-check.err { color: var(--red); } .dlg-check.warn { color: var(--orange); }
+/* Settings → Mods: live rows (every change is sent at once); like the shortcut list it takes the other tabs' height and scrolls */
+.dlg-pane[data-tab="mods"] { height: 0; min-height: 100%; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
+.mods-bar { display: flex; gap: 8px; margin: 0 0 6px; }
+.mods-btn { padding: 6px 12px; font-size: 12.5px; }
+.mods-note:empty { min-height: 0; }
+.mods-list { display: flex; flex-direction: column; gap: 8px; }
+.mods-empty { margin: 4px 0; }
+.mod-row { padding: 10px 12px; border-radius: 10px; background: var(--paper-2); border: 1px solid var(--line); }
+.mod-head { display: flex; align-items: center; gap: 10px; }
+.mod-icon { flex: none; width: 28px; height: 28px; border-radius: 7px; object-fit: contain; }
+.mod-icon-none { background: var(--paper-3); }
+.mod-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.mod-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.mod-name { font: 600 13.5px/1.35 var(--ui-font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mod-version { flex: none; font: 400 11.5px/1.35 var(--mono-font); color: var(--ink-3); }
+.mod-status { font: 500 11.5px/1.35 var(--ui-font); color: var(--ink-3); }
+.mod-status.invalid, .mod-reason, .mod-error { color: var(--red); }
+.mod-switch { flex: none; display: flex; align-items: center; gap: 6px; font: 600 12.5px/1 var(--ui-font); cursor: pointer; }
+.mod-switch input { margin: 0; width: 16px; height: 16px; accent-color: var(--teal); }
+.mod-reason, .mod-error { margin-top: 6px; font: 500 12px/1.45 var(--ui-font); overflow-wrap: anywhere; }
+.mod-consent { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--paper-solid); border: 1px solid var(--line); }
+.mod-consent-text { font: 500 12.5px/1.5 var(--ui-font); }
+.mod-consent-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.mod-area-row { margin: 8px 0 0; }
+.mod-area-hint { display: block; margin-top: 2px; }
+.mod-log { margin: 8px 0 0; padding: 6px 8px; list-style: none; border-radius: 6px; background: var(--paper-solid); font: 400 11.5px/1.45 var(--mono-font); color: var(--ink-2); }
+.mod-row [hidden] { display: none; }
+.mod-log li { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ---- F7 · ports panel (left, under the dock) ---- */
 .ports { position: absolute; top: calc(100% + 8px); left: 0; width: 360px; max-height: min(70vh, 600px); display: flex; flex-direction: column;
@@ -492,6 +533,13 @@ textarea.dlg-input { resize: vertical; min-height: 64px; max-height: 220px; }
 .term-drawer.resizing { transition: none; user-select: none; }
 .term-handle { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; cursor: ew-resize; z-index: 2; }
 .term-handle:hover, .term-drawer.resizing .term-handle { background: rgba(28, 156, 140, 0.5); }
+
+/* ---- a mod's panel (ui/modpanel.js): the mod's own page in a sandboxed iframe; folded, its strip shows the icon ---- */
+.mod-icon { flex: none; width: 26px; height: 26px; object-fit: contain; border-radius: 6px; }
+.mod-icon[hidden] { display: none; }
+.mod-body { flex: 1; min-height: 0; display: flex; }
+.mod-frame { flex: 1; width: 100%; height: 100%; border: 0; display: block; background: transparent; border-radius: 0 0 17px 17px; }
+.convo.folded .mod-icon { width: 24px; height: 24px; }
 .term-body { flex: 1; min-height: 0; padding: 8px 6px 8px 12px; overflow: hidden; }
 .term-note { padding: 6px 18px; font: 500 12px/1.45 var(--ui-font); color: #8b94a5; }
 .term-note.err { color: #e0a96d; }
@@ -564,6 +612,7 @@ textarea.dlg-input { resize: vertical; min-height: 64px; max-height: 220px; }
 .radial-labels { position: absolute; left: 0; top: 0; }
 .radial-icon { position: absolute; transform: translate(-50%, -50%); display: flex; pointer-events: none; color: #c9cad1;
                opacity: 0.85; transition: color 0.08s, opacity 0.08s; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7)); }
+.radial-modicon { width: 22px; height: 22px; object-fit: contain; }
 .radial-icon.hover { color: #fff; opacity: 1; }
 .radial-icon.danger { color: #e86a5e; opacity: 1; }
 .radial-icon.disabled { opacity: 0.28; }

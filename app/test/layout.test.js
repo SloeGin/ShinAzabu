@@ -7,7 +7,7 @@ import {
   plan, layoutKey, machineList, floorWorld, assignSeats, lanesFor, place, hash32, zoneColor, seatColor,
   FLOOR_STEPS, FLOOR_CAP, POD, ZONE_PALETTE, podLen, SIGN_YAW, planInputsKey, RETIRE, terminalMembers,
 } from "../renderer/layout.js";
-import { planFloor, MIN_FLOOR } from "../renderer/scene/floorplan.js";
+import { planFloor, MIN_FLOOR, FLOOR } from "../renderer/scene/floorplan.js";
 import { LightRegistry, Fader } from "../renderer/scene/style.js";
 
 // ---------------------------------------------------------------- fixtures
@@ -27,8 +27,11 @@ function assertInside(p) {
   const S = p.pod, half = { x: p.floor.w / 2, z: p.floor.d / 2 };
   const floor = { x0: p.center.x - half.x, x1: p.center.x + half.x, z0: p.center.z - half.z, z1: p.center.z + half.z };
   const ids = Object.keys(p.zones);
+  const np = planFloor(p.floor.w, p.floor.d).plots.near;
+  const near = { x0: np.x0 + p.center.x, x1: np.x1 + p.center.x, z0: np.z0 + p.center.z, z1: np.z1 + p.center.z };
   for (const id of ids) {
     const z = p.zones[id], r = z.rect;
+    assert.ok(gapOf(r, near) >= FLOOR.aisle - EPS, `${id} only ${gapOf(r, near)} from the near plot`);
     assert.ok(inRect(r.x0, r.x1, r.z0, r.z1, floor), `${id} outside the floor`);
     assert.ok(p.zoneRects.some((zr) => inRect(r.x0, r.x1, r.z0, r.z1, zr)), `${id} not inside a zoneRect: ${JSON.stringify(r)}`);
     assert.ok(gapOf(r, p.hub) >= 0.3 - EPS, `${id} too close to the hub`);

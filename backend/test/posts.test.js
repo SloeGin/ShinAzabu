@@ -285,3 +285,25 @@ test("fresh Antigravity agent on welcome screen has empty chat history until it 
   const l = await h.posts.list("t47");
   assert.deepEqual(l.map((x) => [x.kind, x.markdown]), [["done", "hi!"], ["prompt", "hello"]]);
 });
+
+test("posts: a Claude turn that ended and was followed by the next between two looks is recorded too (a subagent woke the agent)", async () => {
+  const h = harness();
+  const T0 = 100_000, turns = [{ prompt: "go", promptAt: T0, reply: "one", at: T0 + 10, last: true }];
+  const look = (state, since, background = null) => { h.state.people = [{ address: "t1", app: "claude-code", state, since, turn: 7, background }]; h.posts.observe(h.state); };
+  h.posts.fetchReply = async () => ({ markdown: turns[0].reply, source: "transcript", prompt: turns[0].prompt || null });
+  h.posts.fetchHistory = async () => ({ session: "s1", turns: turns.map((t, i) => ({ ...t, last: i === 0 })) });
+  const kinds = async () => (await h.posts.list("t1")).map((p) => p.kind === "prompt" ? `> ${p.text}` : p.markdown);
+  await h.advance(T0);
+  look("working", 1);
+  look("done", T0 + 12, "2 agents still running"); await h.advance(SETTLE_MS);
+  assert.deepEqual(await kinds(), ["one", "> go"]);
+  // two more turns ended before the next look: done all along, only the turn's end differs
+  turns.unshift({ prompt: "", promptAt: null, reply: "two", at: T0 + 2000 });
+  turns.unshift({ prompt: "", promptAt: null, reply: "three", at: T0 + 3000 });
+  await h.advance(3000);
+  look("done", T0 + 3002, "1 agent still running"); await h.advance(SETTLE_MS);
+  assert.deepEqual(await kinds(), ["three", "two", "one", "> go"]);
+  // nothing new: nothing recorded
+  look("done", T0 + 3002, "1 agent still running"); await h.advance(SETTLE_MS);
+  assert.equal((await kinds()).length, 4);
+});

@@ -5,7 +5,7 @@ import "./zh.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { planFloor, checkLightBudget, FLOOR_LIGHTS, FLOOR, MIN_FLOOR, DAYLIGHT_SCALE, overlaps, inside, gap, segments } from "../renderer/scene/floorplan.js";
+import { planFloor, checkLightBudget, FLOOR_LIGHTS, FLOOR, MIN_FLOOR, DAYLIGHT_SCALE, overlaps, inside, gap, segments, rectW, rectD, modBox } from "../renderer/scene/floorplan.js";
 import { monsteraOutline, fiddleOutline, snakeOutline, checkOutline, polyArea, LEAF_OUTLINES } from "../renderer/scene/plants.js";
 import { clockAngles } from "../renderer/scene/props.js";
 import { planSkyline, planTokyoTower, towerHalfWidth, TOKYO_TOWER, RING_GAP, WindowBlinker, CITY, WINDOW_SHARE, fogVeil } from "../renderer/scene/skyline.js";
@@ -77,6 +77,63 @@ for (const [w, d] of SIZES) {
     assert.ok(!overlaps(out, p.freeRect));
   });
 
+  test(`plan ${w}×${d}: near plot is 4.2 along the front and 3.4 deep (the mod box plus a 0.2 rim) in the +x/+z corner, and an amenity`, () => {
+    const p = planFloor(w, d);
+    assert.deepEqual([p.plots.near.x0, p.plots.near.x1, p.plots.near.z0, p.plots.near.z1], [w / 2 - 4.2, w / 2, d / 2 - 3.4, d / 2]);
+    assert.ok(p.amenities.includes(p.plots.near));
+    assert.equal(p.plots.meeting, p.meeting);
+    assert.equal(p.nearCorner, undefined);
+  });
+
+  test(`plan ${w}×${d}: the long planter and the bench stand along the front glass between waiting and the plot when they fit, else in the plot`, () => {
+    const p = planFloor(w, d), near = p.plots.near;
+    const kinds = p.frontFill.map((r) => r.kind);
+    assert.deepEqual([...kinds, ...p.nearKeeps].sort(), ["bench", "planter"], "each piece is either outside or in the plot");
+    for (const r of p.frontFill) {
+      assert.ok(p.amenities.includes(r), `${r.name} is an amenity`);
+      assert.ok(gap(r, p.waiting) >= 0.4 - 1e-6 && r.x0 >= p.waiting.x1 + 0.4 - 1e-6, `${r.name} ${gap(r, p.waiting)} from waiting`);
+      assert.ok(r.x1 <= near.x0 + 1e-6, `${r.name} does not enter the plot`);
+      assert.ok(r.z0 >= p.N - FLOOR.front - 1e-6 && r.z1 <= p.N, `${r.name} in the front band`);
+    }
+    for (let i = 1; i < p.frontFill.length; i++) assert.ok(p.frontFill[i].x0 - p.frontFill[i - 1].x1 >= 0.4 - 1e-6);
+    // the bench goes out before the planter: the planter never stands outside without it
+    if (kinds.includes("planter")) assert.ok(kinds.includes("bench"));
+    // the run butts against the plot's edge (the plot keeps its own 0.2 rim), so the last piece is the bench, flush
+    if (p.frontFill.length) { const last = p.frontFill.at(-1); assert.equal(last.kind, "bench"); assert.ok(near.x0 - last.x1 <= 0.02 + 1e-6, "bench flush with the plot"); }
+  });
+
+  test(`plan ${w}×${d}: near plot keeps ≥ 0.4 from the waiting area and rightFill ends 0.4 before it`, () => {
+    const p = planFloor(w, d);
+    assert.ok(gap(p.waiting, p.plots.near) >= 0.4 - 1e-6, `gap ${gap(p.waiting, p.plots.near)}`);
+    for (const r of p.rightFill) assert.ok(r.z1 <= p.plots.near.z0 - 0.4 + 1e-6, `${r.name} reaches the plot`);
+    assert.ok(p.rightFill.length >= 3, `rightFill has ${p.rightFill.length} segments`);
+    // waiting never moves for the plot: it keeps its place beside reception at every width
+    assert.equal(p.waiting.x0, +(p.reception.x1 + 0.6).toFixed(3));
+  });
+
+  test(`plan ${w}×${d}: every zone rect keeps the 0.9 aisle from the near plot`, () => {
+    const p = planFloor(w, d), near = p.plots.near;
+    for (const z of p.zoneRects) assert.ok(!overlaps(z, near) && gap(z, near) >= FLOOR.aisle - 1e-6, `${z.name} ${gap(z, near)} from the plot`);
+    assert.ok(inside(near, { x0: p.L, x1: p.R, z0: p.N - FLOOR.front, z1: p.N }), "the plot stays in the front band");
+  });
+
+  test(`plan ${w}×${d}: modBox 3.8 × 3.0 in both plots (the near plot inset 0.2), heights 1.2 / 2.6`, () => {
+    const p = planFloor(w, d), near = p.plots.near;
+    const m = modBox(p.plots.meeting, "meeting"), n = modBox(near, "near");
+    assert.equal(+rectW(m).toFixed(3), 3.8); assert.equal(+rectD(m).toFixed(3), 3.0); assert.equal(m.h, 2.6);
+    assert.equal(+rectW(n).toFixed(3), 3.8); assert.equal(+rectD(n).toFixed(3), 3.0); assert.equal(n.h, 1.2);
+    assert.equal(m.x0, +(p.meeting.x0 + 0.6).toFixed(3));
+    assert.ok(inside(n, near), "near box inside the plot");
+    // the near plot is its box plus a 0.2 rim on every side
+    assert.deepEqual([n.x0 - near.x0, near.x1 - n.x1, near.z1 - n.z1, n.z0 - near.z0].map((v) => +v.toFixed(3)), [0.2, 0.2, 0.2, 0.2]);
+  });
+
+  test(`plan ${w}×${d}: modBox(meeting) clears the corner column and the door lane`, () => {
+    const p = planFloor(w, d), box = modBox(p.plots.meeting, "meeting");
+    assert.ok(!overlaps(box, p.columns.find((c) => c.name === "col-corner")));
+    assert.ok(box.x1 <= p.meeting.door.x0 - 0.1 + 1e-6, `box.x1 ${box.x1} vs door ${p.meeting.door.x0}`);
+  });
+
   test(`plan ${w}×${d}: columns only in gaps, heights ≤ 7, four corners filled`, () => {
     const p = planFloor(w, d);
     for (const c of p.columns) for (const a of p.amenities) {
@@ -103,6 +160,12 @@ test("plan: below the minimum size throws; segments() keep the last segment insi
   assert.deepEqual(segments(0, 1, 1.4, 0.45), []);
 });
 
+test("front fill: at 20 × 20 both pieces stand outside the plot, the bench flush with it; at 18 × 16 only the bench fits (strip 1.4), so the planter stays in the plot", () => {
+  const a = planFloor(20, 20), b = planFloor(MIN_FLOOR.w, MIN_FLOOR.d);
+  assert.deepEqual(a.frontFill.map((r) => r.kind), ["planter", "bench"]); assert.deepEqual(a.nearKeeps, []);
+  assert.deepEqual(b.frontFill.map((r) => r.kind), ["bench"]); assert.deepEqual(b.nearKeeps, ["planter"]);
+});
+
 test("plan grows with the floor: 32×24 freeRect is the 20×20 one widened, amenities keep their size", () => {
   const a = planFloor(20, 20), b = planFloor(32, 24);
   assert.deepEqual([a.freeRect.x0, a.freeRect.x1, a.freeRect.z0, a.freeRect.z1], [-6.5, 7.5, -5.7, 5.7]);
@@ -111,7 +174,7 @@ test("plan grows with the floor: 32×24 freeRect is the 20×20 one widened, amen
     assert.equal(+(a[k].x1 - a[k].x0).toFixed(3), +(b[k].x1 - b[k].x0).toFixed(3));
     assert.equal(+(a[k].z1 - a[k].z0).toFixed(3), +(b[k].z1 - b[k].z0).toFixed(3));
   }
-  assert.ok(b.backFill.length + b.frontFill.length + b.leftFill.length + b.rightFill.length > a.backFill.length + a.frontFill.length + a.leftFill.length + a.rightFill.length);
+  assert.ok(b.backFill.length + b.leftFill.length + b.rightFill.length > a.backFill.length + a.leftFill.length + a.rightFill.length);
   assert.deepEqual(a.entrance, [-6.1, 7.85]);
 });
 
@@ -175,7 +238,7 @@ test("LightRegistry.setDaylight scales every lamp, including lamps added later, 
   assert.ok(Math.abs(b.light.intensity - 0.7 * SHOP_TIMING.offPoint) < 1e-9);
 });
 
-for (const [w, d] of [[20, 20], [32, 24]]) {
+for (const [w, d] of [[MIN_FLOOR.w, MIN_FLOOR.d], [20, 20], [32, 24]]) {
   test(`zone rects ${w}×${d}: tile freeRect around the hub, disjoint, all reachable from the entrance`, () => {
     const p = planFloor(w, d), Z = p.zoneRects;
     assert.equal(p.freeRect.hubInside, true);
@@ -439,4 +502,112 @@ test("buildFloor: 5 point lights, world-space interface; dispose frees everythin
   const tiny = buildFloor(ctx, { w: 10, d: 8, detail: 1 });   // clamped up to the minimum floor
   assert.equal(tiny.w, MIN_FLOOR.w); assert.equal(tiny.d, MIN_FLOOR.d);
   tiny.dispose();
+});
+
+// ---------------------------------------------------------------- swappable plots (setArea)
+
+async function plotFloor(opts = {}) {
+  const T = await loadThree();
+  stubDocument();
+  const { buildFloor } = await import("../renderer/scene/floor.js");
+  const scene = new T.Scene();
+  const lights = new LightRegistry(), fader = new Fader();
+  const weather = { name: "clear", roofs: [] };
+  const center = { x: 1, z: -2 };
+  const f = buildFloor({ scene, lights, fader, weather, now: () => new Date(2026, 11, 4, 12, 0) }, { w: 20, d: 20, center, ...opts });
+  return { T, f, scene, lights, weather, center };
+}
+const meshesOf = (root) => { const out = []; root.traverse((o) => { if (o.isMesh && !o.userData.outline) out.push(o); }); return out; };
+const topOf = (T, m) => { m.updateWorldMatrix(true, false); return new T.Box3().setFromObject(m).max.y; };
+
+test("setArea: near taken → tiles + empty group at the mod box centre; null → plants back", async () => {
+  const { T, f, center } = await plotFloor();
+  const P = planFloor(20, 20), box = modBox(P.plots.near, "near");
+  const tall = () => meshesOf(f.group.getObjectByName("plot-near")).some((m) => topOf(T, m) > 1);
+  assert.ok(tall(), "default content has plants");
+  const np = P.plots.near;
+  // pots and trunks stand inside the plot; leaves may lean out over the glass line as they always did on main (1.0 slack)
+  for (const m of meshesOf(f.group.getObjectByName("plot-near"))) {
+    m.updateWorldMatrix(true, false);
+    const bb = new T.Box3().setFromObject(m), e = 1.0;
+    assert.ok(bb.min.x >= np.x0 + center.x - e && bb.max.x <= np.x1 + center.x + e && bb.min.z >= np.z0 + center.z - e && bb.max.z <= np.z1 + center.z + e, `default content outside the plot: ${JSON.stringify([bb.min, bb.max])}`);
+  }
+  const g = f.setArea("near", { glass: true });
+  assert.equal(f.areaGroup("near"), g);
+  assert.equal(g.children.length, 0);
+  g.updateWorldMatrix(true, false);
+  const wp = new T.Vector3().setFromMatrixPosition(g.matrixWorld);
+  assert.ok(Math.abs(wp.x - ((box.x0 + box.x1) / 2 + center.x)) < 1e-9 && Math.abs(wp.z - ((box.z0 + box.z1) / 2 + center.z)) < 1e-9 && Math.abs(wp.y - 0.012) < 1e-9, `${wp.x},${wp.y},${wp.z}`);
+  assert.ok(Math.abs(g.rotation.y - Math.PI) < 1e-9, "turned half round: the model's +z (where people walk up) faces the office, -z");
+  assert.ok(Math.abs(g.position.y - 0.012) < 1e-9, "stands on the tiles (1.2 cm), so flat things at y 0 are not buried in them");
+  const ff = f.group.getObjectByName("front-fill");
+  assert.ok(ff && ff.parent === f.group && meshesOf(ff).length > 0, "the planter and bench outside the plot stay when a mod takes it");
+  const fb = new T.Box3().setFromObject(ff);
+  assert.ok(fb.max.x <= P.plots.near.x0 + center.x + 1e-6, `and stand outside it (${fb.max.x - P.plots.near.x0 - center.x})`);
+  const plot = f.group.getObjectByName("plot-near");
+  const ms = meshesOf(plot);
+  assert.ok(ms.length >= 1, "tiles");
+  for (const m of ms) assert.ok(topOf(T, m) <= 0.02 + 1e-9, `mesh top ${topOf(T, m)}`);
+  assert.equal(f.setArea("near", null), null);
+  assert.equal(f.areaGroup("near"), null);
+  assert.ok(meshesOf(f.group.getObjectByName("plot-near")).some((m) => topOf(T, m) > 1), "plants are back");
+  f.dispose();
+});
+
+test("setArea: meeting taken keeps glass by default, glass:false removes it, point light count unchanged", async () => {
+  const { T, f, lights, weather } = await plotFloor();
+  const { glassMaterial } = await import("../renderer/scene/style.js");
+  const gm = glassMaterial();
+  const count = () => { let n = 0; f.group.traverse((o) => { if (o.isMesh && o.material === gm) n++; }); return n; };
+  const c0 = count();
+  assert.equal(lights.pointCount, 5); assert.equal(weather.roofs.length, 3);
+  const g = f.setArea("meeting", { glass: true });
+  assert.equal(g.children.length, 0);
+  assert.equal(g.rotation.y, 0, "the meeting room's door is on +z: not turned");
+  assert.ok(Math.abs(g.position.y - 0.012) < 1e-9, "stands on the tiles too");
+  assert.equal(count(), c0, "glass kept");
+  assert.equal(lights.pointCount, 5); assert.equal(weather.roofs.length, 3);
+  const plot = f.group.getObjectByName("plot-meeting");
+  for (const m of meshesOf(plot)) if (m.material !== gm && !(m.material.transparent)) assert.ok(topOf(T, m) <= 3.4, "no furniture over the frame");
+  f.setArea("meeting", { glass: false });
+  assert.ok(count() < c0 && count() > 0, `curtain wall glass stays: ${count()} of ${c0}`);
+  assert.equal(lights.pointCount, 5); assert.equal(weather.roofs.length, 2);
+  assert.equal(f.areaGroup("meeting"), g, "the mod's group survives a glass change");
+  assert.equal(f.group.getObjectByName("ceil-meeting")?.parent ?? null, null, "ceiling gone");
+  for (const m of meshesOf(f.group.getObjectByName("plot-meeting"))) assert.ok(topOf(T, m) <= 0.02 + 1e-9, "only tiles remain");
+  f.setArea("meeting", null);
+  assert.equal(count(), c0); assert.equal(weather.roofs.length, 3); assert.equal(lights.pointCount, 5);
+  assert.ok(f.group.getObjectByName("ceil-meeting"));
+  f.dispose();
+});
+
+test("setArea frees what it replaces and nothing the rest of the floor still uses", async () => {
+  const { f, scene } = await plotFloor();
+  const { isSharedMaterial, isSharedTexture } = await import("../renderer/scene/style.js");
+  const resOf = (o, geos, mats, texs) => {
+    if (o.geometry && !o.isSprite) geos.add(o.geometry);
+    for (const m of [o.material].flat()) if (m && !isSharedMaterial(m)) { mats.add(m); for (const k of ["map", "alphaMap"]) if (m[k] && !isSharedTexture(m[k])) texs.add(m[k]); }
+  };
+  for (const which of ["near", "meeting"]) {
+    const root = f.group.getObjectByName(`plot-${which}`);
+    const geos = new Set(), mats = new Set(), texs = new Set();
+    root.traverse((o) => resOf(o, geos, mats, texs));
+    // everything outside this plot (leaf kit via the other plants, warm materials, the other plot)
+    const og = new Set(), om = new Set(), ot = new Set();
+    f.group.traverse((o) => { if (!root.getObjectById(o.id)) resOf(o, og, om, ot); });
+    const ownGeos = [...geos].filter((x) => !og.has(x)), ownTexs = [...texs].filter((x) => !ot.has(x));
+    const disposed = new Set();
+    for (const x of [...geos, ...mats, ...texs, ...og, ...om, ...ot]) x.addEventListener("dispose", () => disposed.add(x));
+    const batchesBefore = scene.children.filter((c) => c.isInstancedMesh).length;
+    f.setArea(which, { glass: true });
+    assert.ok(ownGeos.length > 0);
+    for (const x of ownGeos) assert.ok(disposed.has(x), `${which}: own geometry not disposed`);
+    for (const t of ownTexs) assert.ok(disposed.has(t), `${which}: own texture not disposed`);
+    for (const x of [...og, ...om, ...ot]) assert.ok(!disposed.has(x), `${which}: freed a resource the floor still uses`);
+    for (const x of geos) if (og.has(x)) assert.ok(!disposed.has(x), `${which}: freed a shared leaf geometry`);
+    for (const m of mats) if (om.has(m)) assert.ok(!disposed.has(m), `${which}: freed a shared material`);
+    assert.notEqual(f.group.getObjectByName(`plot-${which}`), root, "content replaced");
+    assert.ok(scene.children.filter((c) => c.isInstancedMesh).length <= batchesBefore, "instanced parts freed");
+  }
+  f.dispose();
 });

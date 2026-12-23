@@ -51,6 +51,7 @@ import { DEFAULT_BOUNDS, normBounds, parseFloor } from "./bounds.js";
 import { Weather, composeWeather, minutesOf, normalizePreset, parseTime } from "./weather.js";
 import { MIN_FLOOR, DAYLIGHT_SCALE } from "./floorplan.js";
 import { Fader, LightRegistry } from "./style.js";
+import { createModPlots, nearestThing } from "./modplots.js";
 
 const RECHECK_MS = 30000;
 
@@ -105,6 +106,10 @@ export function createOffice(host, overrides = {}) {
     return f;
   };
   let floor = makeFloor();
+  // mod areas (near plot, meeting room): every floor shows the same areas; a floor rebuild re-applies them (attach)
+  const areaListeners = new Set();
+  const modPlots = createModPlots({ onResult: (r) => { for (const f of areaListeners) { try { f(r); } catch (e) { console.error(e); } } } });
+  modPlots.attach(floor);
   // F4: the desk-pod zones of the shown machine (a sibling group of the frozen floor group)
   let zones = null, zonePlan = null;
   // F5: the sticker people of the shown floor (one instanced layer per body; textures shared by everyone)
@@ -114,6 +119,9 @@ export function createOffice(host, overrides = {}) {
       camera: cam.camera, canvas: core.canvas, getFloor: () => floor, bodies: makeBodies(CHARACTERS, atlasLoader()),
       pickExtra: (ray) => zones?.pickScreen?.(ray) ?? null,      // a click on someone's computer = a click on them ({ address, distance })
       pickSign: (ray) => zones?.pickSign?.(ray) ?? null,        // a click on a space's sign: its quick radial ("sign-click", { room, distance })
+      // a click on a mod's entry object ("mod:<id>") or the reception computer ("reception"): "thing-click"
+      pickThing: (ray) => { const r = floor?.pickReception?.(ray); return nearestThing(modPlots.pick(ray), r ? { thing: "reception", distance: r.distance } : null); },
+      onThingHover: (thing) => modPlots.hover(thing),
     });
   } catch (e) { console.error("people layer failed:", e); }
 
@@ -172,6 +180,7 @@ export function createOffice(host, overrides = {}) {
     fader.update(dt, cam.polar());
     lights.update(dt, t);
     floor?.update(dt, t);
+    modPlots.update(dt);
     zones?.update(dt, t);
     people?.update(dt);
     weather.update(dt, t, cam.camera);
@@ -195,7 +204,9 @@ export function createOffice(host, overrides = {}) {
       if (dl != null) detail = dl;
       cam.setFloorBounds(bounds, { reframe });
       weather.setFloorBounds(bounds);
-      floor?.dispose(); floor = makeFloor();
+      if (floor) { modPlots.detach(floor); floor.dispose(); }
+      floor = makeFloor();
+      modPlots.attach(floor);
       return bounds;
     },
     /** The built zones (F4): seatAnchor(address), deskAnchor(zone, slot), setState … (see zones.js). */
@@ -233,6 +244,13 @@ export function createOffice(host, overrides = {}) {
       if (target?.person != null) return people?.outline(target.person) ?? null;
       return zones?.outline(target) ?? null;
     },
+    /** World `mods`: each area's mod model on every floor (loaded once per mod version), state / unread on its animator. */
+    setMods(mods) { modPlots.setMods(mods); },
+    /** A mod's one-shot event (broadcast mod_event): its area animation trigger. */
+    modEvent(id, event) { modPlots.modEvent(id, event); },
+    /** Model load results, one per load: fn({ id, fits } | { id, error }); returns an unsubscribe function. */
+    onAreaResult(fn) { areaListeners.add(fn); return () => areaListeners.delete(fn); },
+    get modPlots() { return modPlots; },
     get preset() { return weather.name; },
     get frames() { return frames; },
     /** Backend state.weather ({kind, fog, …} | null): applied at once, nothing rebuilt. */
@@ -253,6 +271,7 @@ export function createOffice(host, overrides = {}) {
       window.removeEventListener("resize", onResize);
       people?.dispose(); people = null;
       zones?.dispose(); zones = null;
+      modPlots.dispose(); areaListeners.clear();
       floor?.dispose(); floor = null;
       cam.dispose(); weather.dispose(); core.dispose();
       scene.traverse((o) => { o.geometry?.dispose(); });

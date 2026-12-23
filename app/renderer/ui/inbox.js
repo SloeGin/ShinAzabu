@@ -1,5 +1,5 @@
 // F6 · Inbox: everything that needs the person. Asks (blocked agents) first, then finished replies (done), each oldest
-// first. A badge on the button counts them (orange while any ask waits). Clicking an entry focuses that person in the
+// first, then the mods' own entries (by mod, newest first). A badge on the button counts them (orange while any ask waits). Clicking an entry focuses that person in the
 // scene and opens their conversation. DOM text via textContent only (agent text is untrusted).
 import { t } from "../i18n.js";
 
@@ -20,12 +20,17 @@ export function inboxItems(state, { localLabel = null } = {}) {
   const by = (a, b) => (a.since ?? 0) - (b.since ?? 0) || String(a.address).localeCompare(String(b.address));
   const list = (state?.inbox ?? []).filter((e) => e && (e.kind === "ask" || e.kind === "done") && e.address);
   const asks = list.filter((e) => e.kind === "ask").sort(by), dones = list.filter((e) => e.kind === "done").sort(by);
-  return [...asks, ...dones].map((e) => {
+  const people = [...asks, ...dones].map((e) => {
     const d = describe(state, e.address);
     const first = String(e.question ?? "").split("\n").map((s) => s.trim()).filter(Boolean).slice(0, 2).join(" · ");
     const line = e.kind === "done" ? t("完成了，有新回复") : e.readable && first ? first : e.readable ? t("请求权限") : t("无法读取，请在终端中处理");
     return { ...e, name: d.person?.name ?? e.address, roomName: d.roomName, machine: d.machine, floor: d.machine ?? localLabel ?? t("本机"), line };
   });
+  // mods' own entries after them: enabled, valid mods in id order, each one's entries newest first
+  const mods = (state?.mods ?? []).filter((m) => m && m.enabled && m.status !== "invalid").sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const modRows = mods.flatMap((m) => [...(m.entries ?? [])].sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
+    .map((e) => ({ kind: "mod", mod: m.id, modName: m.name ?? m.id, icon: m.icon, entryId: e.id, title: e.title, line: e.line, at: e.at })));
+  return [...people, ...modRows];
 }
 
 /** Badge: { count, asks } (asks colour it). */
@@ -34,9 +39,9 @@ export const badgeOf = (items) => ({ count: items.length, asks: items.filter((i)
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
 export class InboxView {
-  /** host: container element; onPick(address): focus + open; localLabel: the local machine's name (else t("本机")). */
-  constructor({ host, onPick, localLabel = null }) {
-    this.onPick = onPick; this.localLabel = localLabel; this.open = false; this.items = []; this.sig = null;
+  /** host: container element; onPick(address): focus + open; onPickMod(id, entryId): a mod's entry; localLabel: the local machine's name (else t("本机")). */
+  constructor({ host, onPick, onPickMod, localLabel = null }) {
+    this.onPick = onPick; this.onPickMod = onPickMod; this.localLabel = localLabel; this.open = false; this.items = []; this.sig = null;
     this.root = mk("div", "inbox");
     this.button = mk("button", "inbox-btn");
     this.button.type = "button"; this.button.title = t("收件箱");
@@ -61,7 +66,7 @@ export class InboxView {
     this.badge.classList.toggle("ask", b.asks > 0);
     if (!this.open) return;
     // rebuild only when what it shows changes (a patch between mousedown and mouseup must not eat the click)
-    const sig = JSON.stringify(this.items.map((i) => [i.address, i.kind, i.name, i.roomName, i.line]));
+    const sig = JSON.stringify(this.items.map((i) => [i.address, i.kind, i.name, i.roomName, i.line, i.mod, i.entryId, i.title]));
     if (sig === this.sig) return;
     this.sig = sig;
     const frag = document.createDocumentFragment();
@@ -69,6 +74,14 @@ export class InboxView {
     for (const it of this.items) {
       const row = mk("button", `inbox-item ${it.kind}`);
       row.type = "button";
+      if (it.kind === "mod") {
+        const top = mk("div", "inbox-top");
+        top.append(mk("span", "inbox-dot mod"), mk("span", "inbox-name", it.title ?? ""), mk("span", "inbox-where", it.modName));
+        row.append(top, mk("div", "inbox-line", it.line ?? ""));
+        row.addEventListener("click", () => { this.toggle(false); this.onPickMod?.(it.mod, it.entryId); });
+        frag.append(row);
+        continue;
+      }
       row.dataset.address = it.address;   // for the welcome tour's coach marks
       const top = mk("div", "inbox-top");
       top.append(mk("span", `inbox-dot ${it.kind}`), mk("span", "inbox-name", it.name), mk("span", "inbox-where", `${it.floor} · ${it.roomName}`));

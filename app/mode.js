@@ -29,13 +29,22 @@ export function backendEnv(env, { passive }) {
   return out;
 }
 
-/** A backend stdout line after the first: { notify: { title, body, address|null } }, or null for anything else. */
+/**
+ * The backend's arguments to the app's own Node. --disable-sigusr1: SIGUSR1 would open its inspector to anything on
+ * this machine that can send it a signal (mods are refused signals by their guard; this does not rely on that).
+ */
+export function backendArgs(main) {
+  return ["--disable-sigusr1", main];
+}
+
+/** A backend stdout line after the first: { notify: { title, body, address|null, entryId? } }, or null for anything else. */
 export function hostMessage(line) {
   let m;
   try { m = JSON.parse(line); } catch { return null; }
   const n = m?.notify;
   if (!n || typeof n.title !== "string" || !n.title) return null;
-  return { notify: { title: n.title, body: typeof n.body === "string" ? n.body : "", address: typeof n.address === "string" && n.address ? n.address : null } };
+  const entryId = (typeof n.entryId === "string" && n.entryId) || (typeof n.entryId === "number" && Number.isFinite(n.entryId)) ? n.entryId : undefined;
+  return { notify: { title: n.title, body: typeof n.body === "string" ? n.body : "", address: typeof n.address === "string" && n.address ? n.address : null, ...(entryId !== undefined && { entryId }) } };
 }
 
 /** config.json: the backend's own rule (backend/src/main.js), SHINAZABU_CONFIG_DIR or ~/.config/shinazabu. */

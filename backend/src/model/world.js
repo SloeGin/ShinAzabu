@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { roomsFrom } from "./rooms.js";
+import { roomsFrom, runningAgents } from "./rooms.js";
 
 const COALESCE_MS = 100;
 // herdr-core clears an agent's status whenever the root shell is briefly in the foreground (e.g. as a turn ends) and
@@ -19,10 +19,13 @@ export class World extends EventEmitter {
     this.docVersions = {};
     this.machines = [];
     this.activity = {};
-    this.turnEnded = new Set(); // see roomsFrom
+    this.models = new Map();
+    this.turnEnded = new Map(); // see roomsFrom
+    this.wasAgent = new Set();  // addresses that had an agent status since this backend started; see roomsFrom
     this.inbox = [];
     this.forwards = {};
     this.weather = null;
+    this.mods = [];             // see mods/manager.js
     this.postsVer = {};
     this.timer = null;
   }
@@ -40,7 +43,7 @@ export class World extends EventEmitter {
    * dirty when something the rooms / people depend on differs. Returns true when it changed anything.
    */
   reconcile(list) {
-    const sig = (t) => JSON.stringify([t.address, t.state, t.status ?? null, t.labels ?? null, t.foreground?.cwd ?? null, t.cwd ?? null, t.title ?? null, t.turn ?? null, t.parent ?? null, t.status_ms ?? null]);
+    const sig = (t) => JSON.stringify([t.address, t.state, t.status ?? null, t.labels ?? null, t.foreground?.cwd ?? null, t.foreground?.pid ?? null, t.cwd ?? null, t.title ?? null, t.turn ?? null, t.parent ?? null, t.status_ms ?? null, runningAgents(t)]);
     const next = new Map((list ?? []).filter((t) => t && typeof t.address === "string").map((t) => [t.address, t]));
     let same = next.size === this.terminals.size;
     if (same) for (const [a, t] of next) { const cur = this.terminals.get(a); if (!cur || sig(cur) !== sig(t)) { same = false; break; } }
@@ -59,6 +62,8 @@ export class World extends EventEmitter {
       if (data.address) this.terminals.set(addr, { ...data });
     } else if (type === "removed") {
       this.terminals.delete(addr);
+      this.models.delete(addr);
+      this.wasAgent.delete(addr);
     } else {
       const cur = this.terminals.get(addr);
       if (!cur) return;
@@ -97,30 +102,56 @@ export class World extends EventEmitter {
     if (text == null) delete this.activity[address]; else this.activity[address] = text;
     this.#dirty();
   }
-  setTurnEnded(address, on) {
-    if (on === this.turnEnded.has(address)) return;
-    if (on) this.turnEnded.add(address); else this.turnEnded.delete(address);
+  setModel(address, info) {
+    const pane = this.terminals.get(address);
+    if (!pane || !info?.model) return;
+    const { model, effort } = info;
+    const previous = this.models.get(address);
+    const next = { model, effort, app: pane.status?.app, pid: pane.foreground?.pid };
+    if (previous?.model === model && previous.effort === effort && previous.app === next.app && previous.pid === next.pid) return;
+    this.models.set(address, next);
+    this.#dirty();
+  }
+  /** at: when the turn ended (ms, 0 when unknown); null: it has not. */
+  setTurnEnded(address, at) {
+    if (at === (this.turnEnded.get(address) ?? null)) return;
+    if (at != null) this.turnEnded.set(address, at); else this.turnEnded.delete(address);
     this.#dirty();
   }
   setInbox(entries) { this.inbox = entries ?? []; this.#dirty(); }
   setForwards(state) { this.forwards = state ?? {}; this.#dirty(); }
   setPostsVersion(address, v) { this.postsVer[address] = v; this.#dirty(); }
   setWeather(w) { this.weather = w ?? null; this.#dirty(); }
+  setMods(list) { this.mods = list ?? []; this.#dirty(); }
 
   get() {
-    const { rooms, people, shells } = roomsFrom({ docs: this.docs, terminals: this.#terminalsSeen(), machines: this.machines, turnEnded: this.turnEnded });
-    for (const p of people) { p.activity = this.activity[p.address] ?? null; p.posts = this.postsVer[p.address] ?? 0; }
+    const { rooms, people, shells } = roomsFrom({ docs: this.docs, terminals: this.#terminalsSeen(), machines: this.machines, turnEnded: this.turnEnded, wasAgent: this.wasAgent });
+    for (const p of people) {
+      p.activity = this.activity[p.address] ?? null;
+      p.posts = this.postsVer[p.address] ?? 0;
+      const pane = this.terminals.get(p.address), cached = this.models.get(p.address);
+      const info = cached?.app === p.app && cached?.pid === pane?.foreground?.pid ? cached : null;
+      const model = pane?.status?.model ?? info?.model;
+      if (model) p.model = model;
+      if (info?.model === model && info?.effort) p.effort = info.effort;
+    }
     return {
       rooms, people, shells,
-      machines: this.machines, inbox: this.inbox, forwards: this.forwards, weather: this.weather,
+      machines: this.machines, inbox: this.inbox, forwards: this.forwards, weather: this.weather, mods: this.mods,
       docVersions: { ...this.docVersions },
     };
   }
 
   /** Remember agents whose status went from an object to none (live terminals only); a status coming back forgets it. */
   #noteClears(before, after) {
+    for (const [a, cached] of this.models) {
+      const pane = after.get(a);
+      if (!before.has(a) && !after.has(a)) continue;
+      if (!pane || pane.state !== "live" || pane.foreground?.pid !== cached.pid || (pane.status?.app && pane.status.app !== cached.app)) this.models.delete(a);
+    }
     const isStatus = (t) => !!t?.status && typeof t.status === "object";
     for (const [a, t] of after) {
+      if (isStatus(t)) this.wasAgent.add(a);
       const previous = before.get(a);
       if (previous?.status?.app === "codex" && (t?.status?.state !== "working" || previous.turn !== t.turn)) {
         delete this.activity[a];

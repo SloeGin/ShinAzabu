@@ -48,6 +48,22 @@ test("backend: term and term_end messages are emitted as events", async () => {
   ]);
 });
 
+test("backend: mod_event messages are emitted as events", async () => {
+  const b = mk(); const ev = [];
+  b.on("mod_event", (v) => ev.push(v));
+  const ws = await connected(b);
+  ws.recv({ type: "mod_event", id: "printer", event: "ping" });
+  assert.deepEqual(ev, [{ type: "mod_event", id: "printer", event: "ping" }]);
+});
+
+test("backend: mod_panel messages are emitted as events", async () => {
+  const b = mk(); const ev = [];
+  b.on("mod_panel", (v) => ev.push(v));
+  const ws = await connected(b);
+  ws.recv({ type: "mod_panel", id: "fax", msg: { page: 2 } });
+  assert.deepEqual(ev, [{ type: "mod_panel", id: "fax", msg: { page: 2 } }]);
+});
+
 test("request matches results by id; errors reject", async () => {
   const b = mk(); const ws = await connected(b);
   const p1 = b.request("send", { a: 1 });

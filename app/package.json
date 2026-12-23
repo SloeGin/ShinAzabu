@@ -2,7 +2,7 @@
   "name": "shinazabu-app",
   "productName": "Shin Azabu",
   "description": "A miniature 3D office for your AI agents, powered by herdr-core.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -32,6 +32,7 @@
     "files": [
       "main.js",
       "mode.js",
+      "modproto.js",
       "nav.js",
       "window-state.js",
       "preload.cjs",
@@ -45,7 +46,8 @@
         "to": "backend",
         "filter": [
           "package.json",
-          "src/**"
+          "src/**",
+          "mod-sdk/**"
         ]
       },
       {

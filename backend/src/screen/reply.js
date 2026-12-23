@@ -146,15 +146,18 @@ const isNotice = (o) => o.isMeta === true || o.isCompactSummary === true || (typ
  * Did the transcript close the agent's turn? True when, walking back from the end, Claude Code's end-of-turn line
  * (system / turn_duration) comes before any prompt, tool result or assistant line. Notices are skipped (see lastReply).
  */
-export function turnEnded(jsonl) {
+export const turnEnded = (jsonl) => turnEndAt(jsonl) != null;
+
+/** When that closed turn ended (ms, 0 when its line has no time), or null while the turn is open. */
+export function turnEndAt(jsonl) {
   const lines = String(jsonl ?? "").split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
     let o; try { o = JSON.parse(lines[i]); } catch { continue; }
-    if (o.type === "system" && o.subtype === "turn_duration") return true;
-    if (o.type === "assistant") return false;
-    if (o.type === "user" && !isNotice(o)) return false;
+    if (o.type === "system" && o.subtype === "turn_duration") return Date.parse(o.timestamp ?? "") || 0;
+    if (o.type === "assistant") return null;
+    if (o.type === "user" && !isNotice(o)) return null;
   }
-  return false;
+  return null;
 }
 
 export function lastReply(jsonl) {
@@ -316,7 +319,23 @@ export function codexHistory(jsonl, n) {
 // a working directory. An ambiguous lookup returns no history and reply() reads the pane.
 export const codexTranscriptScript = [
   'p=$1; kids=$(pgrep -P "$p" 2>/dev/null)',
-  'f=$(for q in $p $kids; do lsof -p "$q" -Fn 2>/dev/null; done | sed -n \'s/^n\\(.*\\/rollout-[^/]*\\.jsonl\\)$/\\1/p\' | sort -u)',
+  // Follow only this pane's guardian and its App Server, including a Node launcher.
+  // Never descend into tools started by the server or use their resume arguments.
+  'servers=',
+  'for child in $kids; do',
+  '  case "$(ps -ww -o args= -p "$child" 2>/dev/null)" in',
+  '    *"shinazabu-codex-pane"*) ;;',
+  '    *) continue;;',
+  '  esac',
+  '  for launcher in $(pgrep -P "$child" 2>/dev/null); do',
+  '    for q in $launcher $(pgrep -P "$launcher" 2>/dev/null); do',
+  '      case "$(ps -ww -o args= -p "$q" 2>/dev/null)" in',
+  '        *" app-server "*" --listen unix://"*"/control.sock"*) servers="$servers $q";;',
+  '      esac',
+  '    done',
+  '  done',
+  'done',
+  'f=$(for q in $p $kids $servers; do lsof -p "$q" -Fn 2>/dev/null; done | sed -n \'s/^n\\(.*\\/rollout-[^/]*\\.jsonl\\)$/\\1/p\' | sort -u)',
   'if [ -z "$f" ]; then',
   '  id=$(for q in $p $kids; do ps -o args= -p "$q"; done | awk \'{for (i=1;i<NF;i++) if ($i=="resume") print $(i+1)}\' | sort -u)',
   '  case "$id" in *[!A-Za-z0-9._-]*|""|-*) exit 3;; esac',
@@ -381,15 +400,55 @@ export const agyTranscriptScript = [
   'f="$g/brain/$id/.system_generated/logs/transcript_full.jsonl"; [ -f "$f" ] && echo "@session $id" && grep -E \'"type":"USER_INPUT"|"type":"PLANNER_RESPONSE".*"content":\' "$f" | tail -n "${2:-400}"',
 ].join("\n");
 
-// The sh script run on the agent's machine (pid as $1, tail bytes as $2, default 600000): prints the tail of the
-// session's transcript jsonl.
-export const transcriptScript = [
+// Finds the current session of the Claude Code with pid $1: its id in $id and its transcript jsonl in $f.
+const findTranscript = [
   's="$HOME/.claude/sessions/$1.json"; [ -f "$s" ] || exit 3',
   // the first "sessionId" / "cwd" of the one-line json: the current ones (formerNames, later on the line, carries the
   // sessions this process was on before, each with its own "sessionId")
   'id=$(grep -o \'"sessionId": *"[^"]*"\' "$s" | head -1 | sed \'s/.*: *"\\([^"]*\\)"/\\1/\')',
   'cwd=$(grep -o \'"cwd": *"[^"]*"\' "$s" | head -1 | sed \'s/.*: *"\\([^"]*\\)"/\\1/\')',
   'd=$(printf %s "$cwd" | sed \'s/[^A-Za-z0-9]/-/g\')',
+  'f="$HOME/.claude/projects/$d/$id.jsonl"',
+];
+
+// The sh script run on the agent's machine (pid as $1, tail bytes as $2, default 600000): prints the tail of the
+// session's transcript jsonl.
+export const transcriptScript = [
+  ...findTranscript,
   // the session first (a /resume in the agent's terminal changes it): a line no jsonl reader parses
-  'f="$HOME/.claude/projects/$d/$id.jsonl"; [ -f "$f" ] && echo "@session $id" && tail -c "${2:-600000}" "$f"',
+  '[ -f "$f" ] && echo "@session $id" && tail -c "${2:-600000}" "$f"',
+].join("\n");
+
+/**
+ * The model and effort of the newest answer in a Claude Code transcript: { model, effort }, null when there is none.
+ * Claude Code writes both on every "assistant" line; a subagent's lines and the client's own ("<synthetic>") don't count.
+ */
+export function claudeModel(jsonl) {
+  for (const line of String(jsonl ?? "").split("\n").reverse()) {
+    let o; try { o = JSON.parse(line); } catch { continue; }
+    const id = o?.message?.model;
+    if (o?.type !== "assistant" || o.isSidechain === true || typeof id !== "string" || !id || id === "<synthetic>") continue;
+    // claude-opus-5-6 → Opus 5.6, claude-haiku-4-5-20251001 → Haiku 4.5; any other id as it is
+    const m = /claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?!\d)/.exec(id);
+    const model = m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${[m[2], m[3]].filter(Boolean).join(".")}` : id;
+    const effort = typeof o.effort === "string" && o.effort ? o.effort[0].toUpperCase() + o.effort.slice(1) : null;
+    return { model, effort };
+  }
+  return null;
+}
+
+// Like transcriptScript, but for history: only the prompt, answer and end-of-turn lines, without the pictures' data
+// (base64: one screenshot can be a megabyte), so that the tail ($2 bytes) holds turns. Reads the last 100 MB at most.
+export const historyScript = [
+  ...findTranscript,
+  '[ -f "$f" ] || exit 3',
+  'export LC_ALL=C; echo "@session $id"',
+  'tail -c 100000000 "$f" | grep -E \'"type":"(user|assistant)"|"subtype":"turn_duration"\' | sed -E \'s#"(data|base64)":"[A-Za-z0-9+/=]*"#"\\1":""#g\' | tail -c "${2:-2000000}"',
+].join("\n");
+
+// Like transcriptScript, but prints only the last few answers' lines, for claudeModel: it is run often, over ssh too.
+export const modelScript = [
+  ...findTranscript,
+  '[ -f "$f" ] || exit 3',
+  'tail -c 600000 "$f" | grep \'"type":"assistant"\' | grep -v \'"model":"<synthetic>"\' | grep -v \'"isSidechain":true\' | tail -n 3',
 ].join("\n");

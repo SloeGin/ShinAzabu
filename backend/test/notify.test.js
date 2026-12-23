@@ -154,6 +154,14 @@ test("post: the notification goes to the host with the person's address, the sou
   }
 });
 
+test("post: an entryId travels with the notification, and only when given", async () => {
+  const posted = [];
+  const n = notifier({ platform: "darwin", exec: async () => {}, settings: {}, post: (x) => posted.push(x) });
+  await n.notify({ title: "a", address: "mod:m", entryId: "spaces/A" });
+  await n.notify({ title: "b", address: "mod:m" });
+  assert.deepEqual(posted, [{ title: "a", body: "", address: "mod:m", entryId: "spaces/A" }, { title: "b", body: "", address: "mod:m" }]);
+});
+
 test("post: notifications off posts nothing; passive posts nothing", async () => {
   const posted = [];
   const off = notifier({ platform: "darwin", exec: async () => {}, settings: { notifications: false }, post: (x) => posted.push(x) });

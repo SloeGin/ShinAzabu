@@ -71,19 +71,25 @@ export class ConversationPanel {
     this.dot = mk("span", "convo-dot");
     this.agentEl.append(this.dot);
     const who = mk("div", "convo-who");
-    this.nameEl = mk("div", "convo-name"); this.subEl = mk("div", "convo-sub");
+    this.nameEl = mk("div", "convo-name"); this.subEl = mk("span", "convo-context");
     // click the name to rename the agent (an input in its place; Enter or leaving it saves, Esc cancels)
     this.nameEl.setAttribute("role", "button"); this.nameEl.tabIndex = 0;
     this.nameInput = mk("input", "convo-name-input");
     Object.assign(this.nameInput, { type: "text", spellcheck: false, autocomplete: "off", maxLength: MAX_NAME, hidden: true });
     this.nameInput.setAttribute("aria-label", t("名字"));
-    who.append(this.nameEl, this.nameInput, this.subEl);
+    const identity = mk("div", "convo-sub convo-identity");
+    this.modelEl = mk("span", "convo-model");
+    this.modelText = mk("span", "convo-model-text");
+    this.modelEl.append(this.modelText);
+    this.modelEl.hidden = true;
+    identity.append(this.subEl, this.modelEl);
+    who.append(this.nameEl, this.nameInput, identity);
     this.stateEl = mk("span", "convo-state");
     // this agent's terminal in this drawer's place (a window with a prompt)
     this.switchBtn = btn("btn ghost convo-switch", null, t("切换到终端"));
     this.switchBtn.setAttribute("aria-label", t("切换到终端"));
     this.switchBtn.append(terminalIcon());
-    this.closeBtn = btn("convo-x", "×", t("关闭 (Esc)"));
+    this.closeBtn = btn("convo-x", "×", t("关闭"));
     this.closeBtn.setAttribute("aria-label", t("关闭"));
     this.unreadEl = mk("span", "convo-unread");   // shown on a folded drawer's strip only
     head.append(this.agentEl, who, this.unreadEl, this.stateEl, this.switchBtn, this.closeBtn);
@@ -104,7 +110,7 @@ export class ConversationPanel {
     const row = mk("div", "convo-row");
     row.append(this.input, this.sendBtn);
     this.noteEl = mk("div", "convo-note");
-    foot.append(row, this.noteEl, mk("div", "convo-hint", t("Enter 发送 · Shift+Enter 换行 · Esc 关闭")));
+    foot.append(row, this.noteEl, mk("div", "convo-hint", t("Enter 发送 · Shift+Enter 换行 · {key} 收起", { key: /Mac/i.test(globalThis.navigator?.platform ?? "") ? "Cmd+↓" : "Alt+↓" })));
 
     root.append(head, this.activityEl, this.body, this.approvalEl, foot);
     host.append(root);
@@ -348,6 +354,9 @@ export class ConversationPanel {
     this._nameTitle(p);
     this.nameEl.classList.toggle("editable", !!p);
     this.subEl.textContent = [machine ?? this.localLabel ?? t("本机"), roomName || null, p?.app || null].filter(Boolean).join(" · ");
+    this.modelText.textContent = p?.model ? [p.model, p.effort].filter(Boolean).join(" · ") : "";
+    this.modelEl.title = this.modelText.textContent;
+    this.modelEl.hidden = !p?.model;
     this.dot.className = `convo-dot ${state}`;
     const app = p?.app ?? this.lastApp ?? null;
     if (p) this.lastApp = p.app ?? null;
@@ -361,7 +370,7 @@ export class ConversationPanel {
     this.root.dataset.unread = entry?.kind ?? "";
     this.unreadEl.title = entry?.kind === "ask" ? t("请求权限") : entry ? t("完成了，有新回复") : "";
     this.stateEl.className = `convo-state ${state}`;
-    // a turn that ended while a background shell it started still runs (the backend's call): say what still runs
+    // a turn that ended while a background shell or subagent it started still runs (the backend's call): say what still runs
     const bg = (state === "done" || state === "idle") && p?.background ? ` · ${p.background}` : "";
     this.stateEl.textContent = (STATE_TEXT()[state] ?? state) + bg;
     this.root.setAttribute("aria-label", t("{name} 的会话", { name: this.nameEl.textContent }));

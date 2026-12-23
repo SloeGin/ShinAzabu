@@ -3,7 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { CoreClient, findHc } from "./core/client.js";
+import { CoreLines } from "./core/lines.js";
 import { World } from "./model/world.js";
 import { AttachStream } from "./core/attach.js";
 import { TermSessions } from "./services/term.js";
@@ -18,6 +20,8 @@ import { Leftovers } from "./services/leftover.js";
 import { Forwards } from "./services/forward.js";
 import { openablePath } from "./services/openpath.js";
 import { notifier } from "./platform/notify.js";
+import { Mods } from "./mods/manager.js";
+import { SHUTDOWN_KILL_MS } from "./mods/host.js";
 import { createServer } from "./ws/server.js";
 import { t, setLangSource } from "./i18n.js";
 
@@ -30,6 +34,9 @@ const RECONCILE_MS = Number(process.env.SHINAZABU_RECONCILE_MS) || 10000;
 const log = (...a) => console.error("[shinazabu]", ...a);
 const guard = (name, fn) => { let busy = false; return () => { if (busy) return; busy = true; Promise.resolve().then(fn).catch((e) => log(name, "failed:", e?.message ?? e)).finally(() => { busy = false; }); }; };
 const machineOf = (address) => { const i = String(address).indexOf("/"); return i < 0 ? null : address.slice(0, i); };
+
+// the mods' office SDK, which each mod process may read (see mods/host.js)
+const SDK_PATH = fileURLToPath(new URL("../mod-sdk/office.mjs", import.meta.url));
 
 const defaultOpen = (url) => new Promise((resolve, reject) => {
   const cmd = process.platform === "darwin" ? "open" : "xdg-open";
@@ -59,7 +66,8 @@ export async function start({
   const world = new World();
   const events = new CoreClient({ command: hc });
   const docs = new CoreClient({ command: hc });
-  const rpc = new CoreClient({ command: hc });
+  const local = new CoreClient({ command: hc });
+  const rpc = new CoreLines({ main: local, make: () => new CoreClient({ command: hc }) });   // a silent ssh machine holds back only its own requests
 
   let server;
   const toast = (t) => server?.broadcast({ type: "toast", level: t.level ?? "info", title: t.title ?? "", body: t.body ?? "" });
@@ -92,6 +100,22 @@ export async function start({
     onChange: (w) => world.setWeather(w),
   });
 
+  // only http(s) urls reach the browser: the open_url op and a mod's openUrl
+  const openWebUrl = (url) => {
+    if (!/^https?:\/\//i.test(String(url))) throw new Error("only http(s) urls can be opened");
+    return openUrl(String(url));
+  };
+  const modsDir = path.join(configDir, "mods");
+  const mods = new Mods({
+    modsDir, sdkPath: SDK_PATH, world, passive,
+    // merged into the live config, like weatherAuto
+    getConfig: () => config,
+    saveConfig: (next) => { config.mods = next.mods; writeConfig({ ...config }); },
+    broadcast: (msg) => server?.broadcast(msg),
+    notify: (n) => notes.notify(n),
+    openUrl: openWebUrl,
+  });
+
   const handlers = {
     // what the person sends is part of the conversation (a prompt post)
     send: async ({ address, text }) => { const r = await actions.send(address, text); if (r?.ok !== false) posts.addPrompt(address, text); return r; },
@@ -109,10 +133,7 @@ export async function start({
     dismiss_check: ({ address }) => actions.dismissCheck(address),
     forward_start: ({ roomId, port }) => forwards.start(roomId, Number(port)),
     forward_stop: ({ address }) => forwards.stop(address),
-    open_url: ({ url }) => {
-      if (!/^https?:\/\//i.test(String(url))) throw new Error("only http(s) urls can be opened");
-      return openUrl(String(url));
-    },
+    open_url: ({ url }) => openWebUrl(url),
     // a Cmd / Ctrl click on a path in the drawer of `address`: a relative path is its space's folder's; this machine's
     // files only (a remote agent's paths are on another computer)
     open_path: async ({ path: p, address } = {}) => {
@@ -146,6 +167,16 @@ export async function start({
       return next;
     },
     set_shown: ({ room }) => { forwards.setShown(room); },
+    // mods (Settings → Mods, the areas and the mod panel)
+    mod_set: (a) => mods.set(a),
+    mod_rescan: () => mods.scan(),
+    mod_open_folder: () => { fs.mkdirSync(modsDir, { recursive: true }); return openUrl(modsDir); },
+    mod_panel_open: ({ id, entryId, face }) => { mods.panelOpened(id, entryId, face); },
+    mod_panel_visible: ({ id, visible }) => { mods.panelVisible(id, visible); },
+    mod_panel_face: ({ id, face, index }) => { mods.panelFace(id, face, index); },
+    mod_panel_close: ({ id }) => { mods.panelClosed(id); },
+    mod_panel_send: ({ id, msg }) => { mods.panelMessage(id, msg); },   // dropped (mod not reading) still resolves
+    mod_inbox_pick: ({ id, entryId }) => { mods.inboxPicked(id, entryId); },
   };
   // passive: only reads (and local view state) go through; mark_seen is a silent no-op so a shot never turns done → idle
   const PASSIVE_OK = new Set(["reply", "posts", "ssh_hosts", "list_dirs", "list_sessions", "settings_get", "set_shown", "dismiss_check"]);
@@ -171,6 +202,7 @@ export async function start({
   });
   out(JSON.stringify({ port: server.port, token }));
   weather.start();
+  mods.scan().catch((e) => log("mods scan failed:", e?.message ?? e));
 
   // ---- docs and machines ----
   const fetchLocalDoc = guard("local doc", async () => {
@@ -219,7 +251,7 @@ export async function start({
   });
   docs.on("event", (e) => { if (e?.type === "doc" && (e.data?.name ?? "herdr-app") === "herdr-app") fetchLocalDoc(); });
   docs.on("snapshot", () => fetchLocalDoc());
-  for (const [n, c] of [["events", events], ["docs", docs], ["rpc", rpc]]) {
+  for (const [n, c] of [["events", events], ["docs", docs], ["rpc", local]]) {
     c.on("down", () => log(`${n} connection down`));
     c.on("up", () => log(`${n} connection up`));
   }
@@ -235,7 +267,7 @@ export async function start({
     }
   };
   const connectAll = async () => {
-    await attempt("rpc", rpc, async () => { await refreshMachines(); });
+    await attempt("rpc", local, async () => { await refreshMachines(); });
     await Promise.all([
       attempt("events", events, () => events.subscribe({})),
       attempt("docs", docs, () => docs.subscribe({ docs: ["herdr-app"] })),
@@ -263,9 +295,13 @@ export async function start({
     weather.stop();
     posts.stop();
     leftovers.stop();
-    const killer = setTimeout(() => exit(0), 1800);
-    try { if (!passive) await forwards.stopAll(); } catch (e) { log("stopAll failed:", e?.message ?? e); }
+    const killer = setTimeout(() => exit(0), SHUTDOWN_KILL_MS + 300);   // after the mods' SIGKILL (mods/host.js)
+    await Promise.all([
+      (async () => { try { if (!passive) await forwards.stopAll(); } catch (e) { log("stopAll failed:", e?.message ?? e); } })(),
+      mods.stopAll().catch((e) => log("mods stopAll failed:", e?.message ?? e)),   // SIGKILL at SHUTDOWN_KILL_MS
+    ]);
     clearTimeout(killer);
+    rpc.stop();
     exit(0);
   };
   stdin.on("end", shutdown);

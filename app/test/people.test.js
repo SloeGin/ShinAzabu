@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { plan, floorWorld } from "../renderer/layout.js";
+import { planFloor } from "../renderer/scene/floorplan.js";
 import { busyWorld } from "../renderer/fakeworld.js";
 import { walkGrid, findPath, elevatorDoors, waitingSpots, obstacles, isFree, pathLength } from "../renderer/walk.js";
 import SYNCED_ALL from "../renderer/assets/characters/index.js";
@@ -95,6 +96,13 @@ async function setup() {
   return { T, P, made, loader, camera, doorLog, floor };
 }
 const run = (pp, secs, dt = 1 / 30) => { for (let t = 0; t < secs; t += dt) pp.update(dt); };
+
+test("walk grid: the planter and bench along the front glass are obstacles", () => {
+  const p = plan(rooms(1), people([1])), g = walkGrid(p);
+  const P = planFloor(p.floor.w, p.floor.d);
+  assert.equal(P.frontFill.length, 2);
+  for (const r of P.frontFill) assert.equal(isFree(g, (r.x0 + r.x1) / 2 + p.center.x, (r.z0 + r.z1) / 2 + p.center.z), false, r.name);
+});
 
 test("people layer: placed at once on first show, walk in through the elevator, walk out, states and bubbles", async () => {
   const { T, P, loader, camera, doorLog, floor } = await setup();
@@ -557,4 +565,76 @@ test("outline: the four world corners of the sticker as last drawn (seated, stan
   assert.ok(t1 > standHeight("ts1") + 0.5);
   assert.equal(pp.outline("nobody"), null);
   pp.dispose();
+});
+
+/** A canvas stand-in that keeps the pointer listeners, and a window that records CustomEvents. */
+function clickRig() {
+  const on = {};
+  const canvas = { style: {}, addEventListener: (k, f) => { on[k] = f; }, removeEventListener: () => {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 300, height: 200 }) };
+  const events = [];
+  const hadWindow = "window" in globalThis, oldWindow = globalThis.window;
+  globalThis.window = { dispatchEvent: (e) => { events.push({ type: e.type, detail: e.detail }); return true; } };
+  const at = (nx, ny) => ({ clientX: ((nx + 1) / 2) * 300, clientY: ((1 - ny) / 2) * 200, button: 0 });
+  const click = (nx, ny) => { on.pointerdown(at(nx, ny)); on.pointerup(at(nx, ny)); };
+  const move = (nx, ny) => on.pointermove(at(nx, ny));
+  const restore = () => { if (hadWindow) globalThis.window = oldWindow; else delete globalThis.window; };
+  return { canvas, events, click, move, restore };
+}
+
+test("pickThing beats a sticker that is further away; a click emits thing-click with mod:<id>", async () => {
+  const { T, P, loader, camera, floor } = await setup();
+  const rig = clickRig();
+  try {
+    const scene = new T.Scene();
+    let thing = null; const hovers = [];
+    const pp = P.createPeople({ scene }, { camera, canvas: rig.canvas, getFloor: () => floor, bodies: P.makeBodies(SYNCED, loader), wander: false, pickThing: () => thing, onThingHover: (t) => hovers.push(t) });
+    const ps = people(BUSY), p = plan(rooms(8), ps);
+    pp.sync(p, ps); pp.update(1 / 60);
+    const r = [...pp.records.values()].find((x) => { const w = pp.where(x.address), v = new T.Vector3(w.x, w.y + 0.35, w.z).project(camera); return pp.pick(v.x, v.y) === x.address; });
+    const w = pp.where(r.address), v = new T.Vector3(w.x, w.y + 0.35, w.z).project(camera);
+    const d = camera.position.distanceTo(new T.Vector3(w.x, w.y + 0.35, w.z));
+    thing = { thing: "mod:printer", distance: d + 0.5 };
+    assert.equal(pp.target(v.x, v.y).address, r.address, "a mod behind the person loses");
+    thing = { thing: "mod:printer", distance: d - 0.5 };
+    assert.deepEqual(pp.target(v.x, v.y), thing, "a mod in front of the person wins");
+    rig.move(v.x, v.y); pp.update(1 / 60);
+    assert.deepEqual(hovers, ["mod:printer"], "hover reported");
+    assert.equal(rig.canvas.style.cursor, "pointer");
+    rig.click(v.x, v.y);
+    const ev = rig.events.filter((e) => e.type === "thing-click");
+    assert.equal(ev.length, 1);
+    assert.equal(ev[0].detail.thing, "mod:printer");
+    assert.ok(Number.isFinite(ev[0].detail.x) && Number.isFinite(ev[0].detail.y));
+    assert.equal(rig.events.filter((e) => e.type === "person-click").length, 0, "the person behind is not clicked");
+    thing = null; rig.move(v.x, v.y); pp.update(1 / 60);
+    assert.deepEqual(hovers, ["mod:printer", null], "hover cleared");
+    pp.dispose();
+  } finally { rig.restore(); }
+});
+
+test("the reception monitor's pick box emits thing-click reception", async () => {
+  const { T, P, loader, camera } = await setup();
+  const { buildFloor } = await import("../renderer/scene/floor.js");
+  const { LightRegistry, Fader } = await import("../renderer/scene/style.js");
+  const { nearestThing } = await import("../renderer/scene/modplots.js");
+  const rig = clickRig();
+  try {
+    const scene = new T.Scene();
+    const fl = buildFloor({ scene, lights: new LightRegistry(), fader: new Fader(), weather: { name: "day", roofs: [] }, now: () => new Date(2026, 11, 4, 12) }, { w: 20, d: 20 });
+    const box = fl.group.getObjectByName("reception-pick");
+    assert.ok(box, "a pick box on the reception monitor");
+    assert.equal(box.material.visible, false, "never drawn");
+    const c = box.getWorldPosition(new T.Vector3());
+    const ray = new T.Raycaster(); ray.setFromCamera(new T.Vector2(...(() => { const v = c.clone().project(camera); return [v.x, v.y]; })()), camera);
+    const hit = fl.pickReception(ray);
+    assert.ok(hit && hit.distance > 0 && Math.abs(hit.distance - camera.position.distanceTo(c)) < 1, JSON.stringify(hit));
+    ray.set(new T.Vector3(0, 10, -8), new T.Vector3(0, -1, 0));
+    assert.equal(fl.pickReception(ray), null, "elsewhere: no hit");
+    const pickThing = (r) => { const h = fl.pickReception(r); return nearestThing(h ? { thing: "reception", distance: h.distance } : null); };
+    const pp = P.createPeople({ scene }, { camera, canvas: rig.canvas, getFloor: () => fl, bodies: P.makeBodies(SYNCED, loader), wander: false, pickThing });
+    const v = c.clone().project(camera);
+    rig.click(v.x, v.y);
+    assert.deepEqual(rig.events.filter((e) => e.type === "thing-click").map((e) => e.detail.thing), ["reception"]);
+    pp.dispose(); fl.dispose();
+  } finally { rig.restore(); }
 });

@@ -21,7 +21,7 @@ const defaultExec = (cmd, args) => new Promise((resolve, reject) => {
  * notify() runs the platform commands; observe(worldState) is called on every World "change"
  * and notifies only when a known person moves into "blocked" or "done".
  * passive: never notifies or plays a sound (a second, read-only backend).
- * post({title, body, address}): the host app shows the notification itself (Electron: it is Shin Azabu's, and a
+ * post({title, body, address, entryId?}): the host app shows the notification itself (Electron: it is Shin Azabu's, and a
  * click opens that person); without it, osascript (whose notifications belong to Script Editor) or notify-send.
  * Failures are swallowed: notifications are best-effort and must never break the backend.
  */
@@ -39,11 +39,11 @@ export function notifier({ platform = process.platform, exec = defaultExec, sett
     }
   };
 
-  function notify({ title, body = "", sound, address = null } = {}) {
+  function notify({ title, body = "", sound, address = null, entryId } = {}) {
     const jobs = [];
     if (passive) return Promise.resolve(); // --shot / --perf next to a running office: that one notifies
     if (post && on.notifications) {
-      try { post({ title, body, address }); } catch {}
+      try { post({ title, body, address, ...(entryId !== undefined && { entryId }) }); } catch {}
     }
     if (platform === "darwin") {
       if (on.notifications && !post) jobs.push(run("osascript", ["-e", `display notification ${asString(body)} with title ${asString(title)}`]));

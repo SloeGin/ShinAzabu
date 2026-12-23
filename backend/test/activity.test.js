@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { currentActivity } from "../src/screen/activity.js";
+import { currentActivity, currentModel } from "../src/screen/activity.js";
 
 test("screen with a tool bullet: returns the newest bullet line", () => {
   const s = "❯ fix the bug\n● Read(src/a.js)\n● Update(src/a.js)\n✻ Working…\n\n────────────────────────────────\n❯ \n────────────────────────────────\n";
@@ -34,4 +34,10 @@ test("Codex ignores prior turns, drafts, completed commands and the working indi
   assert.equal(currentActivity(start + "  ▸ 1 tool call · Running npm test" + end, "codex"), "Running npm test");
   assert.equal(currentActivity(start + "• Checking the\n  build now.\n  ▸ 2 tool calls · Ran ls" + end, "codex"), "Checking the build now.");
   assert.equal(currentActivity("• Latest progress\n› Ask Codex to do anything\nGPT-6", "codex"), "Latest progress");
+});
+
+test("currentModel: Claude Code's /model line, not other \"Switched to\" output", () => {
+  assert.equal(currentModel("  ⎿  Set model to Opus 5.6 (default)", "claude-code").model, "Opus 5.6");
+  assert.equal(currentModel("  ⎿  Set model to Fable 5.2", "claude-code").model, "Fable 5.2");
+  assert.equal(currentModel("  ⎿  Switched to branch 'main'", "claude-code"), null);
 });

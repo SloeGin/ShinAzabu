@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { askFor, approvalView, approveRequest, reasonText, transportText } from "../renderer/ui/approval.js";
-import { keyAction, escCloses, drawerSwitch as switchOn, drawerFlip as flipOn } from "../renderer/ui/keys.js";
+import { keyAction, escCloses, drawerSwitch as switchOn, drawerMove, drawerFlip as flipOn, drawerFold as foldOn, drawerFoldAll as foldAllOn, caretJump, caretToEnd, flipKey } from "../renderer/ui/keys.js";
 import { inboxItems, badgeOf, describe } from "../renderer/ui/inbox.js";
 import { demoWorld, fakeOps } from "../renderer/fakeworld.js";
 
@@ -88,6 +88,43 @@ test("inbox: asks first, then dones, each oldest first; names and rooms filled i
   assert.deepEqual(badgeOf(inboxItems({})), { count: 0, asks: 0 });
   assert.equal(describe(state, "m/t3").machine, "m");
   assert.equal(describe(state, "x/t99").machine, "x"); // gone: machine from the address
+});
+
+// ---- inbox: mod entries ----
+const modWorld = () => ({
+  rooms: [{ id: "r1", machine: null, name: "api" }], people: [{ address: "t1", room: "r1", name: "A" }],
+  inbox: [{ address: "t1", kind: "ask", since: 5, readable: true, question: "ok?" }, { address: "t1", kind: "done", since: 6 }],
+  mods: [
+    { id: "zed", name: "Zed", icon: "icon.svg", enabled: true, status: "running", entries: [{ id: "z1", title: "Z one", line: "zl", at: 1 }] },
+    { id: "alpha", name: "Alpha", icon: "icon.png", enabled: true, status: "running", entries: [{ id: "a1", title: "old", line: "l1", at: 10 }, { id: "a2", title: "new", line: "l2", at: 20 }] },
+    { id: "off", name: "Off", icon: "i.svg", enabled: false, status: "stopped", entries: [{ id: "o1", title: "hid", line: "", at: 99 }] },
+    { id: "bad", name: "Bad", icon: "i.svg", enabled: true, status: "invalid", entries: [{ id: "b1", title: "hid", line: "", at: 99 }] },
+  ],
+});
+test("inbox: mod entries come after asks and done, grouped by mod, newest first; disabled mods' entries are hidden", () => {
+  const items = inboxItems(modWorld());
+  assert.deepEqual(items.map((i) => i.kind), ["ask", "done", "mod", "mod", "mod"]);
+  assert.deepEqual(items.slice(2).map((i) => [i.mod, i.entryId]), [["alpha", "a2"], ["alpha", "a1"], ["zed", "z1"]]);
+  assert.deepEqual(items[2], { kind: "mod", mod: "alpha", modName: "Alpha", icon: "icon.png", entryId: "a2", title: "new", line: "l2", at: 20 });
+});
+test("inbox: badge counts mod entries, orange only with an ask", () => {
+  const w = modWorld();
+  assert.deepEqual(badgeOf(inboxItems(w)), { count: 5, asks: 1 });
+  w.inbox = [];
+  assert.deepEqual(badgeOf(inboxItems(w)), { count: 3, asks: 0 });
+});
+test("inbox: clicking a mod row calls onPickMod with id and entryId; a person row still calls onPick", async () => {
+  const dom = new JSDOM("<!doctype html><body><div id=ui></div></body>");
+  globalThis.document = dom.window.document;
+  const { InboxView } = await import("../renderer/ui/inbox.js");
+  const picked = [];
+  const v = new InboxView({ host: dom.window.document.getElementById("ui"), onPick: (a) => picked.push(["person", a]), onPickMod: (id, e) => picked.push(["mod", id, e]) });
+  v.setState(modWorld()); v.toggle(true);
+  const rows = [...v.list.querySelectorAll("button.inbox-item")];
+  assert.equal(rows.length, 5);
+  assert.match(rows[2].textContent, /new/); assert.match(rows[2].textContent, /Alpha/);
+  rows[3].click(); rows[0].click();
+  assert.deepEqual(picked, [["mod", "alpha", "a1"], ["person", "t1"]]);
 });
 
 // ---- the panel under jsdom (DOM wiring of the same rules) ----
@@ -339,7 +376,33 @@ test("conversations: several drawers at once, each closed on its own; drafts sur
   assert.ok(plan.fits);
   plan = planLayout(ps, ["a", "d", "c", "b"], 1440);
   assert.deepEqual(ps.map((p) => plan.widths.get(p)), [600, STRIP_W, STRIP_W, 600], "using a folded one opens it, the least recent folds");
-  assert.ok(plan.rights.get("d") < plan.rights.get("c"), "the newest stands rightmost");
+  assert.deepEqual(plan.panels, ps, "automatic folding preserves panel order");
+  assert.ok(plan.rights.get("d") < plan.rights.get("c"));
+});
+
+test("caretToEnd: Cmd+← / → jump to the start / end of the whole text, then the drawer switches", () => {
+  const k = (key, mods = {}) => ({ key, metaKey: true, shiftKey: false, altKey: false, ctrlKey: false, preventDefault() {}, ...mods });
+  const ta = (value, a, b = a) => { const el = { tagName: "TEXTAREA", value, selectionStart: a, selectionEnd: b, scrollTop: 5, scrollHeight: 99,
+    setSelectionRange(x, y) { el.selectionStart = x; el.selectionEnd = y; } }; return el; };
+  let el = ta("one\ntwo\nthree", 4);   // start of line 2
+  assert.equal(caretToEnd(k("ArrowLeft"), el, true), true); assert.equal(el.selectionStart, 0); assert.equal(el.selectionEnd, 0); assert.equal(el.scrollTop, 0);
+  assert.equal(caretToEnd(k("ArrowLeft"), el, true), false, "already at the start");
+  assert.equal(switchOn(k("ArrowLeft"), el, true), -1, "so the drawer switches");
+  el = ta("one\ntwo", 4);
+  assert.equal(caretToEnd(k("ArrowRight"), el, true), true); assert.equal(el.selectionStart, 7); assert.equal(el.selectionEnd, 7); assert.equal(el.scrollTop, 99);
+  assert.equal(caretToEnd(k("ArrowRight"), el, true), false); assert.equal(switchOn(k("ArrowRight"), el, true), 1);
+  el = ta("hello", 2, 5);
+  assert.equal(caretToEnd(k("ArrowLeft"), el, true), true); assert.deepEqual([el.selectionStart, el.selectionEnd], [0, 0], "a selection collapses to the end it jumps to");
+  el = ta("hello", 0, 3);
+  assert.equal(caretToEnd(k("ArrowRight"), el, true), true); assert.deepEqual([el.selectionStart, el.selectionEnd], [5, 5]);
+  assert.equal(caretToEnd(k("ArrowLeft"), ta("a\nb", 2), false), false, "off the Mac nothing moves");
+  assert.equal(caretToEnd(k("ArrowLeft", { metaKey: false, altKey: true }), ta("a\nb", 2), false), false);
+  assert.equal(caretToEnd(k("ArrowUp"), ta("a\nb", 2), true), false, "only ← / →");
+  assert.equal(caretToEnd(k("ArrowLeft", { shiftKey: true }), ta("a\nb", 2), true), false);
+  assert.equal(caretToEnd(k("ArrowLeft", { isComposing: true }), ta("a\nb", 2), true), false);
+  const xt = { ...ta("ls\nx", 2), classList: { contains: (c) => c === "xterm-helper-textarea" } };
+  assert.equal(caretToEnd(k("ArrowLeft"), xt, true), false, "a terminal is not a text field");
+  assert.equal(caretToEnd(k("ArrowLeft"), null, true), false);
 });
 
 test("drawerSwitch: Cmd+← / → only, and in a field only once the caret is at that end", () => {
@@ -363,22 +426,108 @@ test("drawerSwitch: Cmd+← / → only, and in a field only once the caret is at
   assert.equal(drawerSwitch(k("ArrowLeft"), xt), -1, "a terminal always switches");
 });
 
-test("drawerFlip: Cmd+↑ / ↓ only; immediate anywhere in a field; Alt off the Mac", () => {
+test("drawerMove: Shift+Cmd+← / → on the Mac; in a field only with the caret collapsed at that end", () => {
+  const k = (key, mods = {}) => ({ key, metaKey: true, shiftKey: true, altKey: false, ctrlKey: false, ...mods });
+  const mv = (e, el = null) => drawerMove(e, el, true);
+  assert.equal(mv(k("ArrowLeft")), -1); assert.equal(mv(k("ArrowRight")), 1);
+  assert.equal(mv(k("ArrowUp")), 0);
+  assert.equal(mv(k("ArrowLeft", { shiftKey: false })), 0, "Shift is required: Cmd+← alone switches");
+  assert.equal(mv(k("ArrowLeft", { metaKey: false })), 0, "Shift+← selects");
+  for (const m of ["altKey", "ctrlKey"]) assert.equal(mv(k("ArrowRight", { [m]: true })), 0, `Shift+Cmd+${m} is not it`);
+  assert.equal(mv(k("ArrowLeft", { isComposing: true })), 0, "never while composing");
+  assert.equal(mv(k("ArrowLeft", { keyCode: 229 })), 0);
+  const ta = (value, a, b = a) => ({ tagName: "TEXTAREA", value, selectionStart: a, selectionEnd: b });
+  assert.equal(mv(k("ArrowLeft"), ta("", 0)), -1, "an empty field moves both ways");
+  assert.equal(mv(k("ArrowRight"), ta("", 0)), 1);
+  assert.equal(mv(k("ArrowLeft"), ta("hello", 3)), 0, "mid-text: the field selects to the start");
+  assert.equal(mv(k("ArrowLeft"), ta("hello", 0, 3)), 0, "a selection reaching the start still does not move");
+  assert.equal(mv(k("ArrowLeft"), ta("hello", 0)), -1, "collapsed at the start: moves");
+  assert.equal(mv(k("ArrowRight"), ta("hello", 0)), 0);
+  assert.equal(mv(k("ArrowRight"), ta("hello", 3, 5)), 0, "a selection reaching the end still does not move");
+  assert.equal(mv(k("ArrowRight"), ta("hello", 5)), 1);
+  assert.equal(mv(k("ArrowLeft"), { tagName: "INPUT", type: "text", value: "ab", selectionStart: 1, selectionEnd: 1 }), 0, "a text input too");
+  assert.equal(mv(k("ArrowLeft"), { tagName: "INPUT", type: "checkbox" }), -1, "not a text field");
+  const xt = { ...ta("ls", 1), classList: { contains: (c) => c === "xterm-helper-textarea" } };
+  assert.equal(mv(k("ArrowLeft"), xt), -1, "a terminal always moves");
+});
+
+test("drawerMove off the Mac: Shift+Alt+← / →, and in a field it always moves", () => {
+  const k = (key, mods = {}) => ({ key, altKey: true, shiftKey: true, metaKey: false, ctrlKey: false, ...mods });
+  const mv = (e, el = null) => drawerMove(e, el, false);
+  assert.equal(mv(k("ArrowLeft")), -1); assert.equal(mv(k("ArrowRight")), 1);
+  assert.equal(mv(k("ArrowLeft", { shiftKey: false })), 0, "Alt+← alone switches");
+  assert.equal(mv(k("ArrowLeft", { altKey: false, metaKey: true })), 0, "Shift+Super+← is not it");
+  for (const m of ["metaKey", "ctrlKey"]) assert.equal(mv(k("ArrowRight", { [m]: true })), 0);
+  assert.equal(mv(k("ArrowLeft", { isComposing: true })), 0);
+  assert.equal(mv(k("ArrowLeft"), { tagName: "TEXTAREA", value: "hello", selectionStart: 3, selectionEnd: 3 }), -1, "mid-text moves");
+});
+
+test("drawerFlip and drawerFold: Cmd+↑ and Cmd+↓ respectively; immediate anywhere in a field; Alt off the Mac", () => {
   const k = (key, mods = {}) => ({ key, metaKey: true, shiftKey: false, altKey: false, ctrlKey: false, ...mods });
-  assert.equal(flipOn(k("ArrowUp"), null, true), true); assert.equal(flipOn(k("ArrowDown"), null, true), true);
+  assert.equal(flipOn(k("ArrowUp"), null, true), true); assert.equal(flipOn(k("ArrowDown"), null, true), false);
+  assert.equal(foldOn(k("ArrowDown"), null, true), true); assert.equal(foldOn(k("ArrowUp"), null, true), false);
+  assert.equal(foldOn(k("Escape"), null, true), false);
+  assert.equal(foldAllOn(k("ArrowDown", { shiftKey: true }), null, true), true);
+  assert.equal(foldOn(k("ArrowDown", { shiftKey: true }), null, true), false);
+  assert.equal(foldAllOn(k("ArrowDown"), null, true), false);
+  assert.equal(foldAllOn(k("Escape", { shiftKey: true }), null, true), false);
+  assert.equal(foldAllOn(k("ArrowDown", { shiftKey: true, isComposing: true }), null, true), false);
+  assert.equal(foldAllOn(k("ArrowDown", { shiftKey: true, metaKey: false, altKey: true }), null, false), true);
+  assert.equal(foldOn(k("ArrowDown", { isComposing: true }), null, true), false);
   assert.equal(flipOn(k("ArrowLeft"), null, true), false, "← / → switch drawers instead");
   for (const m of ["shiftKey", "altKey", "ctrlKey"]) assert.equal(flipOn(k("ArrowUp", { [m]: true }), null, true), false, `Cmd+${m}+↑ keeps its meaning`);
   assert.equal(flipOn(k("ArrowUp", { isComposing: true }), null, true), false);
   const ta = (value, a) => ({ tagName: "TEXTAREA", value, selectionStart: a, selectionEnd: a });
   assert.equal(flipOn(k("ArrowUp"), ta("hello", 3), true), true, "mid-text flips immediately");
-  assert.equal(flipOn(k("ArrowDown"), { ...ta("hello", 1), selectionEnd: 4 }, true), true);
+  assert.equal(foldOn(k("ArrowDown"), { ...ta("hello", 1), selectionEnd: 4 }, true), true);
   assert.equal(flipOn(k("ArrowUp"), ta("hello", 0), true), true);
-  assert.equal(flipOn(k("ArrowDown"), ta("hello", 5), true), true);
+  assert.equal(foldOn(k("ArrowDown"), ta("hello", 5), true), true);
   const xt = { ...ta("ls", 1), classList: { contains: (cl) => cl === "xterm-helper-textarea" } };
-  assert.equal(flipOn(k("ArrowDown"), xt, true), true, "a terminal always turns");
+  assert.equal(foldOn(k("ArrowDown"), xt, true), true, "a terminal can fold");
   const alt = (key) => ({ key, metaKey: false, shiftKey: false, altKey: true, ctrlKey: false });
   assert.equal(flipOn(alt("ArrowUp"), ta("hello", 3), false), true, "off the Mac: Alt, always");
+  assert.equal(foldOn(alt("ArrowDown"), ta("hello", 3), false), true);
   assert.equal(flipOn(k("ArrowUp"), null, false), false);
+});
+
+test("caretJump: Cmd+↑ / ↓ (sent by main) move a text field's caret to its start / end, as the Mac would", () => {
+  const dom = new JSDOM(`<textarea id="t"></textarea><input id="i" type="text"><input id="s" type="search"><input id="c" type="checkbox"><textarea id="x" class="xterm-helper-textarea"></textarea>`);
+  const $ = (id) => dom.window.document.getElementById(id);
+  const ta = $("t");
+  ta.value = "line one\nline two";
+  ta.setSelectionRange(5, 7);
+  assert.equal(caretJump(ta, -1, true), true);
+  assert.deepEqual([ta.selectionStart, ta.selectionEnd], [0, 0]);
+  assert.equal(caretJump(ta, 1, true), true);
+  assert.deepEqual([ta.selectionStart, ta.selectionEnd], [17, 17]);
+  const inp = $("i");
+  inp.value = "hello";
+  inp.setSelectionRange(2, 2);
+  assert.equal(caretJump(inp, 1, true), true);
+  assert.equal(inp.selectionStart, 5);
+  $("s").value = "q";
+  assert.equal(caretJump($("s"), -1, true), true);
+  assert.equal(caretJump($("c"), -1, true), false, "not a text field");
+  assert.equal(caretJump($("x"), -1, true), false, "a terminal has no caret there");
+  assert.equal(caretJump(dom.window.document.body, -1, true), false);
+  assert.equal(caretJump(null, -1, true), false);
+  inp.setSelectionRange(2, 2);
+  assert.equal(caretJump(inp, -1, false), false, "off the Mac Alt+↑ moves no caret (the platform does not either)");
+  assert.equal(inp.selectionStart, 2);
+});
+
+test("flipKey: the drawer turns if it can; otherwise a focused text field gets the caret jump", () => {
+  const dom = new JSDOM(`<textarea id="t"></textarea>`);
+  const ta = dom.window.document.getElementById("t");
+  ta.value = "abc";
+  ta.setSelectionRange(1, 1);
+  const turned = [];
+  assert.equal(flipKey(1, (d) => { turned.push(d); return true; }, ta, true), "turned");
+  assert.deepEqual(turned, [1]);
+  assert.equal(ta.selectionStart, 1, "a turn moves no caret");
+  assert.equal(flipKey(1, () => false, ta, true), "caret", "nothing turned (no drawer, a form open, flip false)");
+  assert.equal(ta.selectionStart, 3);
+  assert.equal(flipKey(-1, () => false, dom.window.document.body, true), null);
 });
 
 test("drawerSwitch off the Mac: Alt+← / → only, and in a field it always switches", () => {
@@ -408,11 +557,48 @@ test("conversations: cycle goes left / right through the drawers, wrapping, and 
   const strip = c.panels.find((p) => p.root.classList.contains("folded"));
   assert.ok(strip, "three drawers in 1440: one folds");
   assert.equal(c.cycle(-1), true); assert.equal(c.address, "t1", "left of the leftmost wraps to the rightmost");
+  assert.deepEqual(c.addresses, ["t3", "t2", "t1"], "automatic folding preserves the order");
   assert.equal(c.cycle(1), true); assert.equal(c.address, "t3", "and back");
   c.cycle(1); assert.equal(c.address, "t2");
   const now = c.panels.find((p) => p.address === "t2");
   assert.equal(now.root.classList.contains("folded"), false, "the drawer switched to is open");
   assert.equal(dom.window.document.activeElement, now.input, "and its composer has the focus");
+});
+
+test("conversations: move swaps expanded and automatically folded drawers, respecting explicit folds", async () => {
+  const dom = new JSDOM("<!doctype html><body><div id=ui></div></body>");
+  globalThis.document = dom.window.document; globalThis.innerWidth = 1440;
+  const { Conversations } = await import("../renderer/ui/conversations.js");
+  const { createMarkdown } = await import("../renderer/ui/markdown.js");
+  const st = { rooms: [{ id: "r1", machine: null, name: "api" }], people: ["t1", "t2", "t3"].map((a) => ({ address: a, room: "r1", name: a, state: "idle", since: 1 })), inbox: [] };
+  const c = new Conversations({ host: dom.window.document.getElementById("ui"), getState: () => st, markdown: createMarkdown(dom.window), request: async () => [], drafts: { get: () => "", set() {} } });
+  const right = (a) => parseFloat(c.panels.find((p) => p.address === a).root.style.right);
+  assert.equal(c.move(1), false, "no drawers: nothing");
+  c.open("t1");
+  assert.equal(c.move(-1), false, "one drawer: nothing"); assert.equal(c.move(1), false);
+  c.open("t2"); c.open("t3");
+  assert.deepEqual(c.addresses, ["t3", "t2", "t1"]); assert.equal(c.address, "t3");
+  assert.equal(c.move(-1), false, "the leftmost cannot go further left (no wrap)");
+  assert.deepEqual(c.addresses, ["t3", "t2", "t1"]);
+  const strip = c.panels.find((p) => p.root.classList.contains("folded"));
+  assert.equal(strip?.address, "t1", "three drawers in 1440: the least recently used folds");
+  assert.equal(c.move(1), true);
+  assert.deepEqual(c.addresses, ["t2", "t3", "t1"]); assert.equal(c.address, "t3", "still the active one");
+  assert.ok(right("t3") < right("t2"), "laid out again: t3 now stands right of t2");
+  assert.equal(dom.window.document.activeElement, c.panels[1].input, "and keeps the focus");
+  assert.equal(c.move(1), true, "automatically folded drawers can be crossed");
+  assert.deepEqual(c.addresses, ["t2", "t1", "t3"]); assert.equal(c.address, "t3");
+  assert.ok(right("t3") < right("t1") && right("t1") < right("t2"));
+  assert.equal(c.move(-1), true); assert.deepEqual(c.addresses, ["t2", "t3", "t1"]);
+  c.open("t1"); c.fold();
+  assert.equal(c.address, "t3");
+  assert.equal(c.move(1), false, "ordinary explicitly folded drawers cannot be crossed");
+  st.inbox = [{ address: "t1", kind: "done" }]; c.update();
+  assert.equal(c.move(1), true, "keyboard movement enters the reminder group");
+  assert.equal(c.address, "t1");
+  assert.deepEqual(c.addresses, ["t2", "t3", "t1"]);
+  assert.equal(c.active.root.classList.contains("folded"), false);
+  assert.equal(dom.window.document.activeElement, c.active.input);
 });
 
 test("conversations: with no drawer focused, → enters the leftmost and ← the rightmost; a click outside lets go of the focus", async () => {
@@ -454,15 +640,50 @@ test("conversations: foldAll folds every drawer into a strip and lets go of the 
   assert.equal(c.foldAll(), true);
   assert.deepEqual(folded(), ["t3", "t2", "t1"], "all folded, none closed");
   assert.equal(c.hasFocus, false, "the focus left the drawers");
+  assert.equal(c.cycle(1), false, "no eligible drawer when all are explicitly folded without reminders");
+  assert.equal(c.cycle(-1), false);
   assert.equal(c.foldAll(), false, "already folded: nothing to do");
   c.panels.find((p) => p.address === "t2").root.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
   assert.deepEqual(folded(), ["t3", "t1"], "a click on a strip opens that one only");
-  c.cycle(1);
-  assert.equal(c.address, "t1"); assert.deepEqual(folded(), ["t3"], "Cmd+→ (from t2) unfolds the one it goes to");
+  assert.equal(c.cycle(1), false, "ordinary explicitly folded strips are skipped");
+  assert.equal(c.cycle(-1), false);
+  st.inbox = [{ address: "t3", kind: "done" }]; c.update();
+  assert.equal(c.cycle(1), true);
+  assert.equal(c.address, "t3"); assert.deepEqual(folded(), ["t1"], "Cmd+→ unfolds the strip with a reminder");
   c.open("t4");
-  assert.deepEqual(folded(), ["t3"], "a new drawer opens; the folded one stays folded");
-  c.open("t3");
+  assert.deepEqual(folded(), ["t1"], "a new drawer opens; the folded one stays folded");
+  c.pointerDown(dom.window.document.body);
+  assert.equal(c.cycle(-1), true);
+  assert.equal(c.address, "t3", "from the office, left skips ordinary explicit folds");
+  c.open("t1");
   assert.deepEqual(folded(), [], "opening its person unfolds it");
+});
+
+test("conversations: folded reminders stay between expanded panels and ordinary strips as inbox changes", async () => {
+  const dom = new JSDOM("<!doctype html><body><div id=ui></div></body>");
+  globalThis.document = dom.window.document; globalThis.innerWidth = 3000;
+  const { Conversations } = await import("../renderer/ui/conversations.js");
+  const { createMarkdown } = await import("../renderer/ui/markdown.js");
+  const st = { rooms: [], people: ["t1", "t2", "t3", "t4"].map((address) => ({ address, name: address, state: "idle" })), inbox: [] };
+  const c = new Conversations({ host: dom.window.document.getElementById("ui"), getState: () => st, markdown: createMarkdown(dom.window), request: async () => [], drafts: { get: () => "", set() {} } });
+  for (const a of ["t1", "t2", "t3", "t4"]) c.open(a);
+  c.foldAll(); c.open("t4");
+  st.inbox = [{ address: "t1", kind: "done" }, { address: "t2", kind: "ask" }]; c.update();
+  assert.deepEqual(c.addresses, ["t4", "t2", "t1", "t3"]);
+  assert.equal(c.panels[0].root.classList.contains("folded"), false);
+  assert.ok(c.panels.slice(1).every((p) => p.root.classList.contains("folded")));
+  st.inbox = [{ address: "t1", kind: "done" }]; c.update();
+  assert.deepEqual(c.addresses, ["t4", "t1", "t2", "t3"], "clearing a reminder moves it behind remaining reminders");
+  c.open("t3");
+  assert.deepEqual(c.addresses, ["t4", "t3", "t1", "t2"]);
+  globalThis.innerWidth = 800; c._layout();
+  assert.deepEqual(c.addresses, ["t4", "t3", "t1", "t2"], "automatic folding keeps the expanded group in place");
+  st.inbox.push({ address: "t4", kind: "ask" }); c.update();
+  assert.deepEqual(c.addresses, ["t4", "t3", "t1", "t2"], "a reminder on an automatically folded panel leaves its position unchanged");
+  globalThis.innerWidth = 3000; c._layout();
+  assert.deepEqual(c.addresses, ["t4", "t3", "t1", "t2"]);
+  assert.ok(c.panels.slice(0, 2).every((p) => !p.root.classList.contains("folded")), "space restored: automatic folds reopen in place");
+  for (let i = 1; i < c.panels.length; i++) assert.ok(parseFloat(c.panels[i - 1].root.style.right) > parseFloat(c.panels[i].root.style.right));
 });
 
 test("conversations: onOpen reports whose drawer is open (not folded), after every layout", async () => {
@@ -499,13 +720,15 @@ test("conversations: fold() folds the active drawer and moves the focus left (ri
   assert.deepEqual(c.addresses, ["t3", "t2", "t1"]);
   c.open("t2");
   assert.equal(c.fold(), true);
+  assert.deepEqual(c.addresses, ["t3", "t1", "t2"]);
   assert.deepEqual(folded(), ["t2"]); assert.equal(c.address, "t3", "the one on its left");
   assert.equal(doc.activeElement, at("t3").input);
   c.fold();
-  assert.deepEqual(folded(), ["t3", "t2"]); assert.equal(c.address, "t1", "the leftmost open: the one on its right");
+  assert.deepEqual(c.addresses, ["t1", "t2", "t3"]);
+  assert.deepEqual(folded(), ["t2", "t3"]); assert.equal(c.address, "t1", "the leftmost open: the one on its right");
   assert.equal(doc.activeElement, at("t1").input);
   c.fold();
-  assert.deepEqual(folded(), ["t3", "t2", "t1"], "the last open one folds too");
+  assert.deepEqual(folded(), ["t2", "t3", "t1"], "the last open one folds too");
   assert.equal(c.hasFocus, false, "and the focus leaves the drawers");
   assert.equal(c.fold(), false, "nothing open: nothing to fold");
 });
@@ -556,8 +779,11 @@ test("conversations: closing a drawer reopens a strip folded only for room; a st
   // a strip folded by Esc stays a strip after another closes
   c.open("t2"); c.open("t3");
   c.fold();                                    // t3 folded by Esc (t2 is a strip for room)
+  assert.equal(c.address, "t2", "Esc focuses and expands the automatically folded neighbor");
+  assert.equal(dom.window.document.activeElement, c.active.input);
+  assert.deepEqual(folded(), ["t3"]);
   c.open("t1");                                // t1 open; t2 and t3 strips
-  assert.deepEqual(folded(), ["t3", "t2"]);
+  assert.deepEqual(folded(), ["t2", "t3"]);
   c.close("t1");
   assert.deepEqual(folded(), ["t3"], "the Esc-folded strip stays a strip; the room-folded one (t2) opens");
   assert.equal(c.address, "t2");
@@ -1263,9 +1489,9 @@ test("conversations: switching a folded drawer unfolds it and makes it active", 
   const x = await convosEnv(); const { c } = x;
   c.open("t2"); c.open("t1"); await tick();
   c.fold();                                  // t1 (active) folds; t2 becomes active
-  assert.ok(c.panels[0].root.classList.contains("folded"));
+  assert.ok(c.panels[1].root.classList.contains("folded"));
   c.switchView("t1", "terminal"); await tick();
-  const p = c.panels[0];
+  const p = c.panels[1];
   assert.ok(p instanceof x.T); assert.equal(p.root.classList.contains("folded"), false); assert.equal(c.active, p);
   x.done();
 });
@@ -1300,6 +1526,24 @@ test("conversations: flip (Cmd+↑ / ↓) turns the active drawer over, only whe
   assert.deepEqual([selectionStart, selectionEnd, selectionDirection], [2, 8, "backward"]);
   c.panels[0].switchBtn.disabled = true;
   assert.equal(c.flip(), false, "a disabled switch button: nothing"); assert.ok(!(c.panels[0] instanceof x.T));
+  x.done();
+});
+
+test("conversations: flip(dir) on an active mod panel turns its faces; on an agent drawer still switches chat ⇄ terminal", async () => {
+  const x = await convosEnv(); const { c } = x;
+  x.e.state.mods = [{ id: "f", name: "Chat", icon: "icon.png", enabled: true, status: "running", area: null, panel: "panel/index.html", faces: ["chat", "list"] }];
+  c.open("mod:f"); await tick();
+  const { ModPanel } = await import("../renderer/ui/modpanel.js");
+  assert.ok(c.active instanceof ModPanel, "the mod panel is active");
+  const seen = []; const real = c.active.turn.bind(c.active);
+  c.active.turn = (d) => { seen.push(d); return real(d); };
+  assert.equal(c.flip(), true); assert.equal(c.flip(-1), true);
+  assert.deepEqual(seen, [1, -1], "dir goes to turn(); default 1");
+  c.active.turn = () => false;
+  assert.equal(c.flip(), false, "a panel that cannot turn: false");
+  c.open("t1"); await tick();
+  assert.equal(c.flip(-1), true); await tick();
+  assert.ok(c.active instanceof x.T, "an agent drawer still goes chat → terminal");
   x.done();
 });
 
@@ -1584,6 +1828,14 @@ test("panel: the header shows the agent's type icon with its state dot; the pers
   panel.open("t1"); await tick(); await tick();
   assert.equal(panel.agentEl.querySelector(".tag-agent").title, "Codex");
   assert.ok(panel.agentEl.querySelector(".convo-dot.idle"));
+  assert.equal(panel.modelEl.hidden, true);
+  Object.assign(st.people[0], { model: "GPT-6.2-Sol", effort: "Medium" }); panel.update();
+  assert.equal(panel.modelEl.textContent, "GPT-6.2-Sol · Medium");
+  assert.equal(panel.subEl.parentElement, panel.modelEl.parentElement);
+  assert.equal(panel.subEl.textContent, "本机 · api · codex");
+  assert.equal(panel.modelEl.hidden, false);
+  Object.assign(st.people[0], { model: "GPT-6", effort: null }); panel.update();
+  assert.equal(panel.modelEl.textContent, "GPT-6");
   const prompt = panel.mdEl.querySelector(".convo-post.prompt");
   assert.match(prompt.querySelector(".post-head").textContent, /你/, "You · time stays, above the bubble");
   assert.equal(prompt.querySelector(".prompt-bubble").textContent.trim(), "do it", "only the text is in the bubble");
@@ -1678,7 +1930,7 @@ test("conversations: an unfolded strip shows the newest — the chat scrolls to 
   assert.equal(top, 100, "a layout of an open drawer leaves the scroll alone");
   c.switchView("t1", "terminal"); await tick();
   globalThis.__scrolledDown = 0;
-  c.fold(); await tick(); c.panels[0].root.click(); await tick();
+  c.fold(); await tick(); c.panels.find((p) => p.address === "t1").root.click(); await tick();
   assert.equal(globalThis.__scrolledDown, 1, "the terminal at its live end");
   delete globalThis.__scrolledDown;
   x.done();
@@ -1730,7 +1982,7 @@ test("conversations: when an agent leaves, its chat panel or terminal drawer clo
   const x = await convosEnv(); const { c, e } = x;
   c.open("t1"); c.open("t2"); c.open("t3", { kind: "terminal" }); await tick();
   c.fold(); // fold t3 (active); t2 becomes active
-  assert.deepEqual(c.addresses, ["t3", "t2", "t1"]);
+  assert.deepEqual(c.addresses, ["t2", "t1", "t3"]);
   // t1 and t3 leave (one open chat, one folded terminal drawer)
   e.state.people = e.state.people.filter((p) => p.address === "t2");
   c.update();

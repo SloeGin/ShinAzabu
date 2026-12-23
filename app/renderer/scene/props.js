@@ -277,13 +277,18 @@ export function makeProps(K) {
   }
 
   /** Glass meeting room in the far corner. Rect in floor coords; partitions on +x and +z with a door gap. */
-  function meetingRoom(p, r, door) {
+  function meetingRoom(p, r, door, { furniture = true, glass = true } = {}) {
     const g = G(p, 0, 0, 0);
     const w = r.x1 - r.x0, d = r.z1 - r.z0, cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2;
-    bx(g, w - 0.3, 0.012, d - 0.3, W(0x5f6c84), cx, 0, cz, 0);                           // carpet
+    if (glass) meetingGlass(g, r, door);
+    if (furniture) meetingFurniture(g, r, w, d, cx, cz);
+    return g;
+  }
+  /** The partitions, door, frame, bulkhead and sign (what makes the room a glass room). */
+  function meetingGlass(g, r, door) {
     // partitions: frame posts + top rail + glass + frosted manifestation band (y 1.0–1.25)
     const frame = C.dark, gl = K.glass, band = K.frost;
-    const zf = r.z1, xf = r.x1;
+    const zf = r.z1, xf = r.x1, d = r.z1 - r.z0;
     const segZ = [[r.x0 + 0.5, door.x0], [door.x1, xf]];                                  // +z wall (door gap)
     for (const [a, b] of segZ) {
       vplane(g, b - a, 2.6, gl, (a + b) / 2, 1.3, zf);
@@ -304,6 +309,11 @@ export function makeProps(K) {
     // room sign on the bulkhead
     const st = ctex(256, 64, (c, cw, ch) => { c.fillStyle = "#2e3242"; c.fillRect(0, 0, cw, ch); c.fillStyle = "#e8e2d6"; c.font = `900 30px ${FONT_SANS}`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText("会議室  A", cw / 2, ch / 2 + 2); });
     panel(g, 0.9, 0.22, st, (r.x0 + door.x0) / 2 + 0.6, 3.03, zf + 0.07, 0, { K });
+  }
+  /** Carpet, table, chairs, screen and plant. */
+  function meetingFurniture(g, r, w, d, cx, cz) {
+    const xf = r.x1;
+    bx(g, w - 0.3, 0.012, d - 0.3, W(0x5f6c84), cx, 0, cz, 0);                           // carpet
     // table + chairs + screen
     table(g, cx + 0.2, cz, 0, 2.6, 1.05, 0.74, C.woodLight, C.charcoal, 0.02);
     for (const u of [-0.8, 0, 0.8]) { officeChair(g, cx + 0.2 + u, cz + 0.8, PI, C.navy); officeChair(g, cx + 0.2 + u, cz - 0.8, 0, C.navy); }
@@ -314,7 +324,6 @@ export function makeProps(K) {
     panel(tv, 1.42, 0.8, sct, 0, 1.44, 0.035, 0, { lit: true, color: 0xd8ccba, K });
     if (small) { laptop(g, cx - 0.2, 0.74, cz - 0.2, PI); mug(g, cx + 0.7, 0.74, cz - 0.2, 0xffffff); paperStack(g, cx + 0.3, 0.74, cz + 0.25, 0.4, 2); I("cyl", g, cx + 0.2, 0.74 + 0.11, cz, 0.08, 0.22, 0.08, 0xd8e8f0); }
     if (mid) K.plants.fiddleFig(g, K.leaf, xf - 0.45, r.z0 + 0.75, 1.7, 21);
-    return g;
   }
 
   /** Lounge against the −z glass: sofa (back to the window), armchairs, coffee table, rug, lamp, cat. r = lounge rect. */
@@ -545,6 +554,10 @@ export function makeProps(K) {
     bx(mn, 0.16, 0.02, 0.12, C.charcoal, 0, 0, 0, 0); bx(mn, 0.03, 0.22, 0.03, C.charcoal, 0, 0.02, -0.02, 0);
     bx(mn, 0.56, 0.34, 0.03, C.charcoal, 0, 0.2, 0, 0.012);
     vplane(mn, 0.52, 0.3, basic(0x9fb5d8), 0, 0.37, 0.017);
+    // invisible click box over the monitor (stand to top): a click on the reception computer (floor.pickReception)
+    const pickMat = new (R().MeshBasicMaterial)({ visible: false }); K.own(pickMat);
+    const pk = new (R().Mesh)(new (R().BoxGeometry)(0.66, 0.62, 0.3), pickMat);
+    pk.position.set(0, 0.28, 0); pk.name = "reception-pick"; mn.add(pk);
     if (small) {
       I("box", mn, 0, -0.005, 0.25, 0.4, 0.02, 0.13, 0xd8d2c6);
       I("cyl", g, x0 + 0.27, 1.12 + 0.04, z0 + 0.6, 0.08, 0.06, 0.08, 0xc8a24a);                 // bell

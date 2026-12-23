@@ -322,3 +322,45 @@ test("radial: Find in an empty space says nobody and stays on the first ring", (
   assert.equal(r.isOpen, true);
   assert.equal(r.level, 1);
 });
+
+test("radial mods ring: a mod whose id is \"manage\" or \"next\" has its own slice key; hovering Manage lights only Manage", () => {
+  const mod = (id) => ({ id, name: id.toUpperCase(), icon: "icon.svg", area: null, enabled: true, status: "running" });
+  const st = { rooms: [], people: [], mods: [mod("manage"), mod("next")] };
+  const calls = [];
+  const { r } = make(st, calls, { actions: { openMod: (id) => calls.push(["openMod", id]), manageMods: () => calls.push(["manage"]) } });
+  r.openMods(600, 400);
+  const keys = r.slices.map((s) => s.key);
+  assert.deepEqual(keys, ["mod:manage", "mod:next", "manage"]);
+  assert.equal(new Set(keys).size, keys.length);
+  const manage = r.slices.find((s) => s.kind === "manage");
+  enter(manage.path);
+  assert.deepEqual(r.slices.map((s) => s.path.classList.contains("hover")), [false, false, true]);
+  click(r.slices[0].path);
+  assert.deepEqual(calls, [["openMod", "manage"]]);
+});
+
+test("radial mods ring: only area-less enabled mods plus Manage; Manage alone with no mods; 7 mods page like people", () => {
+  const mod = (id, extra = {}) => ({ id, name: id.toUpperCase(), icon: "icon.svg", area: null, enabled: true, status: "running", ...extra });
+  const st = { rooms: [], people: [], mods: [mod("a"), mod("b", { area: "near" }), mod("c", { enabled: false }), mod("d", { status: "invalid" }), mod("e")] };
+  const calls = [];
+  const { r } = make(st, calls, { actions: { openMod: (id) => calls.push(["openMod", id]), manageMods: () => calls.push(["manage"]) } });
+  r.openMods(600, 400);
+  assert.equal(r.isOpen, true);
+  assert.deepEqual(r.slices.map((s) => s.key), ["mod:a", "mod:e", "manage"]);
+  assert.equal(r.ring.querySelector("img").getAttribute("src"), "shinazabu-mod://a/icon.svg");
+  click(r.slices[1].path);
+  assert.equal(r.isOpen, false);
+  r.openMods(600, 400); click(r.slices[2].path);
+  assert.deepEqual(calls, [["openMod", "e"], ["manage"]]);
+  st.mods = [];
+  r.openMods(600, 400);
+  assert.deepEqual(r.slices.map((s) => s.key), ["manage"]);
+  r.close();
+  st.mods = Array.from({ length: 7 }, (_, i) => mod(`m${i}`));
+  r.openMods(600, 400);
+  assert.deepEqual(r.slices.map((s) => s.key), ["mod:m0", "mod:m1", "mod:m2", "mod:m3", "mod:m4", "next"]);
+  click(r.slices[5].path);
+  assert.deepEqual(r.slices.map((s) => s.key), ["mod:m5", "mod:m6", "manage", "next"]);
+  r.handleKey({ key: "Escape" });
+  assert.equal(r.isOpen, false);
+});

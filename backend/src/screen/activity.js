@@ -43,3 +43,25 @@ function codexActivity(rows) {
   }
   return [message, running].filter(Boolean).join("\n") || null;
 }
+
+// Read the CLI's model indicator, independently of whether a turn is running.
+export function currentModel(text, app) {
+  const rows = String(text ?? "").split(/\r?\n/);
+  for (const row of rows.slice(-20).reverse()) {
+    let match;
+    if (app === "codex") {
+      match = /^\s*(GPT-[\w.-]+)(?:\s+(none|minimal|low|medium|high|xhigh|max))?\s+·/i.exec(row);
+    } else if (app === "antigravity") {
+      match = /(?:\? for shortcuts|esc to cancel)\s+\w+\s+·\s+([^·]+?)\s+·(?:\s*(none|minimal|low|medium|high|xhigh|max)\b)?/i.exec(row);
+    } else if (app === "claude-code") {
+      // only what /model says and the welcome box; the session log has the rest (reply.js claudeModel)
+      match = /^\s*(?:⎿\s*)?(?:Set model to|Switched to)\s+(?:Claude )?((?:Fable|Opus|Sonnet|Haiku)(?: \d+(?:\.\d+)?)?)/i.exec(row)
+        ?? /^\s*[│┃▐▛█▜▌▝▘]+\s*(?:Claude )?((?:Fable|Opus|Sonnet|Haiku)[\w .-]*?)\s+·/i.exec(row);
+    }
+    if (match) {
+      const effort = match[2]?.toLowerCase();
+      return { model: match[1].trim(), effort: effort ? effort[0].toUpperCase() + effort.slice(1) : null };
+    }
+  }
+  return null;
+}

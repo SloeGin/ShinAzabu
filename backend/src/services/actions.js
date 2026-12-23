@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import crypto from "node:crypto";
 import { shellQuote } from "../platform/shell.js";
 import { t } from "../i18n.js";
@@ -5,6 +6,7 @@ import { CODEX_ARGV, listSessions, resumeArgv, RESUME_ID } from "./sessions.js";
 
 const hex = (prefix) => prefix + crypto.randomBytes(16).toString("hex");
 const machineOf = (address) => { const i = address.indexOf("/"); return i < 0 ? null : address.slice(0, i); };
+// a machine's herdr-app document names its own terminals and spaces without the machine: Herdr can't find (or clean up) others
 const bare = (id) => (id && id.includes("/") ? id.slice(id.indexOf("/") + 1) : id);
 const AGENTS = { claude: ["claude"], codex: CODEX_ARGV, antigravity: ["agy"], kiro: ["kiro-cli", "chat"], opencode: ["opencode"] };
 const MAX_TRIES = 5;
@@ -14,10 +16,13 @@ const MAX_TRIES = 5;
  * agent runs as before; otherwise it runs through the person's login + interactive shell ($SHELL, else passwd), which sets
  * PATH as their terminal does. $0 is the command for that shell, $@ the plain argv.
  */
-const LAUNCH = String.raw`command -v "$1" >/dev/null 2>&1 && exec "$@"
+const LAUNCH = String.raw`program=$1; shift
+command -v "$program" >/dev/null 2>&1 && exec "$@"
 s=$SHELL; [ -n "$s" ] || s=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7); [ -n "$s" ] || s=/bin/sh
 exec "$s" -lic "$0"`;
-export const agentArgv = (argv) => ["sh", "-c", LAUNCH, "exec " + argv.map(shellQuote).join(" "), ...argv];
+export const agentArgv = (argv, program = argv[0]) => ["sh", "-c", LAUNCH, "exec " + argv.map(shellQuote).join(" "), program, ...argv];
+// Send the script itself via terminal.run so an SSH target needs only sh and Codex.
+const codexPane = readFileSync(new URL("./codex-pane.sh", import.meta.url), "utf8");
 export const MAX_NAME = 60;
 const firstTerminal = (node) => {
   if (!node) return null;
@@ -42,7 +47,9 @@ export class Actions {
     const params = { cwd, labels: { "herdr.space": space, "herdr.tab": tab }, keep: true, no_parent: true };
     if (name) params.labels["herdr.display"] = name;
     if (app === "shell") params.labels["shinazabu.embedded"] = "1"; // an office terminal: desk + drawer
-    if (AGENTS[app]) params.argv = agentArgv((resume && resumeArgv(app, String(resume))) || AGENTS[app]);
+    if (app === "codex" && process.env.SHINAZABU_CODEX_SERVER !== "0") {
+      params.argv = agentArgv(["sh", "-c", codexPane, "shinazabu-codex-pane", ...(resume ? ["resume", String(resume)] : [])], "codex");
+    } else if (AGENTS[app]) params.argv = agentArgv((resume && resumeArgv(app, String(resume))) || AGENTS[app]);
     if (machine) params.on = machine;
     const r = await this.core.call("terminal.run", params);
     return r?.address ?? r?.terminal?.address;
@@ -53,7 +60,7 @@ export class Actions {
     this.#checkResume(resume);
     const machine = room.machine ?? null, space = bare(room.id), tab = hex("tb"), pane = hex("p");
     const address = await this.#run({ app, cwd: room.folder, machine, space, tab, name, resume });
-    const entry = { id: tab, name: name ?? "", root: { type: "row", id: tab, children: [{ type: "block", id: pane, content: { terminal: address } }] } };
+    const entry = { id: tab, name: name ?? "", root: { type: "row", id: tab, children: [{ type: "block", id: pane, content: { terminal: bare(address) } }] } };
     await this.#writeOrEnd(machine, address, (value) => {
       const spaces = value?.spaces ?? [];
       if (!spaces.some((x) => x.id === space)) throw new Error(t("未知房间 {id}", { id: room.id }));
@@ -74,7 +81,7 @@ export class Actions {
     this.#checkResume(resume);
     const space = hex("sp"), tab = hex("tb"), pane = hex("p");
     const address = await this.#run({ app, cwd: folder, machine, space, tab, name, resume });
-    const entry = { id: space, name, folder, tabs: [{ id: tab, name: "", root: { type: "row", id: tab, children: [{ type: "block", id: pane, content: { terminal: address } }] } }] };
+    const entry = { id: space, name, folder, tabs: [{ id: tab, name: "", root: { type: "row", id: tab, children: [{ type: "block", id: pane, content: { terminal: bare(address) } }] } }] };
     await this.#writeOrEnd(machine, address, (value) => ({ ...(value ?? {}), spaces: [...(value?.spaces ?? []), entry] }));
     return { address, room: machine ? `${machine}/${space}` : space };
   }

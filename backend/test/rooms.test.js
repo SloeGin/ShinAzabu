@@ -124,17 +124,21 @@ test("room name: remote first-terminal lookup uses machine prefix", () => {
   assert.equal(nameOf(sp(), [term("vps/t1", "/Users/u")], "vps"), "~");
 });
 
-test("rooms: shells say whether the office made them", () => {
+test("rooms: every shell in a space is an office terminal, except a starting agent and one that just was an agent", () => {
   const base = { state: "live", labels: { "herdr.space": local.spaces[0].id } };
   const { shells, people } = roomsFrom({
     docs: { "": local }, machines: [],
     terminals: [
       { ...base, address: "t1", labels: { ...base.labels, "shinazabu.embedded": "1" } },
-      { ...base, address: "t2" },
+      { ...base, address: "t2", argv: ["/bin/zsh", "-l"] },
+      { ...base, address: "t4", argv: ["sh", "-c", "launch", "exec claude", "claude", "claude"] },
+      { ...base, address: "t5", argv: ["/bin/zsh", "-l"] },
+      { state: "live", address: "t6", labels: {} },
       { ...base, address: "t3", status: { state: "idle", app: "claude" }, labels: { ...base.labels, "shinazabu.embedded": "1" } },
     ],
+    wasAgent: new Set(["t1", "t5"]),
   });
-  assert.equal(shells.find((s) => s.address === "t1").embedded, true);
-  assert.equal(shells.find((s) => s.address === "t2").embedded, false);
+  const embedded = Object.fromEntries(shells.map((s) => [s.address, s.embedded]));
+  assert.deepEqual(embedded, { t1: true, t2: true, t4: false, t5: false }, "t6 is in no space");
   assert.ok(people.some((p) => p.address === "t3") && !shells.some((s) => s.address === "t3"));
 });

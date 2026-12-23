@@ -1,0 +1,18 @@
+{
+  "id": "google-chat",
+  "name": "Google Chat",
+  "version": "0.4.0",
+  "icon": "icon.svg",
+  "main": "main.mjs",
+  "panel": "panel/index.html",
+  "faces": ["chat", "list"],
+  "area": {
+    "model": "area.glb",
+    "entry": "Entry",
+    "states": {
+      "idle": { "clip": "idle" }
+    },
+    "events": { "newMessage": { "play": "arrive{count}" } },
+    "bindings": [{ "show": ["Sheet1", "Sheet2", "Sheet3", "Sheet4", "Sheet5"], "count": "unread" }]
+  }
+}

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { lastReply, lastPrompt, turnEnded, extract, transcriptScript, history, codexHistory, codexTranscriptScript, agyHistory, agyTranscriptScript, sessionOf, answeredPrompt } from "../src/screen/reply.js";
+import { lastReply, lastPrompt, turnEnded, extract, transcriptScript, historyScript, history, codexHistory, codexTranscriptScript, agyHistory, agyTranscriptScript, sessionOf, answeredPrompt, claudeModel, modelScript } from "../src/screen/reply.js";
 
 const L = (o) => JSON.stringify(o);
 test("lastReply: text -> tool_use -> text returns the last texts only", () => {
@@ -238,6 +238,23 @@ test("Codex rollout lookup isolates agents sharing a folder and rejects ambiguou
   const match = run("n" + files[1]).stdout;
   assert.equal(sessionOf(match), files[1]);
   assert.equal(codexHistory(match, 1)[0].prompt, "hello");
+
+  // TUI -> guardian -> Node wrapper -> native server. A tool has another rollout open.
+  const server = "codex app-server -c check_for_update_on_startup=false --listen unix:///tmp/pane.test/control.sock";
+  for (const [cmd, body] of Object.entries({
+    pgrep: 'case "$2" in 123) echo 124;; 124) echo 125;; 125) echo "126 127";; esac',
+    ps: `for pid do :; done
+case "$pid" in
+  124) echo "sh -c shinazabu-codex-pane";;
+  125) echo "node ${server}";;
+  126) echo "${server}";;
+  127) echo "tool resume one";;
+esac`,
+    lsof: 'case "$2" in 125) echo "$OPEN";; 126) echo "n' + files[1] + '";; 127) echo "n' + files[0] + '";; esac',
+  })) fs.writeFileSync(path.join(home, cmd), "#!/bin/sh\n" + body);
+  assert.equal(sessionOf(run().stdout), files[1]);
+  assert.equal(sessionOf(run("n" + files[1]).stdout), files[1]);
+  assert.equal(run("n" + files[0]).stdout, "");
 });
 
 test("agyHistory: USER_INPUT → last PLANNER_RESPONSE with content, newest first; tool-call steps and an unanswered turn skipped", () => {
@@ -319,6 +336,32 @@ test("sessionOf: the @session line a transcript script prints first; every scrip
   for (const s of [transcriptScript, codexTranscriptScript, agyTranscriptScript]) assert.match(s, /echo "@session \$(id|f)"/);
   // the jsonl readers skip the line
   assert.equal(lastReply('@session x\n' + L({ type: "assistant", message: { content: [{ type: "text", text: "ok" }] } })), "ok");
+});
+
+test("historyScript: pictures do not push the older turns out of the tail", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { execFileSync } = await import("node:child_process");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const home = mkdtempSync(join(tmpdir(), "sz-home-"));
+  try {
+    mkdirSync(join(home, ".claude/sessions"), { recursive: true });
+    mkdirSync(join(home, ".claude/projects/-w"), { recursive: true });
+    writeFileSync(join(home, ".claude/sessions/77.json"), '{"pid":77,"sessionId":"s1","cwd":"/w"}');
+    const L = JSON.stringify, pic = "iVBO/+9".repeat(3000) + "==";
+    const turn = (n) => [
+      L({ type: "user", message: { content: [{ type: "text", text: `ask ${n}` }, { type: "image", source: { type: "base64", data: pic } }] } }),
+      L({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read" }] } }),
+      L({ type: "user", message: { content: [{ type: "tool_result", content: [{ type: "image", source: { type: "base64", data: pic } }] }] }, toolUseResult: { file: { base64: pic } } }),
+      L({ type: "attachment", attachment: { stdout: pic } }),
+      L({ type: "assistant", message: { content: [{ type: "text", text: `answer ${n}` }] } }),
+      L({ type: "system", subtype: "turn_duration" }),
+    ];
+    writeFileSync(join(home, ".claude/projects/-w/s1.jsonl"), [1, 2, 3].flatMap(turn).join("\n") + "\n");
+    const out = execFileSync("sh", ["-c", historyScript, "x", "77", "20000"], { env: { ...process.env, HOME: home } }).toString();
+    assert.equal(sessionOf(out), "s1");
+    assert.deepEqual(history(out, 5).map((t) => [t.prompt, t.reply]), [3, 2, 1].map((n) => [`ask ${n}`, `answer ${n}`]));
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
 test("transcriptScript reads the current session, not one in formerNames (later on the same json line)", async () => {
@@ -440,4 +483,37 @@ test("Claude reply stops at a tool result but survives an unfinished trailing to
   assert.equal(lastReply(first), "before");
   assert.equal(lastReply(first + "\n" + assistant({ type: "text", text: "after" })), "after");
   assert.equal(lastReply(first + "\n" + L({ type: "user", message: { content: [{ type: "tool_result" }] } })), "");
+});
+
+test("claudeModel: the newest answer's model and effort; not a subagent's or the client's own lines", () => {
+  const a = (model, effort, extra = {}) => L({ type: "assistant", effort, message: { model, content: [] }, ...extra });
+  assert.deepEqual(claudeModel([a("claude-opus-5-5", "medium"), a("claude-opus-5-6", "xhigh"), L({ type: "user", message: { content: "hi" } }),
+    a("claude-haiku-5-5", "low", { isSidechain: true }), a("<synthetic>")].join("\n")), { model: "Opus 5.6", effort: "Xhigh" });
+  const name = (id) => claudeModel(a(id)).model;
+  assert.equal(name("claude-haiku-4-5-20251001"), "Haiku 4.5");
+  assert.equal(name("claude-sonnet-4-20250514"), "Sonnet 4");
+  assert.equal(name("us.anthropic.claude-opus-5-6-v1:0"), "Opus 5.6");
+  assert.equal(name("glm-5"), "glm-5");
+  assert.equal(claudeModel(a("claude-opus-5-6")).effort, null, "an older log without effort");
+  assert.equal(claudeModel(""), null);
+});
+
+test("modelScript prints the session's last answers only", (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "office-model-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const run = () => spawnSync("sh", ["-c", modelScript, "x", "77"], { env: { ...process.env, HOME: home }, encoding: "utf8" });
+  assert.equal(run().status, 3);
+  fs.mkdirSync(path.join(home, ".claude/sessions"), { recursive: true });
+  fs.mkdirSync(path.join(home, ".claude/projects/-w-my-app"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".claude/sessions/77.json"), L({ pid: 77, sessionId: "s1", cwd: "/w/my.app" }));
+  assert.equal(run().status, 3);
+  const a = (model, extra = {}) => L({ type: "assistant", effort: "high", message: { model, content: [] }, ...extra });
+  fs.writeFileSync(path.join(home, ".claude/projects/-w-my-app/s1.jsonl"), [
+    a("claude-opus-5-6"), L({ type: "user", message: { content: "a \"type\":\"assistant\" quote" } }),
+    ...Array(5).fill(a("claude-haiku-5-5", { isSidechain: true })), ...Array(5).fill(a("<synthetic>")),
+  ].join("\n") + "\n");
+  const out = run();
+  assert.equal(out.status, 0);
+  assert.equal(out.stdout.trim().split("\n").length, 1);
+  assert.deepEqual(claudeModel(out.stdout), { model: "Opus 5.6", effort: "High" });
 });

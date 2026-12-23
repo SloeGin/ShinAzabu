@@ -10,8 +10,9 @@ import WebSocket from "ws";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const main = path.join(here, "..", "src", "main.js");
 
-function setup(scenario, extraEnv = {}, config = { language: "zh" }) {
+function setup(scenario, extraEnv = {}, config = { language: "zh" }, prep = null) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "office-main-"));
+  prep?.(dir);
   const hc = path.join(dir, "hc");
   fs.writeFileSync(hc, `#!/bin/sh\nexec node ${JSON.stringify(path.join(here, "fake-hc.js"))} ${JSON.stringify(scenario)}\n`, { mode: 0o755 });
   const log = path.join(dir, "calls.log");
@@ -58,6 +59,55 @@ test("main exits and calls stopAll when stdin closes", async () => {
   assert.ok(Date.now() - t0 < 2500, "exits within 2 s");
   const calls = fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
   assert.ok(calls.some((c) => c.method === "terminal.kill" && c.params.terminal === "t9"), "forward of this boot was killed");
+});
+
+// A mod whose process writes its pid to data/pid and keeps a timer. `ignoreTerm`: it ignores SIGTERM and does not load
+// the SDK (so nothing watches its stdin): only SIGKILL ends it. Otherwise it loads the SDK, which exits when stdin closes.
+function stubbornMod(ignoreTerm) {
+  return (dir) => {
+    const m = path.join(dir, "cfg", "mods", "stubborn");
+    fs.mkdirSync(m, { recursive: true });
+    fs.copyFileSync(path.join(here, "fixtures", "mods", "echo", "icon.svg"), path.join(m, "icon.svg"));
+    fs.writeFileSync(path.join(m, "mod.json"), JSON.stringify({ id: "stubborn", name: "Stubborn", version: "1", main: "main.mjs", icon: "icon.svg" }));
+    fs.writeFileSync(path.join(m, "main.mjs"), [
+      'import { writeFileSync } from "node:fs";',
+      'import { pathToFileURL } from "node:url";',
+      ignoreTerm ? 'process.on("SIGTERM", () => {});' : "await import(pathToFileURL(process.env.SHINAZABU_SDK).href);",
+      'writeFileSync(process.env.SHINAZABU_MOD_DATA + "/pid", String(process.pid));',
+      "setInterval(() => {}, 1000);",
+    ].join("\n"));
+  };
+}
+const MOD_CONFIG = { language: "zh", mods: { enabled: { stubborn: true }, consented: { stubborn: true }, areas: {} } };
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+async function modPid(dir) {
+  const f = path.join(dir, "cfg", "mods", "stubborn", "data", "pid");
+  await until(() => fs.existsSync(f) && fs.readFileSync(f, "utf8"), 8000);
+  return Number(fs.readFileSync(f, "utf8"));
+}
+
+test("quitting kills a mod that ignores SIGTERM before the backend's own exit killer fires", async (t) => {
+  const { child, first, exited, dir } = setup("basic", {}, MOD_CONFIG, stubbornMod(true));
+  t.after(() => { try { child.kill("SIGKILL"); } catch {} });
+  await first;
+  const pid = await modPid(dir);
+  t.after(() => { try { process.kill(pid, "SIGKILL"); } catch {} });
+  child.stdin.end();
+  assert.equal(await exited, 0);
+  await until(() => !alive(pid), 1000).catch(() => {});
+  assert.equal(alive(pid), false, "the mod did not outlive the backend");
+});
+
+test("a mod using the SDK exits when the backend dies without stopping it (its stdin closes)", async (t) => {
+  const { child, first, exited, dir } = setup("basic", {}, MOD_CONFIG, stubbornMod(false));
+  t.after(() => { try { child.kill("SIGKILL"); } catch {} });
+  await first;
+  const pid = await modPid(dir);
+  t.after(() => { try { process.kill(pid, "SIGKILL"); } catch {} });
+  child.kill("SIGKILL");
+  await exited;
+  await until(() => !alive(pid), 3000).catch(() => {});
+  assert.equal(alive(pid), false, "the orphaned mod exited");
 });
 
 test("missed: a failed resubscribe is retried until it works", async () => {
@@ -177,4 +227,58 @@ test("messages follow config.language: English when it is absent, Chinese with \
   };
   assert.match(await ask({}), /Read-only mode/);
   assert.match(await ask({ language: "zh" }), /只读模式/);
+});
+
+test("mods: world lists the mods folder; mod ops are wired; passive refuses them", async (t) => {
+  const addMod = (dir) => {
+    const modDir = path.join(dir, "cfg", "mods", "hello");
+    fs.mkdirSync(modDir, { recursive: true });
+    fs.writeFileSync(path.join(modDir, "icon.svg"), "<svg/>");
+    fs.writeFileSync(path.join(modDir, "mod.json"), JSON.stringify({ id: "hello", name: "Hello", version: "1.0.0", icon: "icon.svg" }));
+  };
+  const run = async (extraEnv) => {
+    const { child, first, exited } = setup("basic", extraEnv, { language: "en" }, addMod);
+    t.after(() => { try { child.kill("SIGKILL"); } catch {} });
+    const line = JSON.parse(await first);
+    const ws = new WebSocket(`ws://127.0.0.1:${line.port}`);
+    t.after(() => ws.close());
+    const msgs = [];
+    let state = null;
+    const { applyPatch } = await import("../src/ws/diff.js");
+    ws.on("message", (d) => { const m = JSON.parse(d.toString()); msgs.push(m); if (m.type === "world") state = m.state; else if (m.type === "patch" && state) applyPatch(state, m.ops); });
+    await new Promise((r) => ws.on("open", r));
+    ws.send(JSON.stringify({ type: "auth", token: line.token }));
+    assert.ok(await until(() => state, 8000), "world arrives");
+    let id = 0;
+    const req = async (op, args) => {
+      const n = ++id;
+      ws.send(JSON.stringify({ type: "req", id: n, op, args }));
+      await until(() => msgs.some((m) => m.type === "result" && m.id === n), 4000);
+      return msgs.find((m) => m.type === "result" && m.id === n);
+    };
+    const out = { state: () => state, req, close: async () => { ws.close(); child.stdin.end(); return exited; } };
+    return out;
+  };
+
+  const live = await run({});
+  assert.ok(await until(() => live.state()?.mods?.some((m) => m.id === "hello"), 3000), "world.mods lists the mod");
+  assert.equal((await live.req("mod_rescan", {})).ok, true);
+  const r1 = await live.req("mod_set", { id: "hello", enabled: true });
+  assert.equal(r1.ok, false); assert.match(r1.error, /consent/);
+  assert.equal((await live.req("mod_set", { id: "hello", consent: true, enabled: true })).ok, true);
+  assert.ok(await until(() => live.state().mods.find((m) => m.id === "hello")?.enabled === true, 3000));
+  assert.equal((await live.req("mod_panel_send", { id: "hello", msg: { a: 1 } })).ok, true, "no process: the send is dropped, the op resolves");
+  for (const op of ["mod_panel_open", "mod_panel_close", "mod_panel_face", "mod_panel_visible", "mod_inbox_pick"]) {
+    const r = await live.req(op, { id: "nope", entryId: "e", face: "a", index: 0 });
+    assert.equal(r.ok, false); assert.match(r.error, /unknown mod/, op);
+  }
+  assert.equal(await live.close(), 0);
+
+  const passive = await run({ SHINAZABU_PASSIVE: "1" });
+  assert.ok(await until(() => passive.state()?.mods?.some((m) => m.id === "hello"), 3000), "passive: scan still fills the world");
+  for (const op of ["mod_set", "mod_rescan", "mod_open_folder", "mod_panel_open", "mod_panel_close", "mod_panel_face", "mod_panel_visible", "mod_panel_send", "mod_inbox_pick"]) {
+    const r = await passive.req(op, { id: "hello" });
+    assert.equal(r.ok, false, op); assert.match(r.error, /Read-only/, op);
+  }
+  assert.equal(await passive.close(), 0);
 });

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { World } from "../src/model/world.js";
 import { Conversations } from "../src/services/conversation.js";
+import { transcriptScript, modelScript } from "../src/screen/reply.js";
 
 const b64 = (s) => Buffer.from(s).toString("base64");
 const mkWorld = (list) => { const w = new World(); w.applySnapshot(list); return w; };
@@ -16,13 +17,69 @@ const jsonl = [
   JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "你好 **world**" }] } }),
 ].join("\n");
 
-test("tick reads only working people", async () => {
+test("tick reads working activity and idle model indicators", async () => {
   const w = mkWorld([T("t1", "claude-code", "working"), T("t2", "claude-code", "idle"), T("m/t3", "codex", "working")]);
-  const core = stubCore({ "terminal.read": () => ({ text: "● Reading files\n" }) });
-  await new Conversations({ core, world: w }).tick();
-  assert.deepEqual(core.calls.map((c) => c.params.terminal).sort(), ["m/t3", "t1"]);
+  let codexFooter = "  GPT-6.3-Astra medium · ~/Workspace";
+  const core = stubCore({ "terminal.read": ({ terminal }) => ({ text: terminal === "m/t3" ? codexFooter : "● Reading files\n" }) });
+  const service = new Conversations({ core, world: w });
+  await service.tick();
+  assert.deepEqual(core.calls.filter((c) => c.method === "terminal.read").map((c) => c.params.terminal).sort(), ["m/t3", "t1", "t2"]);
   assert.equal(core.calls[0].params.lines, 80);
   assert.equal(w.get().people.find((p) => p.address === "t1").activity, "Reading files");
+  const codex = w.get().people.find((p) => p.address === "m/t3");
+  assert.equal(codex.model, "GPT-6.3-Astra");
+  assert.equal(codex.effort, "Medium");
+  codexFooter = "  GPT-6.3-Astra high · ~/Workspace";
+  await service.tick();
+  assert.equal(w.get().people.find((p) => p.address === "m/t3").effort, "High");
+  codexFooter = "  GPT-6.3-Astra · ~/Workspace";
+  await service.tick();
+  assert.equal(w.get().people.find((p) => p.address === "m/t3").effort, undefined);
+});
+
+test("tick: Claude Code's model and effort come from its session log, read again as it works", async () => {
+  const w = mkWorld([T("m/t1", "claude-code", "idle")]);
+  let now = 1000, log = { model: "claude-opus-5-6", effort: "medium" }, screen = "Switched to branch 'main'\n";
+  const line = () => JSON.stringify({ type: "assistant", effort: log.effort, message: { model: log.model, content: [] } });
+  const core = stubCore({ "terminal.read": () => ({ text: screen }), "machine.exec": () => (log ? { code: 0, stdout: b64(line()) } : { code: 3, stdout: "" }) });
+  const c = new Conversations({ core, world: w, now: () => now });
+  const reads = () => core.calls.filter((x) => x.method === "machine.exec").length;
+  const shown = () => { const p = w.get().people[0]; return [p.model, p.effort]; };
+  await c.tick();
+  assert.deepEqual(shown(), ["Opus 5.6", "Medium"]);
+  const { params } = core.calls.find((x) => x.method === "machine.exec");
+  assert.equal(params.on, "m");
+  assert.deepEqual(params.argv, ["sh", "-c", modelScript, "x", "4242"]);
+  now += 600_000; await c.tick();
+  assert.equal(reads(), 1, "an idle agent's log is not read again");
+  // /model while idle: the screen says so before the log does
+  screen = "  ⎿  Set model to Sonnet 5.6 (default)\n"; await c.tick();
+  assert.deepEqual(shown(), ["Sonnet 5.6", undefined]);
+  // the next turn: the log is the truth again, and the old line on the screen does not come back
+  log = { model: "claude-sonnet-5-6", effort: "high" };
+  w.applySnapshot([T("m/t1", "claude-code", "working", { turn: 6 })]); await c.tick();
+  assert.deepEqual(shown(), ["Sonnet 5.6", "High"]);
+  assert.equal(reads(), 2);
+  now += 3000; await c.tick();
+  assert.equal(reads(), 2, "not on every tick");
+  log = { model: "claude-sonnet-5-6", effort: "low" }; now += 15_000; await c.tick();
+  assert.deepEqual(shown(), ["Sonnet 5.6", "Low"]);
+  // a failed read keeps what is known
+  log = null; w.applySnapshot([T("m/t1", "claude-code", "done", { turn: 6 })]); await c.tick();
+  assert.deepEqual(shown(), ["Sonnet 5.6", "Low"]);
+  // ... and is tried again, though the agent is idle now
+  log = { model: "claude-opus-5-6", effort: "max" }; now += 60_000; await c.tick();
+  assert.deepEqual(shown(), ["Opus 5.6", "Max"]);
+});
+
+test("tick: a log read that ends after the agent was replaced is dropped", async () => {
+  const w = mkWorld([T("t1", "claude-code", "idle")]);
+  const core = stubCore({ "terminal.read": { text: "" }, "machine.exec": () => {
+    w.applySnapshot([T("t1", "claude-code", "idle", { foreground: { pid: 7 } })]);
+    return { code: 0, stdout: b64(JSON.stringify({ type: "assistant", effort: "max", message: { model: "claude-opus-5-6" } })) };
+  } });
+  await new Conversations({ core, world: w }).tick();
+  assert.equal(w.get().people[0].model, undefined);
 });
 
 test("reply prefers transcript for claude-code", async () => {
@@ -117,7 +174,7 @@ test("tick: a claude turn that ended while a background shell runs counts as don
   assert.equal(p1.state, "done");
   assert.equal(p1.background, "1 shell still running");
   assert.equal(p2.state, "working", "a working agent without a background shell is never read");
-  assert.deepEqual(core.calls.filter((x) => x.method === "machine.exec").length, 1);
+  assert.equal(core.calls.filter((x) => x.method === "machine.exec" && x.params.argv[2] === transcriptScript).length, 1);
   // already seen: idle, like any finished turn
   w.applySnapshot([bg({ labels: { "herdr.seen": "5" } })]);
   assert.equal(w.get().people[0].state, "idle");
@@ -134,6 +191,45 @@ test("tick: background shell but the turn is still open in the transcript → st
   const core = stubCore({ "machine.exec": { code: 0, stdout: b64(open) }, "terminal.read": () => ({ text: "● x\n" }) });
   await new Conversations({ core, world: w }).tick();
   assert.equal(w.get().people[0].state, "working");
+});
+
+test("tick: a claude turn that ended while a subagent still runs counts as done, once per turn, though the core's turn stands still", async () => {
+  const at1 = "2026-12-22T21:59:20.192Z", at2 = "2026-12-22T22:20:00.000Z";
+  const turn = (at) => [
+    JSON.stringify({ type: "user", origin: { kind: "human" }, message: { content: "go" } }),
+    JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "all set" }] } }),
+    JSON.stringify({ type: "system", subtype: "turn_duration", pendingBackgroundAgentCount: 1, timestamp: at }),
+    JSON.stringify({ type: "queue-operation", operation: "enqueue" }),
+  ].join("\n");
+  let log = turn(at1);
+  // what the core says then: working without a message, the subagent in its records; the last turn was seen
+  const rec = (state) => ({ a1: { app: "claude-code", state, title: "Review" } });
+  const t1 = (labels = {}, records = rec("working")) => T("t1", "claude-code", "working", { turn: 7, status_ms: 1000, records, labels: { "herdr.seen": "7", ...labels } });
+  const w = mkWorld([t1()]);
+  const core = stubCore({ "machine.exec": () => ({ code: 0, stdout: b64(log) }), "terminal.read": () => ({ text: "● x\n" }), "terminal.label": {} });
+  const c = new Conversations({ core, world: w });
+  const me = () => w.get().people[0];
+  await c.tick();
+  assert.equal(me().state, "done");
+  assert.equal(me().since, Date.parse(at1), "the turn's end, not when the core's status last changed");
+  assert.equal(me().background, "1 agent still running");
+  // seen: this turn's end is noted, as the core's turn number does not tell it from the one before
+  await c.markSeen("t1");
+  const labels = core.calls.find((x) => x.method === "terminal.label").params.labels;
+  assert.deepEqual(labels, { "herdr.seen": "7", "shinazabu.seen_end": String(Date.parse(at1)) });
+  w.applySnapshot([t1(labels)]);
+  assert.equal(me().state, "idle");
+  // the agent goes on by itself, then ends another turn while the core says working all along
+  log = turn(at1) + "\n" + JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use" }] } });
+  await c.tick();
+  assert.equal(me().state, "working");
+  log = turn(at1) + "\n" + turn(at2);
+  await c.tick();
+  assert.equal(me().state, "done", "a new turn's end is news again");
+  // no subagent runs any more: the core's word counts
+  w.applySnapshot([t1(labels, rec("done"))]);
+  await c.tick();
+  assert.equal(me().state, "working");
 });
 
 test("history: Claude Code reads its transcript, Codex its rollout, Antigravity its transcript_full, others nothing", async () => {

@@ -1,12 +1,13 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme, Notification, screen, shell } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeTheme, Notification, protocol, screen, shell } from "electron";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isAllowedNav, isExternalHttp, windowKey } from "./nav.js";
-import { launchMode, backendEnv, hostMessage, isFirstRun, configFile, welcomeTransition } from "./mode.js";
+import { launchMode, backendEnv, backendArgs, hostMessage, isFirstRun, configFile, welcomeTransition } from "./mode.js";
 import { FIXED, defaultBounds, restoreBounds, windowStateFile, readWindowState, writeWindowState } from "./window-state.js";
+import { resolveModUrl, readServed, responseHeaders, allowFrameNav } from "./modproto.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // the app icon (icons/: png for the window and the macOS Dock while run unpackaged, icns / ico for a packaged build)
@@ -26,6 +27,8 @@ const maximize = argv.includes("--maximize");
 // Scene overrides: CLI flags win over env (SHINAZABU_TIME=HH:MM, SHINAZABU_WEATHER=<preset>, SHINAZABU_VIEW=<view>,
 // SHINAZABU_FLOOR=<W>x<D> office floor size (min 18x16), --probes / SHINAZABU_PROBES=1 ignored since F3).
 // The renderer validates them; here they are only forwarded as strings.
+// --mod-dir <folder> (fake world only, the mod kit's preview): serve that mod folder first and show its mod alone
+const modDir = argOf("--mod-dir") ? path.resolve(argOf("--mod-dir")) : null;
 let sceneOverrides = Object.fromEntries([
   ["time", argOf("--time") ?? process.env.SHINAZABU_TIME],
   ["weather", argOf("--weather") ?? process.env.SHINAZABU_WEATHER],
@@ -43,10 +46,16 @@ let sceneOverrides = Object.fromEntries([
   ["form", argOf("--form") ?? undefined],                              // F7: open a form after load (new[:folder] | hire:<room> | ports[:<room>] | settings | spaces)
   ["tags", argv.includes("--tags") ? "1" : undefined],                 // show the Space name tags after load (shots)
   ["radial", argOf("--radial") ?? undefined],                          // open a space's quick radial after load (shots): <roomId>[:main|fire[:<slice>[!]]] (! = clicked once)
-  ["inbox", argv.includes("--inbox") ? "1" : undefined],               // F6: open the inbox list after load                          // F5: fake world only: a new person walks in after <ms>   // render each frame k times: 60 fps at k means ≥ k× GPU headroom
+  ["inbox", argv.includes("--inbox") ? "1" : undefined],
+  ["mod", modDir ? path.basename(modDir) : undefined],                // the mod kit's preview: this mod folder's mod alone in the fake world's near plot
+  ["modstate", argOf("--mod-state") ?? undefined],                     // … in this state
+  ["modunread", argOf("--mod-unread") ?? undefined],                   // … with this many unread               // F6: open the inbox list after load                          // F5: fake world only: a new person walks in after <ms>   // render each frame k times: 60 fps at k means ≥ k× GPU headroom
 ].filter(([, v]) => typeof v === "string" && v.length > 0 && v.length < 64));
 // I2: --world demo|busy needs no backend; --shot / --perf run a passive backend; a normal run is the only instance
 const mode = launchMode({ world: sceneOverrides.world ?? null, shot: !!shotPath, perf: perfSecs > 0 });
+// a shot's window may sit behind other windows: macOS occlusion would stop it painting, and the capture would be the
+// bare background colour
+if (shotPath) app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
 const secondInstance = mode.singleInstance && !app.requestSingleInstanceLock();
 if (secondInstance) { console.error("Shin Azabu is already running: focusing that window"); app.quit(); }
 // First launch (config.json without onboarded: true, no tool flag): this normal run opens on the welcome tour. The
@@ -62,6 +71,29 @@ if (!secondInstance) {
     sceneOverrides.world = "welcome";
   }
 }
+// shinazabu-mod://<id>/…: mod panels, models, icons and mod.json (see modproto.js). Privileged schemes must be registered
+// before the app is ready; the handler is installed in whenReady. corsEnabled + Access-Control-Allow-Origin: without them
+// Chromium blocks the office page's (file://) fetch of mod.json / area.glb and a sandboxed panel's module scripts (origin
+// "null"); a panel still reaches only its own mod: every response carries its CSP (responseHeaders), and its frame may
+// not navigate out of shinazabu-mod://<id>/ (will-frame-navigate in createWindow).
+protocol.registerSchemesAsPrivileged([{ scheme: "shinazabu-mod", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
+const CONFIG_DIR = process.env.SHINAZABU_CONFIG_DIR || path.join(os.homedir(), ".config", "shinazabu");   // same as the backend
+// a fake world runs the repo's example mods (examples/mods/hello-fax), found first so a mod of the same id installed
+// in the config folder never changes a shot; a missing root is skipped
+const MOD_ROOTS = mode.backend ? [path.join(CONFIG_DIR, "mods")] : [path.join(here, "..", "examples", "mods"), path.join(CONFIG_DIR, "mods")];
+if (modDir && !mode.backend) MOD_ROOTS.unshift(path.dirname(modDir));
+async function serveMod(request) {
+  let id = null;
+  try { id = new URL(request.url).host; } catch { /* refused below */ }
+  const notFound = () => new Response("not found", { status: 404, headers: responseHeaders(null, null, id) });
+  if (request.method !== "GET") return notFound();
+  const r = resolveModUrl(request.url, MOD_ROOTS);
+  if (!r) return notFound();
+  const body = await readServed(r.file);   // null: gone, or grown past the 20 MB cap since resolveModUrl
+  if (!body) return notFound();
+  return new Response(body, { status: 200, headers: responseHeaders(r.kind, r.file, id) });
+}
+
 app.on("second-instance", () => {
   if (!win || win.isDestroyed()) return;
   if (win.isMinimized()) win.restore();
@@ -75,7 +107,7 @@ let waiters = [];
 
 function startBackend() {
   if (quitting) return;
-  const c = spawn(process.execPath, [BACKEND_MAIN], {
+  const c = spawn(process.execPath, backendArgs(BACKEND_MAIN), {
     env: backendEnv(process.env, mode),
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -136,7 +168,7 @@ function hostLines(buf) {
   }
   return buf.length > 65536 ? "" : buf;
 }
-function showNote({ title, body, address }) {
+function showNote({ title, body, address, entryId }) {
   if (!Notification.isSupported()) return;
   const n = new Notification({ title, body, silent: true }); // the backend plays the sound
   shown.add(n);
@@ -146,7 +178,7 @@ function showNote({ title, body, address }) {
     if (!win || win.isDestroyed()) return;
     if (win.isMinimized()) win.restore();
     win.show(); win.focus();
-    if (address) win.webContents.send("shinazabu:open-person", address);
+    if (address) win.webContents.send("shinazabu:open-person", address, entryId);
   });
   n.on("close", done);
   n.show();
@@ -168,6 +200,15 @@ ipcMain.handle("shinazabu:get-backend", (event) => {
   // only the app's own renderer page may learn the token
   if (!isAllowedNav(event.senderFrame?.url, APP_URL)) throw new Error("forbidden");
   return info ?? new Promise((r) => waiters.push(r));
+});
+
+// A mod panel's page has the keyboard focus (the renderer says so, per window): before-input-event then lets windowKey
+// catch Cmd+← / Cmd+→ (also with Shift) / Esc for the office to ask the page. Forgotten when the window loses the focus (told again when
+// it comes back) and when the page navigates or its process goes.
+const modFocus = new WeakMap();   // webContents → true
+ipcMain.on("shinazabu:mod-focus", (event, on) => {
+  if (!isAllowedNav(event.senderFrame?.url, APP_URL)) return;
+  if (on === true) modFocus.set(event.sender, true); else modFocus.delete(event.sender);
 });
 
 // toolbar ⛶: native fullscreen (on macOS its own Space, like the green button); the renderer hears every change, the green button's too
@@ -228,7 +269,7 @@ async function createWindow({ bounds = null, fullscreen = false, maximized = fal
     ...bounds, ...(fullscreen ? { fullscreen: true } : {}), backgroundColor: "#0f1531", title: "Shin Azabu", icon: ICON,
     webPreferences: {
       preload: path.join(here, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true,
-      backgroundThrottling: !perfSecs,
+      backgroundThrottling: !perfSecs && !shotPath,   // a shot window behind others must still paint (else it captures the bare background)
       additionalArguments: [`--shinazabu-scene=${encodeURIComponent(JSON.stringify(sceneOverrides))}`],
     },
   });
@@ -243,11 +284,16 @@ async function createWindow({ bounds = null, fullscreen = false, maximized = fal
   }
   const wc = win.webContents;
   for (const ev of ["enter-full-screen", "leave-full-screen"]) win.on(ev, () => wc.send("shinazabu:fullscreen", ev === "enter-full-screen"));
+  // the mod focus (see modFocus): forgotten on blur, the renderer asked again on focus
+  win.on("blur", () => modFocus.delete(wc));
+  win.on("focus", () => wc.send("shinazabu:window-focus"));
+  wc.on("did-navigate", () => modFocus.delete(wc));
+  wc.on("render-process-gone", () => modFocus.delete(wc));
   // Cmd+W (Alt+W off the Mac) closes the active drawer (a terminal drawer detaches: the shell keeps running), never the
   // window: the page decides what it closes. Caught here because the app menu's Close Window shortcut would take it
   // before the page's keydown; preventDefault stops both. Cmd+Shift+W and Cmd+Q keep their usual meaning.
   wc.on("before-input-event", (e, input) => {
-    const k = windowKey(input, process.platform);
+    const k = windowKey(input, process.platform, modFocus.get(wc) === true);
     if (!k) return;
     e.preventDefault();
     if (input.isAutoRepeat) return;
@@ -256,6 +302,11 @@ async function createWindow({ bounds = null, fullscreen = false, maximized = fal
   });
   wc.setWindowOpenHandler(({ url }) => { if (isExternalHttp(url)) shell.openExternal(url); return { action: "deny" }; });
   wc.on("will-navigate", (e, url) => { if (!isAllowedNav(url, APP_URL)) e.preventDefault(); });
+  // mod panels (subframes): a frame stays inside its own mod; no web, file, data or other mod's pages
+  wc.on("will-frame-navigate", (e) => {
+    if (e.isMainFrame) return;
+    if (!allowFrameNav(e.frame?.url ?? null, e.url)) { e.preventDefault(); console.error(`blocked frame navigation to ${e.url}`); }
+  });
   wc.on("will-attach-webview", (e) => e.preventDefault());
   if (perfSecs > 0) {
     const { screen } = await import("electron");
@@ -318,7 +369,7 @@ const plainMenu = () => Menu.buildFromTemplate([
   { role: "fileMenu" }, { role: "editMenu" }, { role: "viewMenu" },
   { label: "Window", submenu: [{ role: "minimize" }, { label: "Close Window", click: (_, w) => w?.close() }] },
 ]);
-app.whenReady().then(() => { if (secondInstance) return; if (process.platform !== "darwin") Menu.setApplicationMenu(plainMenu()); try { app.dock?.setIcon(ICON); } catch { /* no Dock (Linux, Windows) */ } if (appearance === "light" || appearance === "dark") nativeTheme.themeSource = appearance; if (mode.backend) startBackend(); createWindow().catch((e) => { console.error(e); app.quit(); }); });
+app.whenReady().then(() => { if (secondInstance) return; protocol.handle("shinazabu-mod", serveMod); if (process.platform !== "darwin") Menu.setApplicationMenu(plainMenu()); try { app.dock?.setIcon(ICON); } catch { /* no Dock (Linux, Windows) */ } if (appearance === "light" || appearance === "dark") nativeTheme.themeSource = appearance; if (mode.backend) startBackend(); createWindow().catch((e) => { console.error(e); app.quit(); }); });
 app.on("window-all-closed", () => app.quit());
 app.on("before-quit", (e) => {
   rememberWindow(win);   // Cmd+Q ends in app.exit, which closes no window: keep its size and place now

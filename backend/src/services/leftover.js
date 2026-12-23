@@ -1,6 +1,5 @@
 // An agent that exits (ctrl-c, /exit) leaves its interactive shell running: the Herdr app's tab turns into that shell.
-// Without a status the world counts it as a plain shell, and plain shells have no desk, so it would drop out of the
-// office. Instead it becomes an office terminal, like a Hire → Shell one: labelled shinazabu.embedded=1 in core
+// Without a status the world holds it back (roomsFrom wasAgent), so it would drop out of the office. Instead it becomes an office terminal, like a Hire → Shell one: labelled shinazabu.embedded=1 in core
 // (so it survives restarts), it gets a robot desk, opens in the terminal drawer and can be closed from Manage.
 //
 // herdr-core also clears a status for a moment whenever the root shell is in the foreground (e.g. as a turn ends), so

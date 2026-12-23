@@ -69,6 +69,7 @@ const ICONS = {
   find: ["M15 19a6 6 0 0 0-12 0", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8", "M18.5 13a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5", "M20.3 12.3l1.9 1.9"],
   close: ["M12 3v8", "M6.3 6.8a8 8 0 1 0 11.4 0"],
   next: ["M9 6l6 6-6 6"],
+  manage: ["M4 7h10", "M18 7h2", "M4 17h2", "M10 17h10", "M16 5v4", "M8 15v4"],
 };
 export function actionIcon(name, doc = globalThis.document) {
   const mkS = (tag, attrs) => { const e = doc.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
@@ -171,26 +172,33 @@ export class QuickRadial {
     this.ring = mk("div", "radial");
     this.root.append(this.ring, this.lines);   // the line runs over the ring
     host.append(this.root);
-    this.room = null; this.level = 1; this.mode = "fire"; this.page = 0; this.confirm = null; this.hover = null; this.sig = null; this.raf = 0;
+    this.room = null; this.mods = false; this.level = 1; this.mode = "fire"; this.page = 0; this.confirm = null; this.hover = null; this.sig = null; this.raf = 0;
     this.slices = [];
   }
   get isOpen() { return !this.root.hidden; }
 
   /** Open at client point (x, y) for a space; a second open moves it. */
-  open(roomId, x, y) {
-    this.room = roomId; this.level = 1; this.mode = "fire"; this.page = 0; this._setConfirm(null); this.hover = null; this.sig = null;
+  open(roomId, x, y, mods = false) {
+    this.room = roomId; this.mods = mods; this.level = 1; this.mode = "fire"; this.page = 0; this._setConfirm(null); this.hover = null; this.sig = null;
     const pad = R_OUT + 14;
     this.x = Math.max(pad, Math.min(innerWidth - pad, x)); this.y = Math.max(pad, Math.min(innerHeight - pad, y));
     this.ring.style.left = `${this.x}px`; this.ring.style.top = `${this.y}px`;
     this.root.hidden = false;
     this.ring.classList.remove("in"); void this.ring.offsetWidth; this.ring.classList.add("in");
     this.update();
+    this._start();
+  }
+  /** The reception computer's ring at client point (x, y): mods without an area (enabled, not invalid) + Manage. */
+  openMods(x, y) {
+    this.open(null, x, y, true);
+  }
+  _start() {
     if (!this.raf && typeof requestAnimationFrame === "function") { const loop = () => { this.raf = requestAnimationFrame(loop); this._line(); this._guardArc(); }; loop(); }
   }
   close() {
     if (!this.isOpen) return;
     clearTimeout(this.seekTimer);
-    this.root.hidden = true; this.room = null; this.pointer = null; this._setConfirm(null); this._hover(null);
+    this.root.hidden = true; this.room = null; this.mods = false; this.pointer = null; this._setConfirm(null); this._hover(null);
     if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
   }
   /** Esc: the second ring goes back to the first; the first closes. */
@@ -202,6 +210,10 @@ export class QuickRadial {
   /** A pointer down outside the ring closes it. */
   outside(target) { if (this.isOpen && !this.ring.contains(target)) this.close(); }
 
+  _modItems() {
+    const mods = (this.getState()?.mods ?? []).filter((m) => m && m.enabled && (m.area ?? null) === null && m.status !== "invalid");
+    return [...mods.map((m) => ({ id: m.id, name: m.name ?? m.id, icon: m.icon })), { id: "", manage: true }];
+  }
   _room() { return (this.getState()?.rooms ?? []).find((r) => r.id === this.room) ?? null; }
   _items() { return manageItems(this.getState(), this.room); }
   _offline() { const r = this._room(); return !r || r.online === false || !this.connected(); }
@@ -246,6 +258,15 @@ export class QuickRadial {
    * Slices show only an icon (an agent's own logo in the second ring); the centre names what the pointer is on.
    */
   _model() {
+    if (this.mods) {
+      const pg = radialPage(this._modItems(), this.page);
+      this.page = pg.page;
+      const slices = pg.slots.map((it) => it.manage ? { key: "manage", kind: "manage", icon: "manage", hint: t("管理") }
+        : { key: `mod:${it.id}`, kind: "mod", modId: it.id,   // never "manage" / "next", whatever the id
+            iconUrl: it.icon ? `shinazabu-mod://${it.id}/${it.icon}` : null, hint: it.name });
+      if (pg.next) slices.push({ key: "next", kind: "next", icon: "next", hint: t("下一页"), sub: `${pg.page + 1} / ${pg.pages}` });
+      return { withNext: pg.next, center: { title: t("模组"), sub: pg.pages > 1 ? `${pg.page + 1} / ${pg.pages}` : "" }, slices };
+    }
     const r = this._room(), off = this._offline();
     if (this.level === 1) {
       const n = this._items().length, asking = this.confirm === "close";
@@ -279,10 +300,10 @@ export class QuickRadial {
 
   update() {
     if (!this.isOpen) return;
-    if (!this._room()) { this.close(); return; }
+    if (!this.mods && !this._room()) { this.close(); return; }
     if (this.level === 2 && !this._items().length) { this.level = 1; this.page = 0; this._setConfirm(null); }   // everyone left
     const m = this._model();
-    const sig = JSON.stringify([this.level, this.mode, this.page, m.center, m.slices.map((s) => [s.key, s.hint, s.sub, s.warn, s.danger, s.disabled, s.app])]);
+    const sig = JSON.stringify([this.level, this.mode, this.page, m.center, m.slices.map((s) => [s.key, s.hint, s.sub, s.warn, s.danger, s.disabled, s.app, s.iconUrl])]);
     if (sig === this.sig) return;
     this.sig = sig;
     this.center = m.center;
@@ -297,7 +318,8 @@ export class QuickRadial {
       face.append(path);
       const lab = mk("div", `radial-icon${s.danger ? " danger" : ""}${s.disabled ? " disabled" : ""}`);
       lab.style.left = `${(rm * Math.cos(a)).toFixed(1)}px`; lab.style.top = `${(rm * Math.sin(a)).toFixed(1)}px`;
-      lab.append(s.kind === "person" ? agentBadge(s.app) : actionIcon(s.icon));
+      if (s.kind === "mod") { const img = mk("img", "radial-modicon"); img.alt = ""; if (s.iconUrl) img.setAttribute("src", s.iconUrl); lab.append(img); }
+      else lab.append(s.kind === "person" ? agentBadge(s.app) : actionIcon(s.icon));
       labels.append(lab);
       path.addEventListener("pointerenter", (e) => { this._mouse(e); this._hover(s.key); });
       path.addEventListener("pointermove", (e) => this._mouse(e));
@@ -479,6 +501,8 @@ export class QuickRadial {
 
   _pick(s) {
     if (s.disabled) return;
+    if (s.kind === "mod") { const id = s.modId; this.close(); this.actions.openMod?.(id); return; }
+    if (s.kind === "manage") { this.close(); this.actions.manageMods?.(); return; }
     if (s.kind === "hire") { const id = this.room; this.close(); this.actions.hire?.(id); return; }
     if (s.kind === "fire") { this._level(2, "fire"); return; }
     if (s.kind === "next") { this.page += 1; this._setConfirm(null); this._hover(null); this.sig = null; this.update(); return; }

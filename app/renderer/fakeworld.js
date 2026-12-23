@@ -36,7 +36,8 @@ export function demoWorld() {
   people.push(person(docs, "idle", "docs tidy"));
   people.push(person(data, "working", "backfill"), person(data, "blocked", "schema migration"), person(data, "working", "dbt models", { app: "codex" }));
   remote(people, rooms);
-  return world(rooms, people, [officeShell(docs)]);   // docs-site has a free desk: the terminal takes it
+  // docs-site has a free desk: the terminal takes it; the hello-fax sample holds the near plot
+  return { ...world(rooms, people, [officeShell(docs)]), mods: fakeMods() };
 }
 
 /** 15 agents across 8 local spaces (the perf / busy screenshot world), plus the remote floor. */
@@ -210,8 +211,57 @@ export function fakeTerm({ prompt = "demo@devbox ~ $ " } = {}) {
   };
 }
 
-/** A request(op, args) for fake worlds: answers locally and never reaches the backend or a terminal. */
-export function fakeOps(getWorld, log = (...a) => console.log("[fake]", ...a), { setWorld, toast } = {}) {
+// ---- mods: the hello-fax sample (examples/mods/hello-fax) without its process. Same shape as the backend's world
+// `mods` (backend/src/mods/manager.js); manifestArea is filled from mod.json once app.js has fetched it (withManifests).
+const FAX_LINES = [
+  ["Lunch menu", "Today: noodles, dumplings and a very large salad."],
+  ["Meeting moved", "The 3 pm sync is now at 3:30 pm, same room."],
+  ["Parcel at reception", "A box with your name on it is waiting downstairs."],
+  ["Coffee machine", "Fixed. Please be gentle with the steam wand."],
+  ["Fire drill", "Friday at 11 am. Take the stairs, not the lift."],
+];
+const MAX_FAXES = 50;
+export function fakeMods(opts) {
+  // the mod kit's preview: one mod (folder named by --mod-dir) in the near plot, in the given state with that many unread
+  if (opts) {
+    const n = Math.max(0, Math.min(MAX_FAXES, Math.floor(Number(opts.unread) || 0)));
+    const entries = Array.from({ length: n }, (_, i) => {
+      const [title, line] = FAX_LINES[i % FAX_LINES.length];
+      return { id: `msg-${n - i}`, title, line, at: 1796400000000 + (n - i) * 5 * 60000 };
+    });
+    return [{
+      id: opts.id, name: opts.id, version: "0.0.0", icon: "icon.svg", panel: null, area: "near", glass: true,
+      manifestArea: null, enabled: true, consented: true, status: "running", reason: null, log: [],
+      unread: n, state: opts.state || "idle", entries,
+    }];
+  }
+  const entries = [
+    { id: "fax-2", title: FAX_LINES[1][0], line: FAX_LINES[1][1], at: 1796400000000 + 40 * 60000 },
+    { id: "fax-1", title: FAX_LINES[0][0], line: FAX_LINES[0][1], at: 1796400000000 + 25 * 60000 },
+  ];
+  return [{
+    id: "hello-fax", name: "Hello Fax", version: "0.1.0", icon: "icon.svg", panel: "panel/index.html", area: "near", glass: true,
+    manifestArea: null, enabled: true, consented: true, status: "running", reason: null, log: [],
+    unread: entries.length, state: "unread", entries,
+  }];
+}
+/** The world with each mod's manifestArea (and glass) taken from its mod.json: manifests is { <id>: parsed mod.json }. */
+export function withManifests(w, manifests) {
+  const mods = (w.mods ?? []).map((m) => {
+    const a = Object.hasOwn(manifests ?? {}, m.id) ? manifests[m.id]?.area : null;
+    if (!a || typeof a !== "object") return m;
+    const area = { model: a.model, entry: a.entry, glass: a.glass ?? true, states: a.states ?? {}, events: a.events ?? {}, bindings: a.bindings ?? [] };
+    return { ...m, glass: area.glass, manifestArea: area };
+  });
+  return { ...w, mods };
+}
+
+/**
+ * A request(op, args) for fake worlds: answers locally and never reaches the backend or a terminal.
+ * Mods: modPanel(id, msg) delivers to an open panel, modEvent(id, event) plays an area event; with modEvery (ms) a new
+ * fax arrives that often, like the sample's process does (request.stop() ends it).
+ */
+export function fakeOps(getWorld, log = (...a) => console.log("[fake]", ...a), { setWorld, toast, modPanel, modEvent, modEvery = 0 } = {}) {
   let settings = { agentView: "chat", notifications: true, sound: false };
   let seq = 0;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -227,7 +277,25 @@ export function fakeOps(getWorld, log = (...a) => console.log("[fake]", ...a), {
       state: "working", parent: null, activity: null, title: name || app, since: Date.now() };
     return { w: { ...w, people: [...w.people, p] }, address };
   };
-  return async (op, args = {}) => {
+  const modOf = (id) => {
+    const m = (getWorld().mods ?? []).find((x) => x.id === id);
+    if (!m) throw new Error(`unknown mod ${String(id)}`);
+    return m;
+  };
+  const patchMod = (id, patch) => { const now = getWorld(); setWorld?.({ ...now, mods: (now.mods ?? []).map((m) => (m.id === id ? { ...m, ...patch } : m)) }); };
+  const postFaxes = (id) => modPanel?.(id, { type: "messages", entries: modOf(id).entries });
+  // the sample's process (examples/mods/hello-fax/main.mjs), played here: a fax arrives, or the panel reads them all
+  const faxArrives = (id) => {
+    const m = (getWorld().mods ?? []).find((x) => x.id === id);
+    if (!m?.enabled) return;
+    const [title, line] = FAX_LINES[seq % FAX_LINES.length];
+    const entries = [{ id: `fax-f${++seq}`, title, line, at: Date.now() }, ...m.entries].slice(0, MAX_FAXES);
+    patchMod(id, { entries, unread: entries.length, state: "unread" });
+    postFaxes(id);
+    if (m.entries.length > 0) modEvent?.(id, "newMessage", entries.length);   // from idle, the unread state's enter plays it
+  };
+  const timer = modEvery > 0 ? setInterval(() => faxArrives("hello-fax"), modEvery) : null;
+  const request = async (op, args = {}) => {
     const w = getWorld();
     const p = (w.people ?? []).find((x) => x.address === args.address);
     switch (op) {
@@ -347,7 +415,34 @@ export function fakeOps(getWorld, log = (...a) => console.log("[fake]", ...a), {
       }
       case "send": case "mark_seen": case "open_url": case "open_path": case "interrupt":
         log(op, JSON.stringify(args)); return null;
+      case "mod_set": {
+        await wait(120);
+        const mod = modOf(args.id);
+        if (args.enabled === true && !mod.consented && args.consent !== true) throw new Error(`mod ${args.id} needs consent before it is enabled`);
+        log(op, JSON.stringify(args));
+        const now = getWorld();
+        setWorld?.({ ...now, mods: now.mods.map((m) => {
+          if (m.id !== args.id) return args.area && m.area === args.area ? { ...m, area: null } : m;   // the old holder loses it
+          const n = { ...m };
+          if (args.consent === true) n.consented = true;
+          if (typeof args.enabled === "boolean") n.enabled = args.enabled;
+          if (args.area !== undefined) n.area = args.area;
+          n.status = n.enabled ? "running" : "stopped";
+          return n;
+        }) });
+        return null;
+      }
+      case "mod_rescan": case "mod_open_folder": log(op, JSON.stringify(args)); return null;
+      case "mod_panel_open": case "mod_panel_close": case "mod_panel_face": case "mod_panel_visible": case "mod_inbox_pick": modOf(args.id); log(op, JSON.stringify(args)); return null;
+      case "mod_panel_send": {
+        modOf(args.id);
+        if (args.id === "hello-fax" && args.msg?.type === "ready") postFaxes(args.id);
+        else if (args.id === "hello-fax" && args.msg?.type === "readAll") { patchMod(args.id, { entries: [], unread: 0, state: "idle" }); postFaxes(args.id); }
+        return null;
+      }
       default: throw new Error(`fake: unknown op ${op}`);
     }
   };
+  request.stop = () => clearInterval(timer);
+  return request;
 }

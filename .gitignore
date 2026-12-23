@@ -11,3 +11,6 @@ app/dist-web/
 
 # art sources and renders (1.2 GB): kept out of git
 /assets/
+
+# a mod's own storage, made when an example mod runs from the repo (linked into the mods folder)
+examples/mods/*/data/

@@ -1,0 +1,18 @@
+{
+  "id": "hello-fax",
+  "name": "Hello Fax",
+  "version": "0.1.0",
+  "main": "main.mjs",
+  "panel": "panel/index.html",
+  "icon": "icon.svg",
+  "area": {
+    "model": "area.glb",
+    "entry": "Fax",
+    "states": {
+      "idle": { "clip": "idle" },
+      "unread": { "enter": "print", "then": "waiting" }
+    },
+    "events": { "newMessage": { "play": "print", "then": "waiting" } },
+    "bindings": [{ "show": ["Paper1", "Paper2", "Paper3", "Paper4", "Paper5"], "count": "unread" }]
+  }
+}

@@ -8,6 +8,9 @@ import os from "node:os";
 import path from "node:path";
 import { Actions, agentArgv } from "../src/services/actions.js";
 
+// Keep default-mode cases independent of the developer's backend settings.
+delete process.env.SHINAZABU_CODEX_SERVER;
+
 const stubCore = (handlers) => {
   const calls = [];
   return { calls, async call(method, params) { calls.push({ method, params }); const h = handlers[method]; if (!h) throw new Error("no " + method); return typeof h === "function" ? h(params, calls) : h; } };
@@ -115,7 +118,8 @@ test("newRoom gives up after 5 conflicts; other errors are not retried", async (
 test("newRoom with an agent: plain argv, never a send (the first task is gone)", async () => {
   const core = stubCore({ "terminal.run": { address: "t1" }, "doc.get": { value: null, version: 0 }, "doc.set": { version: 1 }, "terminal.send": {} });
   await mk(core).newRoom({ folder: "/f", app: "codex", task: "go" });
-  assert.deepEqual(core.calls[0].params.argv, agentArgv(["codex", "--no-daemon", "-c", "check_for_update_on_startup=false"]));
+  assert.deepEqual(core.calls[0].params.argv.slice(-5, -2), ["codex", "sh", "-c"]);
+  assert.equal(core.calls[0].params.argv.at(-1), "shinazabu-codex-pane");
   await mk(core).newRoom({ folder: "/f", app: "kiro" });
   assert.deepEqual(core.calls.filter((c) => c.method === "terminal.run").at(-1).params.argv, agentArgv(["kiro-cli", "chat"]));
   assert.ok(!core.calls.some((c) => c.method === "terminal.send"));
@@ -253,7 +257,7 @@ test("hire opens the terminal in a new tab of its space (named after the agent),
   assert.equal(nt.root.type, "row"); assert.equal(nt.root.id, tab);
   assert.equal(nt.root.children.length, 1);
   assert.equal(nt.root.children[0].type, "block"); assert.match(nt.root.children[0].id, /^p[0-9a-f]{32}$/);
-  assert.deepEqual(nt.root.children[0].content, { terminal: "vps/t9" });
+  assert.deepEqual(nt.root.children[0].content, { terminal: "t9" }, "a machine's own document names its terminals without the machine");
   assert.equal(doc.spaces[1].tabs.length, 1, "the document read is not modified in place");
 });
 
@@ -268,6 +272,15 @@ test("hire retries a doc conflict; a failed write or a space missing from the do
     await assert.rejects(mk(core).hire({ room: room(), app: "shell" }));
     assert.deepEqual(core.calls.slice(-2).map((c) => [c.method, c.params]), [["terminal.kill", { terminal: "t7" }], ["terminal.rm", { terminal: "t7" }]]);
   }
+});
+
+test("newRoom on another machine: its document names the terminal without the machine; the caller gets the full address", async () => {
+  let written;
+  const core = stubCore({ "terminal.run": { address: "vps/t9" }, "doc.get": { value: { spaces: [] }, version: 1 }, "doc.set": (p) => { written = p; return { version: 2 }; } });
+  const r = await mk(core).newRoom({ machine: "vps", folder: "/f", app: "claude" });
+  assert.equal(r.address, "vps/t9");
+  assert.equal(written.on, "vps");
+  assert.deepEqual(written.value.spaces[0].tabs[0].root.children[0].content, { terminal: "t9" });
 });
 
 test("newRoom kills and removes its terminal when the doc write fails", async () => {
@@ -289,7 +302,14 @@ test("newRoom / hire with resume: the agent's resume argv; shell ignores it; a b
   assert.deepEqual(core.calls[0].params.argv, agentArgv(["claude", "--resume", "abc-1"]));
   core.calls.length = 0;
   await a.hire({ room: room(), app: "codex", resume: "x1" });
-  assert.deepEqual(core.calls[0].params.argv, agentArgv(["codex", "--no-daemon", "-c", "check_for_update_on_startup=false", "resume", "x1"]));
+  assert.equal(core.calls[0].params.argv.at(-3), "shinazabu-codex-pane");
+  assert.deepEqual(core.calls[0].params.argv.slice(-2), ["resume", "x1"]);
+  const localArgv = core.calls[0].params.argv;
+  core.calls.length = 0;
+  await a.hire({ room: room({ machine: "remote" }), app: "codex", resume: "x1" });
+  assert.equal(core.calls[0].method, "terminal.run");
+  assert.equal(core.calls[0].params.on, "remote");
+  assert.deepEqual(core.calls[0].params.argv, localArgv);
   core.calls.length = 0;
   await a.hire({ room: room(), app: "antigravity", resume: "c3" });
   assert.deepEqual(core.calls[0].params.argv, agentArgv(["agy", "--conversation", "c3"]));
@@ -394,4 +414,60 @@ test("rename: sets herdr.display, renames the agent's own tab in its machine's d
   assert.equal(written.spaces[0].tabs[0].name, "");
   await assert.rejects(a.rename({ address: "vps/t7", name: "x".repeat(61) }), /太长/);
   await assert.rejects(a.rename({ address: "nobody", name: "x" }), /离开/);
+});
+
+test("local Codex uses a private server, cleans up and falls back only before launch", async (t) => {
+  const home = fs.mkdtempSync("/tmp/azabu-test-");
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const fake = path.join(home, "codex");
+  fs.writeFileSync(fake, `#!${process.execPath}
+const fs = require("node:fs"), net = require("node:net");
+const args = process.argv.slice(2);
+if (args[0] === "app-server") {
+  if (process.env.FAIL_SERVER) process.exit(1);
+  if (process.env.STALL_SERVER) {
+    process.on("SIGTERM", () => fs.writeFileSync(process.env.HOME + "/term", String(process.pid)));
+    setTimeout(() => process.exit(1), 15000);
+    return;
+  }
+  const socket = args[args.indexOf("--listen") + 1].slice(7);
+  net.createServer(c => c.end("connected")).listen(socket);
+} else {
+  console.log(JSON.stringify(args));
+  if (process.env.FAIL_TUI && args[0] === "--remote") process.exit(7);
+  if (args[0] === "--remote") net.connect(args[1].slice(7)).pipe(process.stdout);
+}`, { mode: 0o755 });
+  const core = stubCore({ "terminal.run": { address: "t1" }, ...hireDoc() });
+  await mk(core).hire({ room: room(), app: "codex", resume: "abc-1" });
+  const [cmd, ...args] = core.calls[0].params.argv;
+  const run = (extra) => execFileSync(cmd, args, {
+    env: { HOME: home, PATH: home + ":/usr/bin:/bin", ...extra }, timeout: 10000, encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).split("\n");
+  const [line, result] = run({});
+  const argv = JSON.parse(line);
+  assert.equal(result, "connected");
+  assert.equal(argv[0], "--remote");
+  assert.ok(argv[1].startsWith("unix://" + home + "/.cache/shinazabu/codex/pane."));
+  assert.deepEqual(argv.slice(-2), ["resume", "abc-1"]);
+  assert.ok(!argv.includes("--no-daemon"));
+  const pane = path.dirname(argv[1].slice(7));
+  for (let i = 0; i < 40 && fs.existsSync(pane); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.ok(!fs.existsSync(pane));
+  const standalone = ["--no-daemon", "-c", "check_for_update_on_startup=false", "resume", "abc-1"];
+  assert.deepEqual(JSON.parse(run({ FAIL_SERVER: "1" })[0]), standalone);
+  assert.throws(() => run({ FAIL_TUI: "1" }), { status: 7 });
+  assert.deepEqual(JSON.parse(run({ STALL_SERVER: "1" })[0]), standalone);
+  const pid = Number(fs.readFileSync(path.join(home, "term"), "utf8"));
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  assert.deepEqual(fs.readdirSync(path.dirname(pane)), []);
+});
+
+test("Codex opt-out keeps standalone resume on SSH", async (t) => {
+  process.env.SHINAZABU_CODEX_SERVER = "0";
+  t.after(() => { delete process.env.SHINAZABU_CODEX_SERVER; });
+  const core = stubCore({ "terminal.run": { address: "t1" }, ...hireDoc() });
+  await mk(core).hire({ room: room({ machine: "remote" }), app: "codex", resume: "abc-1" });
+  assert.deepEqual(core.calls[0].params.argv,
+    agentArgv(["codex", "--no-daemon", "-c", "check_for_update_on_startup=false", "resume", "abc-1"]));
 });

@@ -50,9 +50,12 @@
    Elevator core   x[−10, −6.8]    z[5.8, 10]      y[0, 3.52]; 2 doors on the +x face z[6.6, 7.6], z[8.1, 9.1], door height 2.12;
                     elevator lobby (clearance outside the doors) x[−6.8, −5.4] z[6.6, 10] left empty; entry point (−6.1, 7.85); wall clock (x −6.77, y 2.2, z 6.2) r .24; sign y 2.85
    Reception       x[−5, −1.4]     z[7.2, 9.6]     y ≤ 1.45 (counter 1.08 + vase)
-   Waiting area    x[−0.8, 2.0]    z[7.4, 9.7]     y ≤ 1.6 (armchairs ×2, round side table, fiddle-leaf fig)
-   Front-edge fill ×2  x[3.23, 4.63] / [5.08, 6.48] z[8.6, 9.65] y ≤ 1.2 (planter + snake plant / bench)
-   Near corner     x[7.6, 10]      z[7.6, 10]      y ≤ 2.4 (monstera, fiddle-leaf fig, snake plant, umbrella stand)
+   Waiting area    x[−0.8, 2.0]    z[7.4, 9.7]     y ≤ 1.6 (armchairs ×2, round side table, fiddle-leaf fig); never moves (the near plot starts 1.8 past it at 18 wide)
+   Front fill      x[2.53, 3.73] / [4.18, 5.28]  z[8.6, 9.65]  y ≤ 1.2: long planter + snake plants / bench facing −z (amenities; stay when a mod takes the plot;
+                    at 18 wide the 1.0 strip is too short, so both stand in the plot's default content along its front edge instead)
+   Near plot       x[5.8, 10]      z[6.6, 10]      y ≤ 2.4 (4.2 × 3.4 = the mod box plus a 0.2 rim, planFloor().plots.near; a mod may take it, setArea): office tile
+                    floor edge to edge (0.012 thick); planter + bench along its front edge only when they do not fit outside (nearKeeps); monstera in the
+                    corner, fiddle-leaf fig (9.4, 9.4); monstera (8.8, 7.7) down the wall; snake plant (7.1, 7.05) + umbrella stand (6.25, 7.1) at the back; every leaf inside the plot. Mod box x[6, 9.8] z[6.8, 9.8] h 1.2
    Right fill ×6   x[9.15, 9.85]   z[−5.33, 6.43] segments 1.5 / gap .55 (low cabinets h .78 alternating with snake plants)
    Collaboration area (visual center) x[−1.9, 2.9]    z[−1.7, 1.7]    y ≤ 3.3; long table 3.4 × 1.1 h .74 center (0.5, 0.15); 8 chairs; whiteboard x[−0.65, 1.25] z −1.45 y[.95, 2.0];
                     pendant lamps ×3 y 1.62 (shade)–3.3 (canopy); snake plant (2.5, −1.4)
@@ -94,7 +97,7 @@
    - No overexposure: large lit surfaces are toned down (wood floor 0xa87a50, stone 0x968f84, white counter 0xaea696, whiteboard #b3aea4), no whole-area Bloom whiteout in daytime screenshots.
    ===================================================================== */
 
-import { planFloor, MIN_FLOOR, FLOOR } from "./floorplan.js";
+import { planFloor, modBox, MIN_FLOOR, FLOOR } from "./floorplan.js";
 import { bx, cy, vplane, fplane, ctex, toonMat, glassMaterial, lightPool, glowSprite, mulberry32, Batches, isSharedMaterial, isSharedTexture, PALETTE } from "./style.js";
 import { makeProps, clockAngles, COLORS } from "./props.js";
 import * as plants from "./plants.js";
@@ -109,7 +112,8 @@ const easeIO = (x) => (x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2);
  * buildFloor(ctx, { w, d, detail = 3, center = { x: 0, z: 0 } })
  *   ctx: { scene, lights: LightRegistry, fader: Fader, weather?: Weather, now?: () => Date }
  * → { group, plan, w, d, s, detail, center, floorY: 0, freeRect, hub, zoneRects, entrance, doors, outdoor,
- *     update(dt, t), setElevatorOpen(i, open), dispose() }   (all rects / points in world x, z)
+ *     update(dt, t), setElevatorOpen(i, open), setArea(which, spec), areaGroup(which), pickReception(raycaster), dispose() }
+ *   (all rects / points in world x, z)
  */
 export function buildFloor(ctx, { w = 20, d = 20, detail = 3, center = { x: 0, z: 0 } } = {}) {
   const T = R();
@@ -126,10 +130,12 @@ export function buildFloor(ctx, { w = 20, d = 20, detail = 3, center = { x: 0, z
 
   // ---- ownership: everything this build creates is freed by dispose()
   const owned = new Set(), lamps = [], faderMats = [], faderHide = [], roofs = [];
-  const own = (x) => { if (x) owned.add(x); return x; };
+  // while a plot's contents are being built, what they own and the instances they add go to that plot's own sets (setArea frees them alone)
+  let areaOwned = null, areaBatches = null;
+  const own = (x) => { if (x) (areaOwned ?? owned).add(x); return x; };
   const warmC = new Map();
   const warm = (c) => {
-    if (!warmC.has(c)) warmC.set(c, own(toonMat({ color: c, emissive: INTERIOR_EMISSIVE, emissiveIntensity: 1 })));
+    if (!warmC.has(c)) { const wm = toonMat({ color: c, emissive: INTERIOR_EMISSIVE, emissiveIntensity: 1 }); owned.add(wm); warmC.set(c, wm); }   // floor-wide even when first asked for during a plot build
     return warmC.get(c);
   };
   const batches = new Batches();
@@ -137,7 +143,7 @@ export function buildFloor(ctx, { w = 20, d = 20, detail = 3, center = { x: 0, z
   const frost = own(new T.MeshBasicMaterial({ color: 0xe8eef4, transparent: true, opacity: 0.38, depthWrite: false, side: T.DoubleSide }));
   const K = {
     detail, own, warm, leaf, plants, glass: glassMaterial(), frost,
-    I: (type, p, ...a) => { p.updateWorldMatrix(true, false); batches.I(type, p, ...a); },
+    I: (type, p, ...a) => { p.updateWorldMatrix(true, false); (areaBatches ?? batches).I(type, p, ...a); },
     pick: (arr, rnd) => arr[Math.floor(rnd() * arr.length)],
     bookColors: [0xc4513a, 0x3a68d4, 0x1c9c8c, 0xd8a23a, 0x6a5444, 0xe6e1d7, 0x7a8aa8, 0x8a6a8e, 0x2e3242],
     candy: PALETTE.candy.map((c) => parseInt(c.slice(1), 16)),
@@ -233,22 +239,27 @@ export function buildFloor(ctx, { w = 20, d = 20, detail = 3, center = { x: 0, z
   const trimMat = fadeMat(toonMat({ color: 0x6f7486 }));
   const tubeMat = own(new T.MeshBasicMaterial({ color: 0xffffff }));
   const tubePools = [];
+  // the meeting room's ceiling is its own group: a mod that takes the room without its glass removes it (setArea)
+  const meetCeil = new T.Group(); meetCeil.name = "ceil-meeting"; group.add(meetCeil);
+  let meetRoof = null;
   for (const c of P.ceilings) {
     const cw = c.x1 - c.x0, cd = c.z1 - c.z0, cx = (c.x0 + c.x1) / 2, cz = (c.z0 + c.z1) / 2;
-    const m = bx(group, cw, F.ceilT, cd, ceilMat, cx, F.ceilY, cz, 0.026, ceilOl);
+    const cp = c.name === "ceil-meeting" ? meetCeil : group;
+    const m = bx(cp, cw, F.ceilT, cd, ceilMat, cx, F.ceilY, cz, 0.026, ceilOl);
     m.castShadow = true;
     roofs.push({ x0: c.x0 + center.x, x1: c.x1 + center.x, z0: c.z0 + center.z, z1: c.z1 + center.z, y: F.ceilY + F.ceilT });
+    if (c.name === "ceil-meeting") meetRoof = roofs[roofs.length - 1];
     // tube lights under the band, along its long axis
     const along = cw >= cd, n = Math.max(1, Math.floor((along ? cw : cd) / 2.4));
     for (let i = 0; i < n; i++) {
       const u = (along ? c.x0 : c.z0) + ((along ? cw : cd) * (i + 0.5)) / n;
       const tx = along ? u : cx, tz = along ? cz : u;
-      const tube = bx(group, along ? 1.1 : 0.1, 0.03, along ? 0.1 : 1.1, tubeMat, tx, F.ceilY - 0.035, tz, 0);
+      const tube = bx(cp, along ? 1.1 : 0.1, 0.03, along ? 0.1 : 1.1, tubeMat, tx, F.ceilY - 0.035, tz, 0);
       faderHide.push(tube); ctx.fader?.hideWhenFaded(tube);
       // the pool spills from under the band into the room (the light falls inward from the window-side ceiling)
       const inX = c.name === "ceil-left" ? 0.9 : 0, inZ = c.name === "ceil-back" ? 0.9 : 0;
       const pool = lightPool(along ? 1.4 : 1.1, along ? 1.1 : 1.4, 0xffe6c0, 0.25, 0, 0.026);
-      pool.position.x = tx + inX; pool.position.z = tz + inZ; group.add(pool); tubePools.push(pool);
+      pool.position.x = tx + inX; pool.position.z = tz + inZ; cp.add(pool); tubePools.push(pool);
     }
   }
   // linear light along the inner lower edge of the back and left bands (seen from the camera; a tube, §7 may be white)
@@ -265,15 +276,14 @@ export function buildFloor(ctx, { w = 20, d = 20, detail = 3, center = { x: 0, z
   // =============================================================== amenities
   const hubR = P.hub, hcx = (hubR.x0 + hubR.x1) / 2, hcz = (hubR.z0 + hubR.z1) / 2;
   const hub = props.hub(group, hcx, hcz);
-  props.meetingRoom(group, P.meeting, P.meeting.door);
   const lounge = props.lounge(group, P.lounge);
   const pantry = props.pantry(group, P.pantry);
   props.printerCorner(group, P.printer);
   const core = props.elevatorCore(group, P.core, P.doors, F.ceilY);
-  props.reception(group, P.reception);
+  const receptionPick = props.reception(group, P.reception).getObjectByName("reception-pick");
   props.waiting(group, P.waiting);
 
-  // fillers: window side (−z), left glass (−x), right edge (+x), front edge (+z), near corner
+  // fillers: window side (−z), left glass (−x), right edge (+x); the two plots (near corner, meeting room) are built by buildArea below
   if (detail >= 2) {
     P.backFill.forEach((r, i) => {
       const cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2;
@@ -285,22 +295,131 @@ export function buildFloor(ctx, { w = 20, d = 20, detail = 3, center = { x: 0, z
       if (i % 3 === 1) { plants.fiddleFig(group, leaf, L + 0.5, cz - 0.2, 1.75, 300 + i); plants.snakePlant(group, leaf, L + 0.5, cz + 0.45, 0.7, 310 + i, 0xe6e1d7); }
       else props.credenza(group, L + 0.45, cz, PI / 2, len, 0.78, 320 + i);
     });
+    // the long planter and the bench along the front glass between waiting and the near plot (when they fit there)
+    const front = new T.Group(); front.name = "front-fill"; group.add(front);
+    for (const r of P.frontFill) {
+      const cz = (r.z0 + r.z1) / 2;
+      if (r.kind === "planter") props.planterBox(front, r.x0, r.x1, cz, 500);
+      else props.bench(front, (r.x0 + r.x1) / 2, cz, PI, r.x1 - r.x0);
+    }
     P.rightFill.forEach((r, i) => {
       const cz = (r.z0 + r.z1) / 2, len = r.z1 - r.z0;
       if (i % 2 === 1) { plants.snakePlant(group, leaf, Rx - 0.5, cz - 0.3, 0.85, 400 + i, 0x3a3f4f); plants.snakePlant(group, leaf, Rx - 0.5, cz + 0.35, 0.65, 410 + i, 0xb8673e); }
       else props.credenza(group, Rx - 0.45, cz, -PI / 2, len, 0.78, 420 + i);
     });
-    P.frontFill.forEach((r, i) => {
-      if (i % 2 === 0) props.planterBox(group, r.x0, r.x1, (r.z0 + r.z1) / 2, 500 + i * 10);
-      else props.bench(group, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2, PI, r.x1 - r.x0 - 0.1);
-    });
-    const nc = P.nearCorner;
-    plants.monstera(group, leaf, nc.x1 - 0.75, nc.z1 - 0.75, 1.35, 601, 0xb8673e);
-    plants.fiddleFig(group, leaf, nc.x0 + 0.6, nc.z1 - 0.5, 1.9, 602, 0xe6e1d7);
-    plants.snakePlant(group, leaf, nc.x1 - 0.5, nc.z0 + 0.45, 0.8, 603, 0x3a3f4f);
-    cy(group, 0.13, 0.12, 0.5, warm(COLORS.charcoal), nc.x0 + 0.45, 0, nc.z0 + 0.5, 0.012, 14);   // umbrella stand
-    if (detail >= 3) for (let k = 0; k < 3; k++) K.I("cyl", group, nc.x0 + 0.42 + k * 0.04, 0.6, nc.z0 + 0.48 + (k - 1) * 0.04, 0.03, 0.7, 0.03, [0x3a68d4, 0xc4513a, 0x2e3242][k], 0.08 * (k - 1), 0, 0.1);
   }
+
+  // =============================================================== plots (near corner, meeting room): default content or taken by a mod
+  // Each plot's contents live in their own group (`plot-near`, `plot-meeting`) with their own owned resources and instanced
+  // batches, so setArea rebuilds one plot alone. A taken plot gets the office tile floor edge to edge and an empty group at
+  // the centre of its mod box (world coordinates, y 0) for the model to fill.
+  const areas = {};
+  let roofsLive = false;
+  const toStatic = (root) => {
+    root.updateMatrixWorld(true);
+    root.traverse((o) => { o.matrixAutoUpdate = false; });
+  };
+  // the mod-area tiles' thickness; a mod model stands on top of them, so its y 0 is the tile surface
+  const TILE_T = 0.012;
+  const tileFloor = (parent, r) => {
+    const tw = r.x1 - r.x0, td = r.z1 - r.z0;
+    const tex = own(ctex(128, 128, (g) => {
+      g.fillStyle = "#d4d4d4"; g.fillRect(0, 0, 128, 128);
+      g.fillStyle = "#a8a8a8";
+      for (let i = 0; i <= 2; i++) { g.fillRect(i * 64, 0, 2, 128); g.fillRect(0, i * 64, 128, 2); }
+      g.fillStyle = "#e4e4e4"; g.fillRect(4, 4, 56, 2); g.fillRect(68, 68, 56, 2);   // a little sheen on two tiles
+    }));
+    tex.wrapS = tex.wrapT = T.RepeatWrapping; tex.repeat.set(tw / 1.2, td / 1.2);
+    // the lobby stone's warm grey, a touch deeper, so the plot reads as part of the floor rather than a bright patch
+    const m = own(toonMat({ map: tex, color: 0x8c857a, emissive: INTERIOR_EMISSIVE, emissiveIntensity: 1 }));
+    return bx(parent, tw, TILE_T, td, m, (r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2, 0);
+  };
+  const nearDefault = (parent, r) => {
+    if (detail < 2) return;
+    // along the front edge, only when the strip beside waiting is too short for them (P.nearKeeps): the planter, then
+    // the bench facing the room
+    if (P.nearKeeps.includes("planter")) props.planterBox(parent, r.x0 + 0.3, r.x0 + 1.5, r.z1 - 0.6, 500);
+    if (P.nearKeeps.includes("bench")) props.bench(parent, r.x0 + 2.25, r.z1 - 0.6, PI, 1.1);
+    // the plants and umbrella stand exactly where the near corner always had them: a 2.4 × 2.4 square in the +x/+z
+    // corner (monstera in the corner, fig on the front glass, snake plant on the right wall, umbrella stand inside)
+    const nc = { x0: r.x1 - 2.4, x1: r.x1, z0: r.z1 - 2.4, z1: r.z1 };
+    plants.monstera(parent, leaf, nc.x1 - 0.75, nc.z1 - 0.75, 1.35, 601, 0xb8673e);
+    plants.fiddleFig(parent, leaf, nc.x0 + 0.6, nc.z1 - 0.5, 1.9, 602, 0xe6e1d7);
+    plants.snakePlant(parent, leaf, nc.x1 - 0.5, nc.z0 + 0.45, 0.8, 603, 0x3a3f4f);
+    cy(parent, 0.13, 0.12, 0.5, warm(COLORS.charcoal), nc.x0 + 0.45, 0, nc.z0 + 0.5, 0.012, 14);   // umbrella stand
+    if (detail >= 3) for (let k = 0; k < 3; k++) K.I("cyl", parent, nc.x0 + 0.42 + k * 0.04, 0.6, nc.z0 + 0.48 + (k - 1) * 0.04, 0.03, 0.7, 0.03, [0x3a68d4, 0xc4513a, 0x2e3242][k], 0.08 * (k - 1), 0, 0.1);
+  };
+  /** Free a plot's contents: geometry, owned materials/textures, instanced parts. */
+  // resources the whole floor shares (leaf kit, cached warm materials, frost) and everything the rest of the floor's meshes use: never freed by a plot
+  const keptElsewhere = () => {
+    const keep = new Set([...Object.values(leaf.geos), ...leaf.mon, ...leaf.fig, ...leaf.snake, leaf.stem, ...leaf.textures, ...warmC.values(), frost]);
+    group.traverse((o) => {
+      keep.add(o.geometry);
+      for (const m of [o.material].flat()) if (m) { keep.add(m); for (const k of ["map", "alphaMap", "emissiveMap"]) if (m[k]) keep.add(m[k]); }
+    });
+    return keep;
+  };
+  const freeTree = (root, ownedSet, keep = new Set()) => {
+    const mats = new Set(), texs = new Set();
+    root.traverse((o) => {
+      if (!o.isSprite && o.geometry && !keep.has(o.geometry)) o.geometry.dispose();
+      for (const m of [o.material].flat()) {
+        if (!m || isSharedMaterial(m) || keep.has(m)) continue;
+        mats.add(m);
+        for (const k of ["map", "alphaMap", "emissiveMap"]) if (m[k] && !isSharedTexture(m[k]) && !keep.has(m[k])) texs.add(m[k]);
+      }
+    });
+    for (const x of ownedSet) if (!keep.has(x)) (x.isTexture ? texs : x.isMaterial ? mats : null)?.add(x);
+    for (const m of mats) m.dispose();
+    for (const t of texs) t.dispose();
+  };
+  const freeArea = (a) => {
+    if (!a.content) return;
+    group.remove(a.content);
+    const keep = keptElsewhere();
+    freeTree(a.content, a.owned, keep);
+    a.batches.dispose();
+    a.content = null;
+  };
+  function buildArea(which, spec) {
+    const a = areas[which] ??= { content: null, mod: null, owned: null, batches: null };
+    freeArea(a);
+    const plot = P.plots[which];
+    const content = new T.Group(); content.name = `plot-${which}`; group.add(content);
+    a.content = content; a.owned = new Set(); a.batches = new Batches();
+    areaOwned = a.owned; areaBatches = a.batches;
+    try {
+      // near: tiles only under the mod box; the 0.2 rim around it keeps the office floor
+      if (which === "near") { tileFloor(content, modBox(plot, "near")); if (!spec) nearDefault(content, plot); }
+      else {
+        if (spec) tileFloor(content, plot);                    // the carpet is part of the default furniture
+        props.meetingRoom(content, plot, plot.door, spec ? { furniture: false, glass: spec.glass !== false } : {});
+      }
+    } finally { areaOwned = null; areaBatches = null; }
+    group.updateMatrixWorld(true);
+    for (const im of a.batches.build(scene)) { im.updateMatrix(); im.matrixAutoUpdate = false; }
+    toStatic(content);
+    if (which === "meeting") {
+      const glass = !spec || spec.glass !== false;
+      if (glass) group.add(meetCeil); else group.remove(meetCeil);
+      const wr = ctx.weather?.roofs;
+      if (roofsLive && wr) { const at = wr.indexOf(meetRoof); if (glass && at < 0) wr.push(meetRoof); else if (!glass && at >= 0) wr.splice(at, 1); }
+    }
+    if (spec) {
+      if (!a.mod) {
+        const box = modBox(plot, which);
+        a.mod = new T.Group(); a.mod.name = `mod-${which}`;
+        a.mod.position.set((box.x0 + box.x1) / 2 + center.x, TILE_T, (box.z0 + box.z1) / 2 + center.z);   // on the tiles
+        // a model's +z is the side people walk up to: the meeting room's door is on +z, but the near plot sits on the
+        // front edge and people come from the office behind it (-z), so it is turned half round (the box is symmetric)
+        if (which === "near") a.mod.rotation.y = Math.PI;
+        scene.add(a.mod);
+      }
+    } else if (a.mod) { scene.remove(a.mod); a.mod = null; }
+    return a.mod;
+  }
+  buildArea("near", null);
+  buildArea("meeting", null);
 
   // =============================================================== lights (§11 registry; floor uses 5 point lights)
   const reg = (spec) => { if (!ctx.lights) return null; const l = ctx.lights.add({ type: "shop", cycle: false, on: true, ...spec }); lamps.push(l); return l; };
@@ -364,6 +483,7 @@ export function buildFloor(ctx, { w = 20, d = 20, detail = 3, center = { x: 0, z
     top: 9, bottom: -12,
   };
   for (const r of roofs) ctx.weather?.roofs?.push(r);
+  roofsLive = true;
   let preset = null, fogNow = null, disposed = false;
   const now = ctx.now ?? (() => new Date());
 
@@ -415,9 +535,23 @@ export function buildFloor(ctx, { w = 20, d = 20, detail = 3, center = { x: 0, z
         }
       }
     },
+    /** Take a plot for a mod (spec { glass }) or give it back (null): returns the mod's empty group (world coordinates, at the mod box centre) or null. */
+    setArea(which, spec) {
+      if (disposed || !areas[which]) return null;
+      return buildArea(which, spec ?? null);
+    },
+    areaGroup(which) { return areas[which]?.mod ?? null; },
+    /** The reception computer's click box under the ray: { distance } or null. */
+    pickReception(raycaster) {
+      if (disposed || !receptionPick) return null;
+      const hit = raycaster.intersectObject(receptionPick, false)[0];
+      return hit ? { distance: hit.distance } : null;
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
+      group.add(meetCeil);                                      // a ceiling taken off by setArea is freed with the rest
+      for (const a of Object.values(areas)) { a.batches.dispose(); if (a.mod) scene.remove(a.mod); freeTree(new T.Group(), a.owned); }
       for (const l of lamps) ctx.lights?.remove(l);
       for (const m of faderMats) ctx.fader?.delete(m);
       for (const o of faderHide) ctx.fader?.delete(o);
