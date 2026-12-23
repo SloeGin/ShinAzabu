@@ -119,8 +119,9 @@ export function createOffice(host, overrides = {}) {
       camera: cam.camera, canvas: core.canvas, getFloor: () => floor, bodies: makeBodies(CHARACTERS, atlasLoader()),
       pickExtra: (ray) => zones?.pickScreen?.(ray) ?? null,      // a click on someone's computer = a click on them ({ address, distance })
       pickSign: (ray) => zones?.pickSign?.(ray) ?? null,        // a click on a space's sign: its quick radial ("sign-click", { room, distance })
-      // a click on a mod's entry object ("mod:<id>") or the reception computer ("reception"): "thing-click"
-      pickThing: (ray) => { const r = floor?.pickReception?.(ray); return nearestThing(modPlots.pick(ray), r ? { thing: "reception", distance: r.distance } : null); },
+      // a click on a mod's entry object ("mod:<id>") or the reception computer ("reception"): "thing-click". The
+      // computer is only furniture in the welcome tour: its ring leads to Settings, which has nothing to set there
+      pickThing: (ray) => { const r = overrides.world === "welcome" ? null : floor?.pickReception?.(ray); return nearestThing(modPlots.pick(ray), r ? { thing: "reception", distance: r.distance } : null); },
       onThingHover: (thing) => modPlots.hover(thing),
     });
   } catch (e) { console.error("people layer failed:", e); }

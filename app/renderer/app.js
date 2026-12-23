@@ -303,7 +303,7 @@ const ui = (() => {
     },
   });
   window.shinazabu?.onFullscreen?.((on) => dock.setFullscreen(on));
-  if (ov.web === "1") dock.setBtn.hidden = true;   // the web page: no Settings (English only, nothing to set)
+  if (welcome) dock.setBtn.hidden = true;   // the tour (also the web page): its settings would go nowhere
   dock.root.append(ports.root);   // the ports menu hangs under the toolbar like the space list
   const forms = [newFloor, newRoom, hire, settings];
   const closeForms = () => forms.forEach((f) => f.close());
