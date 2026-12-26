@@ -93,12 +93,14 @@
          display: flex; flex-direction: column; box-sizing: border-box; overflow: hidden;
          background: var(--paper); color: var(--ink); border-radius: 18px; border: 1px solid var(--line); box-shadow: var(--shadow);
          font: 400 14px/1.65 var(--ui-font); animation: convo-in 0.18s ease-out; }
+/* the secretary's stands alone at the left edge: what slides or turns is mirrored */
+.convo.secretary { right: auto; left: 12px; --from: -16px; --turn: -90deg; }
 .convo[hidden] { display: none; }
 .convo.active { z-index: 21; }
 /* the teal edge marks the drawer the keys go to (page-focus: a mod page in it has the focus, ui/conversations.js); a click outside the drawers takes the focus (and the edge) away */
 .convo.active:focus-within, .convo.active.page-focus { border-color: var(--teal); }
-.convo.dropping { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(28, 156, 140, 0.45), var(--shadow); }
-.convo.dropping .convo-text { border-color: var(--teal); background: rgba(28, 156, 140, 0.08); }
+.convo.dropping, .convo:has(.sec-chat.dropping) { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(28, 156, 140, 0.45), var(--shadow); }
+.dropping .convo-text { border-color: var(--teal); background: rgba(28, 156, 140, 0.08); }
 /* a drawer that doesn't fit folds into a strip: its dot, its name downwards and ×; a click opens it again */
 .convo.folded { cursor: pointer; user-select: none; -webkit-user-select: none; }
 /* a strip's name is no rename target (a click opens the drawer): no hover box, no text cursor */
@@ -131,13 +133,13 @@
 .convo.folded[data-unread="ask"] .convo-unread::before { content: "!"; }
 @keyframes convo-unread { 0%, 100% { box-shadow: var(--shadow), 0 0 0 0 var(--u-glow); }
                           50% { box-shadow: var(--shadow), 0 0 0 6px var(--u-glow), 0 0 18px 4px var(--u-glow); } }
-@keyframes convo-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+@keyframes convo-in { from { opacity: 0; transform: translateX(var(--from, 16px)); } to { opacity: 1; transform: none; } }
 /* chat ⇄ terminal: the drawer turns over in place like a paper card (FLIP_MS each half, conversations.js): the old
    face turns edge-on, then the new one turns in from its other edge */
 .convo.flip-out { animation: convo-flip-out 0.16s ease-in forwards; pointer-events: none; }
 .convo.flip-in { animation: convo-flip-in 0.16s ease-out 0.16s backwards; }
-@keyframes convo-flip-out { from { transform: perspective(6000px) rotateY(0deg); } to { transform: perspective(6000px) rotateY(90deg); } }
-@keyframes convo-flip-in { from { transform: perspective(6000px) rotateY(-90deg); } to { transform: perspective(6000px) rotateY(0deg); } }
+@keyframes convo-flip-out { from { transform: perspective(6000px) rotateY(0deg); } to { transform: perspective(6000px) rotateY(var(--turn, 90deg)); } }
+@keyframes convo-flip-in { from { transform: perspective(6000px) rotateY(calc(-1 * var(--turn, 90deg))); } to { transform: perspective(6000px) rotateY(0deg); } }
 /* a mod's panel turning over to another face: the same card, one drawer, out then in (no wait between the halves) */
 .mod-drawer.turn-out { animation: convo-flip-out 0.16s ease-in forwards; pointer-events: none; }
 .mod-drawer.turn-in { animation: convo-flip-in 0.16s ease-out; }
@@ -230,6 +232,57 @@
 .ap-check { margin-top: 8px; }
 .ap-note { margin-top: 8px; font: 500 12.5px/1.5 var(--ui-font); color: var(--red); }
 
+/* the front of the secretary's panel (ui/standup.js): one header, the Settings tabs in its second row, one pane shown */
+.convo.secretary:not(.folded, .term-drawer) .convo-head { flex-wrap: wrap; row-gap: 10px; }
+.convo-head .dlg-tabs { flex: 1 0 100%; box-sizing: border-box; margin: 0; }
+.convo.folded .dlg-tabs { display: none; }
+.sec-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sec-pane[hidden] { display: none; }
+.sec-chat .convo-body:focus { outline: none; }
+/* something new waits on the other tab; out of the flow, so that the label stays where it is */
+.dlg-tab.news::after { content: ""; position: absolute; width: 7px; height: 7px; margin: 3px 0 0 6px; border-radius: 50%; background: var(--s-done); }
+.dlg-tab.news[data-tab="chat"]::after { background: var(--s-blocked); }
+
+/* the Standup tab */
+.standup [hidden] { display: none; }
+.standup-live { padding: 8px 18px; font: 600 12.5px/1.45 var(--ui-font); color: var(--s-working); background: var(--paper-2); border-bottom: 1px solid var(--line); }
+.standup-live::before { content: "● "; animation: pulse 1.6s ease-in-out infinite; }
+.standup-body:focus { outline: none; }   /* the drawer's teal edge says it */
+.standup-since { margin-bottom: 8px; font: 600 11.5px/1.4 var(--ui-font); color: var(--ink-3); }
+.standup-text { margin: 0 0 10px; font: 400 13px/1.6 var(--ui-font); color: var(--ink-2); overflow-wrap: anywhere; }
+.standup-text.small { margin: 6px 0 0; font-size: 11.5px; color: var(--ink-3); }
+.standup-text.err { color: var(--red); }
+.standup-group { margin-bottom: 16px; }
+.standup-group-title { margin-bottom: 4px; font: 700 12px/1.4 var(--ui-font); color: var(--ink-2); }
+.standup-item { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; padding: 7px 0; border-top: 1px solid var(--line); }
+.standup-pick { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 9px; cursor: pointer; }
+.standup-pick input { flex: none; width: 15px; height: 15px; margin: 3px 0 0; accent-color: var(--teal); cursor: pointer; }
+.standup-pick input:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.standup-item-text { min-width: 0; font: 400 13px/1.55 var(--ui-font); overflow-wrap: anywhere; }
+.standup-space { font: 600 11.5px/1.4 var(--ui-font); color: var(--ink-3); }
+.standup-title { font-weight: 600; }
+.standup-detail { display: block; font-size: 12px; color: var(--ink-2); }
+.standup-drop { flex: none; }
+.btn.standup-ask, .btn.standup-ask:hover:not(:disabled) { color: #fff; background: var(--red); border-color: transparent; }
+.btn.standup-ask.arming { opacity: 0.55; cursor: progress; }
+.standup-warn { flex: 1 0 100%; font: 500 11.5px/1.4 var(--ui-font); color: var(--red); }
+.standup-item .standup-warn { text-align: right; }
+.standup-left { margin-top: 12px; font: 400 12.5px/1.55 var(--ui-font); color: var(--ink-2); }
+.standup-left summary { cursor: pointer; font-weight: 600; border-radius: 6px; }
+.standup-left summary:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.standup-left ul { margin: 6px 0 0; padding: 0; list-style: none; }
+.standup-left li { padding: 5px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.standup-left-who { display: block; font: 500 11px/1.4 var(--ui-font); color: var(--ink-3); }
+.standup-left-none { font-style: italic; color: var(--ink-3); }
+.standup-foot { padding: 10px 14px 12px; border-top: 1px solid var(--line); }
+.standup-foot:not(:has(button)):not(:has(.standup-note:not(:empty))) { display: none; }
+.standup-acts, .standup-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.standup-hint { margin-bottom: 8px; white-space: pre-line; font: 500 11.5px/1.4 var(--ui-font); color: var(--ink-3); }
+.standup-note { margin-top: 6px; font: 500 12px/1.4 var(--ui-font); color: var(--ink-3); overflow-wrap: anywhere; }
+.standup-note:empty { display: none; }
+.standup-note.err { color: var(--red); } .standup-note.ok { color: var(--teal); }
+@media (prefers-reduced-motion: reduce) { .standup-live::before { animation: none; } }
+
 .convo-input { padding: 10px 12px 12px; border-top: 1px solid var(--line); }
 .convo-row { display: flex; gap: 8px; align-items: flex-end; }
 .convo-text { flex: 1; resize: none; min-height: 42px; max-height: 160px; box-sizing: border-box; padding: 10px 12px; border-radius: 12px;
@@ -305,9 +358,9 @@
 .dock-count { flex: none; font: 600 11px/1 var(--ui-font); color: var(--ink-3); }
 .dock-acts { display: flex; gap: 5px; margin: 3px 0 2px 23px; }
 .dock-act { padding: 5px 9px; font-size: 11.5px; border-radius: 7px; }
-.dock-act.danger { background: var(--red); color: #fff; border-color: transparent; }
+.dock-act.danger, .sec-acts .danger, .sec-acts .danger:hover:not(:disabled) { background: var(--red); color: #fff; border-color: transparent; }
 /* just asked: a second click is ignored for 1.5 s (no double-click closes); the red fills in from the left meanwhile */
-.dock-act.danger.arming { cursor: progress; background: linear-gradient(90deg, var(--red) 50%, rgba(200, 72, 60, 0.45) 50%) right / 200% 100%;
+.dock-act.danger.arming, .sec-acts .danger.arming { cursor: progress; background: linear-gradient(90deg, var(--red) 50%, rgba(200, 72, 60, 0.45) 50%) right / 200% 100%;
                           animation: dock-arm 1.5s linear forwards; }
 @keyframes dock-arm { to { background-position: left; } }
 .dock-act.on { background: var(--ink); color: var(--paper-solid); border-color: transparent; }
@@ -325,6 +378,18 @@
 .dock-end.holding { background: linear-gradient(90deg, #8e2a20 50%, var(--red) 50%) right / 200% 100%; animation: dock-hold 1.5s linear forwards; }
 @keyframes dock-hold { to { background-position: left; } }
 .dock-note { margin: 4px 0 2px 23px; font: 500 11.5px/1.4 var(--ui-font); }
+/* "the secretary can read this space" (only while the secretary is on) */
+.dock-sec { display: flex; align-items: center; gap: 7px; margin: 4px 0 1px 23px; padding: 3px 6px 3px 0; border: 0; border-radius: 7px; background: transparent;
+            color: var(--ink-2); font: 500 11.5px/1 var(--ui-font); cursor: pointer; }
+.dock-sec:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.dock-sec:disabled { opacity: 0.45; cursor: default; }
+.dock-sec-knob { position: relative; flex: none; width: 26px; height: 15px; border-radius: 8px; background: var(--paper-3); box-shadow: inset 0 0 0 1px var(--line); }
+.dock-sec-knob::after { content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: var(--ink-3); }
+.dock-sec.on .dock-sec-knob { background: var(--teal); }
+.dock-sec.on .dock-sec-knob::after { left: 13px; background: var(--paper-solid); }
+.dock-sec.busy { opacity: 0.45; cursor: progress; }
+.dock-sec.danger { color: var(--red); font-weight: 700; }
+.dock-sec.danger.arming { cursor: progress; }
 .dock-note.ok { color: var(--teal); } .dock-note.err { color: var(--red); } .dock-note.warn { color: var(--orange); }
 .dock-add { display: block; width: 100%; margin-top: 6px; padding: 9px; border: 1px dashed var(--ink-3); border-radius: 10px;
             background: transparent; color: var(--ink-2); font: 600 12.5px/1 var(--ui-font); cursor: pointer; }
@@ -422,6 +487,12 @@ textarea.dlg-input { resize: vertical; min-height: 64px; max-height: 220px; }
 .dlg-help { margin: -6px 0 6px; font: 400 12px/1.5 var(--ui-font); color: var(--ink-2); }
 .dlg-lang-help, .dlg-view-help, .dlg-replay + .dlg-help { margin: 8px 0 6px; }
 .dlg-lang-help[hidden] { display: none; }
+/* Settings: one size for everything one presses, choices and actions alike; the tick boxes dark like the panel */
+.dlg-settings .btn, .dlg-settings .dlg-seg-btn { padding: 8px 14px; border-radius: 10px; font: 600 12.5px/1.2 var(--ui-font); }
+.dlg-settings .btn.ghost:not(.danger) { background: var(--paper-2); }
+.dlg-settings .btn.ghost:not(.danger):hover:not(:disabled) { background: var(--paper-3); }
+.dlg-settings input[type="checkbox"] { color-scheme: dark; }
+.dlg-settings .dlg-tab { padding: 7px 6px; }
 .dlg-tabs { display: flex; gap: 4px; margin: 0 0 14px; padding: 3px; border-radius: 10px; background: var(--paper-2); border: 1px solid var(--line); }
 .dlg-tab { flex: 1; padding: 7px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-2); font: 600 12.5px/1 var(--ui-font); cursor: pointer; }
 .dlg-tab:hover:not(.on) { background: var(--paper-3); }
@@ -443,9 +514,21 @@ textarea.dlg-input { resize: vertical; min-height: 64px; max-height: 220px; }
 .dlg-check { min-height: 18px; font: 500 12px/1.45 var(--ui-font); }
 .dlg-check.err { color: var(--red); } .dlg-check.warn { color: var(--orange); }
 /* Settings → Mods: live rows (every change is sent at once); like the shortcut list it takes the other tabs' height and scrolls */
-.dlg-pane[data-tab="mods"] { height: 0; min-height: 100%; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
-.mods-bar { display: flex; gap: 8px; margin: 0 0 6px; }
-.mods-btn { padding: 6px 12px; font-size: 12.5px; }
+.dlg-pane[data-tab="mods"], .dlg-pane[data-tab="theme"] { height: 0; min-height: 100%; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
+.theme-rows { display: flex; flex-direction: column; gap: 8px; }
+.theme-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; text-align: left; border-radius: 10px; border: 1px solid var(--line); background: var(--paper-2); color: var(--ink); cursor: pointer; }
+.theme-row:hover:not(:disabled):not(.on) { background: var(--paper-3); }
+.theme-row.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.theme-row:disabled { cursor: default; opacity: 0.75; }
+.theme-pic { flex: none; width: 84px; height: 52px; border-radius: 6px; object-fit: cover; background: var(--paper-3); }
+.theme-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.theme-name { font: 600 13.5px/1.35 var(--ui-font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.theme-who { font: 400 11.5px/1.35 var(--ui-font); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.theme-why { font: 500 12px/1.4 var(--ui-font); color: var(--red); overflow-wrap: anywhere; }
+.theme-bar { display: flex; gap: 8px; margin-bottom: 10px; }
+.dlg-theme-help { margin: 0 0 10px; }
+.dlg-theme-help[hidden] { display: none; }
+.mods-bar { display: flex; gap: 8px; margin: 0 0 10px; }
 .mods-note:empty { min-height: 0; }
 .mods-list { display: flex; flex-direction: column; gap: 8px; }
 .mods-empty { margin: 4px 0; }
@@ -470,6 +553,14 @@ textarea.dlg-input { resize: vertical; min-height: 64px; max-height: 220px; }
 .mod-log { margin: 8px 0 0; padding: 6px 8px; list-style: none; border-radius: 6px; background: var(--paper-solid); font: 400 11.5px/1.45 var(--mono-font); color: var(--ink-2); }
 .mod-row [hidden] { display: none; }
 .mod-log li { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Settings → Secretary: live like Mods, and as high as the other tabs */
+.dlg-pane[data-tab="secretary"] { height: 0; min-height: 100%; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
+.sec-settings .dlg-help { margin: 0 0 8px; }
+.sec-settings [hidden] { display: none; }
+.sec-settings .sec-error { color: var(--red); overflow-wrap: anywhere; }
+.sec-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
+.sec-settings .sec-warn { margin: 0 0 8px; }
 
 /* ---- F7 · ports panel (left, under the dock) ---- */
 .ports { position: absolute; top: calc(100% + 8px); left: 0; width: 360px; max-height: min(70vh, 600px); display: flex; flex-direction: column;
@@ -511,8 +602,10 @@ textarea.dlg-input { resize: vertical; min-height: 64px; max-height: 220px; }
 /* ---- F7 · backend toasts ---- */
 /* top left under the dock (top 12 + its 40 px bar + 12); z 24: over the scene and the drawers (20/21), under the dock (25)
    and what drops from it (space list, ports), the radial (30) and dialogs / the settings drop-down (40) */
-.toasts { position: fixed; top: 64px; left: 12px; z-index: 24; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; pointer-events: none; }
-.toast { max-width: min(340px, calc(100vw - 24px)); box-sizing: border-box; padding: 10px 14px; border-radius: 12px; background: var(--paper-solid); color: var(--ink); border: 1px solid var(--line);
+.toasts { position: fixed; top: 64px; left: 12px; margin-left: var(--toast-in); z-index: 24;
+          --toast-in: min(var(--left-panel, 0px), max(0px, 100vw - 164px));   /* clear of the secretary's panel, as long as 140 px are left for a toast */
+          display: flex; flex-direction: column; gap: 6px; align-items: flex-start; pointer-events: none; }
+.toast { max-width: min(340px, calc(100vw - 24px - var(--toast-in))); box-sizing: border-box; padding: 10px 14px; border-radius: 12px; background: var(--paper-solid); color: var(--ink); border: 1px solid var(--line);
          box-shadow: var(--shadow); font-family: var(--ui-font); border-left: 4px solid var(--teal); animation: toast-in 0.18s ease-out; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
@@ -520,7 +613,7 @@ textarea.dlg-input { resize: vertical; min-height: 64px; max-height: 220px; }
 .toast-title { font: 700 13px/1.35 var(--ui-font); }
 .toast-body { font: 400 12px/1.45 var(--ui-font); color: var(--ink-2); word-break: break-word; }
 
-/* terminal drawer: a conversation-drawer lookalike, resized by its left edge */
+/* terminal drawer: a conversation-drawer lookalike, resized by its left edge (the secretary's by its right one) */
 .term-drawer { background: #11151c; color: #d8dee9; }
 .term-drawer .convo-head { border-bottom-color: rgba(255,255,255,0.1); }
 .term-drawer .convo-name { color: #d8dee9; }
@@ -532,6 +625,9 @@ textarea.dlg-input { resize: vertical; min-height: 64px; max-height: 220px; }
 .term-drawer .convo-switch:hover { background: rgba(255,255,255,0.08); color: #fff; }
 .term-drawer.resizing { transition: none; user-select: none; }
 .term-handle { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; cursor: ew-resize; z-index: 2; }
+.secretary .term-handle { left: auto; right: 0; }
+.term-drawer .convo-state { background: rgba(255, 255, 255, 0.1); }   /* on the black header, in either appearance */
+.term-drawer .convo-state:is(.idle, .done, .gone) { color: inherit; }
 .term-handle:hover, .term-drawer.resizing .term-handle { background: rgba(28, 156, 140, 0.5); }
 
 /* ---- a mod's panel (ui/modpanel.js): the mod's own page in a sandboxed iframe; folded, its strip shows the icon ---- */
@@ -612,7 +708,10 @@ textarea.dlg-input { resize: vertical; min-height: 64px; max-height: 220px; }
 .radial-labels { position: absolute; left: 0; top: 0; }
 .radial-icon { position: absolute; transform: translate(-50%, -50%); display: flex; pointer-events: none; color: #c9cad1;
                opacity: 0.85; transition: color 0.08s, opacity 0.08s; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7)); }
+.radial-hub.still { cursor: default; }
 .radial-modicon { width: 22px; height: 22px; object-fit: contain; }
+.radial-count { position: absolute; left: 14px; top: -8px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px;
+                background: #5fd0b8; color: #2a2230; font: 700 10.5px/16px var(--ui-font); text-align: center; }
 .radial-icon.hover { color: #fff; opacity: 1; }
 .radial-icon.danger { color: #e86a5e; opacity: 1; }
 .radial-icon.disabled { opacity: 0.28; }
@@ -661,7 +760,7 @@ textarea.dlg-input { resize: vertical; min-height: 64px; max-height: 220px; }
                 font: 400 13.5px/1.55 var(--ui-font); font-size: clamp(13.5px, min(1.2273vw, 1.7763vh), 20px); animation: dlg-fade 0.18s ease-out; }
 .coach-text { white-space: pre-line; }
 .coach-bubble.centered { left: 50%; top: 50%; transform: translate(-50%, -50%); width: 25.19em; }
-.coach-bubble.docked { position: fixed; left: 20px; bottom: 20px; top: auto; width: auto; max-width: 26.67em; animation: none; }
+.coach-bubble.docked { position: fixed; left: 20px; margin-left: var(--left-panel, 0px); bottom: 20px; top: auto; width: auto; max-width: 26.67em; animation: none; }
 .coach-bubble .btn { font-size: 0.926em; padding: 0.64em 0.96em; }
 .coach-check { list-style: none; margin: 0.6em 0 0; padding: 0; }
 .coach-check li { position: relative; padding-left: 1.63em; color: var(--ink-2); }

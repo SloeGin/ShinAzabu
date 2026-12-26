@@ -30,6 +30,7 @@ test("modpanel: opening mod:x makes an iframe with sandbox=\"allow-scripts\" and
   const f = p.root.querySelector("iframe");
   assert.ok(f, "an iframe");
   assert.equal(f.getAttribute("sandbox"), "allow-scripts");
+  assert.equal(f.getAttribute("allow"), "focus-without-user-activation *", "its own fields, without a click first");
   assert.equal(f.getAttribute("src"), "shinazabu-mod://x/panel/index.html");
   assert.equal(p.root.querySelector(".convo-name").textContent, "Fax");
   assert.equal(p.root.querySelector("img.mod-icon").getAttribute("src"), "shinazabu-mod://x/icon.png");

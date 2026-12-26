@@ -11,7 +11,7 @@
    isStandShared(x)  → true for the module-cached geometry / materials / textures (never disposed by a zone)
    ===================================================================== */
 
-import { hash32 } from "../layout.js";
+import { hash32 } from "../hash.js";
 import { ctex, toonMat, outlineMaterial, FONT_SANS } from "./style.js";
 
 const R = () => globalThis.THREE;

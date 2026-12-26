@@ -10,7 +10,10 @@
 //     { type: "signIn" } / { type: "signOut" }
 //     { type: "show", conv }                 show that conversation (conv: "spaces/…")
 //     { type: "earlier", conv, before }      the 50 messages created before `before` (the oldest shown's time)
-//     { type: "send", conv, text, thread? }  thread: a message's thread name, to reply in it
+//     { type: "send", conv, text, thread?, quote?, ref?, files? }  thread: a message's thread name, to reply in it.
+//                                            quote: { id, time } of a message (time: its updated, else its time).
+//                                            files: ids of uploads, all of whose parts came; ref comes back in sent
+//     { type: "upload", id, conv, name, mime, part, parts, data }   a part (0 …, in order) of a picture to send, base64
 //     { type: "thread", conv, thread }       that thread's messages (its first one is older than what the page has)
 //     { type: "react", conv, id, emoji, on } adds or takes away the person's reaction to message id
 //     { type: "image", key }                 a picture's bytes (key: from a message's images)
@@ -34,7 +37,10 @@
 //         inThread: a reply in its thread (not the first message). unread: after the person's read time, when sent.
 //         reactions: [{ emoji, label, count, mine }]; emoji null for a custom one (label: its short name). mine may be
 //         known only later: then a reactions message follows.
-//         canThread: the person can reply in threads here (a Space that threads).
+//         updated: when it was edited, if it was. quote: { id, user, sender, text }, the message it quotes (sender
+//         may be empty when only the user is known).
+//         canThread: replying in threads is offered here: not in a Space that does not thread, nor in a direct message
+//         or group chat once Google has put such a reply outside its thread (its documentation leaves this open).
 //         oldest first. time: createTime as Chat gives it (send it back as earlier's `before`). mentions:
 //         [{ user: "users/…", name }] for the formattedText's <users/…> (toHtml makes them "@Name").
 //         Without prepend it replaces what the page shows (and makes the page show that conversation on the chat
@@ -46,7 +52,9 @@
 //     { type: "reacted", conv, id, emoji, on, ok, error? }   the answer to react
 //     { type: "image", key, part, parts, mime, data }   a part (0 …) of a picture, base64; the parts' bytes in a row
 //     { type: "image", key, error }   it cannot be shown: "tooBig", "notImage", "unknown" or a code
-//     { type: "sent", conv, thread?, ok, error?, text? }   text: what was not sent, given back to its field
+//     { type: "uploaded", id, next }   the parts before next are here; or { id, error }: "type", "size", "lost"
+//     { type: "sent", conv, thread?, ref?, ok, misplaced?, error?, text? }   text: what was not sent, given back to its
+//                          field. misplaced: sent, but Google did not put it in the thread
 //     { type: "avatar", user, dataUrl }           a person's photo ("users/…"), once per page
 //     { type: "opened" }   the panel was opened again at the process (a backend reconnect, a mod restart): the page
 //                          answers with show for the conversation it has, if any
@@ -55,9 +63,11 @@
 // (shinazabu-open), which sends show; an entry carried over by a mod restart, or a conversation the page has left
 // while the office was disconnected, must not replace what the page shows, nor be marked read.
 
+import { unwrap } from "./unwrap.mjs";
 import { heard, inboxEntries, mentions, totalUnread, notifications } from "./model.mjs";
 import * as mutedFile from "./muted.mjs";
 import { createPacer } from "./pacer.mjs";
+import { createUploads } from "./uploads.mjs";
 import { createMedia, gifsOf, isPicture } from "./media.mjs";
 import { isGifUrl } from "./api.mjs";
 
@@ -69,6 +79,9 @@ const POST_BUDGET = 200000; // bytes: a panel message stays well under the offic
 const AVATAR_BUDGET = 120000; // characters of avatars sent inside one list
 const PART = 135000; // bytes of a picture in one message: 180 000 characters of base64
 const LAST_MAX = 200;
+const QUOTE_MAX = 300; // characters of a quoted message
+const FORWARD_MAX = 4000; // … of a forwarded one: it is shown nowhere else
+const FILES_MAX = 10; // pictures in one message
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
 const USER = /^users\/[A-Za-z0-9_-]+$/;
 const PHOTO_RETRY_MS = 10 * 60 * 1000; // a failed photo is tried again at most this often
@@ -141,7 +154,20 @@ function reactionsOf(m, mine) {
   });
 }
 
+/** The message m quotes, or null. Its author comes as a name or as "users/…". */
+function quoteOf(m) {
+  const q = m.quotedMessageMetadata;
+  if (!q) return null;
+  const from = q.quotedMessageSnapshot ?? {};
+  const sender = typeof from.sender === "string" ? from.sender : "";
+  const text = String(from.text ?? "");
+  const max = q.quoteType === "FORWARD" ? FORWARD_MAX : QUOTE_MAX;
+  return { id: typeof q.name === "string" ? q.name : null, user: USER.test(sender) ? sender : null, sender: USER.test(sender) ? "" : sender,
+    text: text.length > max ? `${text.slice(0, max)}…` : text };
+}
+
 function messageView(m, { me, readTime, mine, images }) {
+  const named = mentionsOf(m);
   return {
     id: m.name,
     user: m.sender?.name || null,
@@ -151,22 +177,21 @@ function messageView(m, { me, readTime, mine, images }) {
     at: ms(m.createTime),
     time: typeof m.createTime === "string" ? m.createTime : null,
     text: m.text || "",
-    formattedText: m.formattedText ?? m.text ?? "",
-    mentions: mentionsOf(m),
+    formattedText: unwrap(m.formattedText ?? m.text ?? "", m.text ?? "", named),
+    mentions: named,
     thread: m.thread?.name || null,
     inThread: m.threadReply === true,
     unread: m.sender?.name !== me && ms(m.createTime) > ms(readTime),
     reactions: reactionsOf(m, mine),
     images,
+    ...(m.lastUpdateTime && m.lastUpdateTime !== m.createTime ? { updated: m.lastUpdateTime } : {}),
+    ...(m.quotedMessageMetadata ? { quote: quoteOf(m) } : {}),
     attachments: [
       ...(m.attachment || []).filter((a) => !isPicture(a)).map((a) => ({ name: a?.contentName || "attachment", url: attachmentUrl(a) })),
       ...gifsOf(m).filter((u) => !isGifUrl(u)).map((u) => ({ name: "GIF", url: u })),
     ],
   };
 }
-
-/** Whether a reply in a thread can be sent: Chat takes the reply option only in Spaces, and some do not thread. */
-const canThread = (v) => v?.kind === "SPACE" && v.threading !== "UNTHREADED_MESSAGES";
 
 const size = (msg) => Buffer.byteLength(JSON.stringify(msg));
 
@@ -212,6 +237,11 @@ export function createChatMod({ office, dataDir, auth, ChatApi, Sync, fetch, now
   const reactsOut = new Set(); // reactions on their way: { conv, at }
   const reactRev = new Map(); // message → how many reactions started or ended on it: a read from before one is old
   let shownRead = null; // { id, time }: the person's read time in the conversation shown, from before it was shown
+
+  const uploads = createUploads();
+  const flat = new Set(); // direct messages and group chats where Google put a reply outside its thread
+  /** Whether replying in threads is offered (see the protocol). */
+  const canThread = (v) => !!v && (v.kind === "SPACE" ? v.threading !== "UNTHREADED_MESSAGES" : !flat.has(v.id));
 
   let muted = new Set(); // the muted Spaces' ids
   let saving = Promise.resolve();
@@ -380,6 +410,8 @@ export function createChatMod({ office, dataDir, auth, ChatApi, Sync, fetch, now
     photoFailed.clear();
     faces.clear();
     own.clear();
+    uploads.clear();
+    flat.clear();
     reactRev.clear();
     shownRead = null;
     facesSent.clear();
@@ -528,6 +560,7 @@ export function createChatMod({ office, dataDir, auth, ChatApi, Sync, fetch, now
   /** A page that has just loaded has no photos. */
   function newPage() {
     pacer.clear();
+    uploads.clear();
     facesSent.clear();
   }
 
@@ -753,20 +786,38 @@ export function createChatMod({ office, dataDir, auth, ChatApi, Sync, fetch, now
     }
   }
 
-  async function send({ conv, text, thread }) {
-    if (typeof conv !== "string" || !SPACE.test(conv) || typeof text !== "string" || !text.trim()) return;
+  function upload(m) {
+    if (typeof m.id !== "string" || m.id.length > 100 || typeof m.conv !== "string" || !SPACE.test(m.conv)) return;
+    if (session?.api) post({ type: "uploaded", id: m.id, ...uploads.part(m) });
+  }
+
+  async function send({ conv, text, thread, quote, ref, files = [] }) {
+    if (typeof conv !== "string" || !SPACE.test(conv) || typeof text !== "string") return;
+    if (!Array.isArray(files) || files.length > FILES_MAX || (!text.trim() && !files.length)) return;
     if (thread !== undefined && thread !== null && !threadOf(conv, thread)) return;
-    const where = thread ? { conv, thread } : { conv };
+    if (quote && (MESSAGE.exec(quote.id)?.[1] !== conv || !TIME.test(quote.time))) return;
+    const where = { conv, ...(thread ? { thread } : {}), ...(typeof ref === "string" ? { ref } : {}) };
     const s = session;
     if (!s?.api) return post({ type: "sent", ...where, ok: false, error: "signedOut", text });
+    const pictures = uploads.take(conv, files);
+    if (!pictures) return post({ type: "sent", ...where, ok: false, error: "lost", text });
+    let misplaced = false;
     try {
-      await s.api.send(conv, text, thread || undefined);
+      const attachments = [];
+      for (const p of pictures) attachments.push(await s.api.upload(conv, p));
+      if (s !== session) return;
+      const r = await s.api.send(conv, text, thread || undefined, {
+        ...(quote ? { quote: { name: quote.id, lastUpdateTime: quote.time } } : {}),
+        ...(attachments.length ? { attachments } : {}),
+      });
+      misplaced = !!thread && typeof r?.thread?.name === "string" && r.thread.name !== thread;
     } catch (e) {
       log(`sending failed (${code(e)})`);
       return post({ type: "sent", ...where, ok: false, error: code(e), text });
     }
     if (s !== session) return;
-    post({ type: "sent", ...where, ok: true });
+    if (misplaced && view(s, conv)?.kind !== "SPACE") flat.add(conv);
+    post({ type: "sent", ...where, ok: true, ...(misplaced ? { misplaced } : {}) });
     if (panel.shown === conv) await refresh(s, conv);
   }
 
@@ -810,6 +861,7 @@ export function createChatMod({ office, dataDir, auth, ChatApi, Sync, fetch, now
       case "show": return show(m.conv);
       case "earlier": return earlier(m.conv, m.before);
       case "send": return send(m);
+      case "upload": return upload(m);
       case "thread": return thread(m);
       case "react": return react(m);
       case "image": return image(m.key);

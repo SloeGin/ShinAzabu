@@ -79,7 +79,9 @@ test("request matches results by id; errors reject", async () => {
 
 test("request times out after 30 s", async () => {
   const b = mk({ timeoutMs: 20 }); await connected(b);
-  await assert.rejects(b.request("send", {}), /timeout/);
+  await assert.rejects(b.request("hire", {}), /timeout: hire/);
+  let over = false; const sent = b.request("send", {}).catch((e) => { over = true; return e; }); await new Promise((r) => setTimeout(r, 35)); assert.equal(over, false, "a message may be held back by herdr");
+  assert.match((await sent).message, /timeout: send/);
 });
 
 test("request while disconnected rejects; close rejects pending and emits status", async () => {

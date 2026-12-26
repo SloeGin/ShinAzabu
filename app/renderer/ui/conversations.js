@@ -4,10 +4,15 @@
 // at most 600 px; when they don't all fit, the least recently used fold into narrow vertical strips (a click on one
 // opens it again). While the welcome tour runs (minLeftFree = MIN_LEFT_FREE) they also fold sooner, so that the open
 // drawers and strips leave 400 px free on the left for its hint card; the most recently used stays open even then. Drafts are kept per person: closing a drawer, switching, or restarting the app keeps what was typed.
+// The secretary's panel (openSecretary) is pinned: alone at the left edge, outside the group that Cmd+←/→
+// and Shift+Cmd+←/→ work on. It shares the window's width and the recency order with them and folds by the same rules,
+// but never closes for lack of room.
 
 import { ConversationPanel } from "./conversation.js";
 import { TerminalDrawer } from "./terminal.js";
 import { AgentViews } from "./views.js";
+import { SecretaryPanel } from "./standup.js";
+import { SECRETARY, isSecretaryAddress, secretaryNews, secretaryOn, secretaryPerson } from "../secretary.js";
 import { ModPanel, isModAddress, modOf, modOpenable, refuseNoPanel } from "./modpanel.js";
 
 export const DRAFT_KEY = "shinazabu.drafts";
@@ -33,11 +38,16 @@ export const drawerW = (viewW) => Math.min(Math.max(340, viewW * 0.42), 600, vie
  * The most recently used stays open; others open while every drawer and strip still fits and leaves minLeftFree px
  * free on the left (0: only fits; the welcome tour: MIN_LEFT_FREE), the rest fold into strips. fits: even the strips
  * fit in the window.
+ * pinned: the panel (one of panels) that stands at the left edge whatever its state: it is in lefts (px from the left), the
+ * others in rights (px from the right); total: what the right group takes, minLeftFree px
+ * stay between them and it. With one other drawer beside it the open one gets narrower in a very narrow window, so that
+ * its strip is not what closes the only drawer.
  */
-export function planLayout(panels, order, viewW, gap = GAP, minLeftFree = 0) {
+export function planLayout(panels, order, viewW, gap = GAP, minLeftFree = 0, pinned = null) {
   const D = drawerW(viewW), avail = viewW - gap - minLeftFree;
   // a panel with its own width (a terminal drawer) uses it while open, still clamped to the window
-  const wOf = (p) => (p.prefW ? Math.min(p.prefW, viewW - 24) : D);
+  const beside = pinned && panels.length === 2 ? viewW - 3 * gap - STRIP_W : Infinity;
+  const wOf = (p) => Math.min(p.prefW ? Math.min(p.prefW, viewW - 24) : D, beside);
   const open = new Set();
   let used = panels.length * (STRIP_W + gap);
   for (const p of order) {
@@ -45,15 +55,17 @@ export function planLayout(panels, order, viewW, gap = GAP, minLeftFree = 0) {
     if (!open.size || used - (STRIP_W + gap) + (W + gap) <= avail) { open.add(p); used += W - STRIP_W; }
   }
   const expanded = new Set(order);
-  const rank = (p) => expanded.has(p) ? 0 : hasReminder(p) ? 1 : 2;
+  const rank = (p) => pinned && p === pinned ? -1 : expanded.has(p) ? 0 : hasReminder(p) ? 1 : 2;
   const sorted = [...panels].sort((a, b) => rank(a) - rank(b));
-  const widths = new Map(), rights = new Map();
+  const widths = new Map(), rights = new Map(), lefts = new Map();
   let right = gap;
   for (let i = sorted.length - 1; i >= 0; i--) {
     const p = sorted[i], w = open.has(p) ? wOf(p) : STRIP_W;
-    widths.set(p, w); rights.set(p, right); right += w + gap;
+    widths.set(p, w);
+    if (pinned && p === pinned) lefts.set(p, gap); else { rights.set(p, right); right += w + gap; }
   }
-  return { panels: sorted, widths, rights, fits: right <= viewW + 0.5, total: right };
+  const all = lefts.size ? right + widths.get(pinned) + gap : right;
+  return { panels: sorted, widths, rights, lefts, fits: all <= viewW + 0.5, total: right };
 }
 
 /**
@@ -99,14 +111,19 @@ export class Conversations {
    * onModFocus(bool): a mod panel's page took the keyboard focus (true; its drawer became the active one), or the focus
    * left it (false: back in the office page, taken out of the drawers, or the panel closed). Main then catches Cmd+←/→
    * and Esc for the office to ask the page (pageFocus, ModPanel#askKey, modKey). win: the window (its focus event).
+   * onSpaces(): show the Spaces list (the Standup tab offers it when the secretary may read no space).
    */
-  constructor({ host, getState, request, connected, markdown, onActivate, onClose, onOpen = null, onModFocus = null, win = globalThis.window, drafts = new Drafts(), term = null, onTermActive = null, views = new AgentViews(), defaultView = () => "chat", motion = motionOk, localLabel = null, storage = globalThis.localStorage, minLeftFree = 0 }) {
+  constructor({ host, getState, request, connected, markdown, onActivate, onClose, onOpen = null, onModFocus = null, win = globalThis.window, drafts = new Drafts(), term = null, onTermActive = null, views = new AgentViews(), defaultView = () => "chat", motion = motionOk, localLabel = null, storage = globalThis.localStorage, minLeftFree = 0, onSpaces = null }) {
     this._minLeftFree = minLeftFree;
-    Object.assign(this, { host, getState, request, connected, markdown, onActivate, onCloseCb: onClose, onOpen, onModFocus, win, drafts, term, onTermActive, views, defaultView, motion, localLabel, storage });
-    this.panels = [];            // left to right: a new one is put first (left of the open ones), the last stands at the right edge
+    Object.assign(this, { host, getState, request, connected, markdown, onActivate, onCloseCb: onClose, onOpen, onModFocus, win, drafts, term, onTermActive, views, defaultView, motion, localLabel, storage, onSpaces });
+    this.panels = [];            // left to right: a new one is put first (left of the open ones), the last stands at the right edge; the pinned one is before them all
     this.order = [];             // the same, most recently used first
     this.active = null;
     this.shut = new Set();       // folded by Cmd+↓ / Shift+Cmd+↓: stays a strip until it becomes active again
+    this.pinned = null;          // the secretary's panel, one of panels: the first one, at the left edge; the side that is up
+    this.front = null;           // its front (SecretaryPanel), also while the terminal is up
+    this.secretaryWas = new Set();   // the addresses they have had: an old notification still leads to them
+    this.standup = {};           // the Standup tab's ticks, kept also when the panel is closed
     this.page = null;            // the mod panel whose page has the focus, as last told through onModFocus
     globalThis.addEventListener?.("resize", () => this._layout());
     // the focus back in the office page (a field, a button): no page has it any more; into a page's iframe: that page
@@ -123,12 +140,29 @@ export class Conversations {
   get address() { return this.active?.address ?? null; }
   get composing() { return !!this.active?.composing; }
   get addresses() { return this.panels.map((p) => p.address); }
-  has(address) { return this.panels.some((p) => p.address === address); }
+  has(address) { return !!this._find(address); }
+  _find(address) { return this.panels.find((p) => p.address === address) ?? (this.pinned && this.isSecretary(address) ? this.pinned : null); }
+  /** Whether this address is the secretary's: the fixed one, their terminal's now, or one they had since the office started. */
+  isSecretary(address) {
+    const st = this.getState();
+    return isSecretaryAddress(st, address)
+      || (this.secretaryWas.has(address) && ![...(st?.people ?? []), ...(st?.shells ?? [])].some((x) => x.address === address));   // someone else's by now
+  }
   /** Width the drawers would take on the right after opening `address` (for keeping the person left of them). */
-  occupiedWidth(address) {
+  occupiedWidth(address) { return this._planFor(address).total; }
+  /**
+   * How far right of the middle to look (a part of the window's width, setView's shiftX) so that `address`'s person, with
+   * their drawer open, stands in the middle of what the secretary's panel and the drawers leave free; negative: left of it.
+   */
+  viewShift(address) {
+    const { total, widths, lefts } = this._planFor(address), left = lefts.size ? GAP + widths.get(this.pinned) + GAP : -GAP;
+    return Math.max(-0.4, Math.min(0.4, (total - left) / innerWidth / 2));   // (alone, the right group counts a gap more)
+  }
+  /** The layout after opening `address`. */
+  _planFor(address) {
     const ghost = this.panels.find((p) => p.address === address) ?? { ghost: true };
     const panels = this.panels.includes(ghost) ? this.panels : [ghost, ...this.panels];
-    return planLayout(panels, [ghost, ...this.order.filter((p) => p !== ghost && !this.shut.has(p))], innerWidth, undefined, this._minLeftFree).total;
+    return planLayout(panels, [ghost, ...this.order.filter((p) => p !== ghost && !this.shut.has(p))], innerWidth, undefined, this._minLeftFree, this.pinned);
   }
 
   /**
@@ -140,6 +174,7 @@ export class Conversations {
   open(address, { kind, entryId } = {}) {
     if (!address) return null;
     if (isModAddress(address)) return this._openMod(address, entryId);
+    if (this.isSecretary(address)) return this.openSecretary({ conversation: "chat", terminal: "terminal" }[kind]);
     if (!kind) {
       const isAgent = (this.getState()?.people ?? []).some((x) => x.address === address);
       const shown = this.panels.find((x) => x.address === address);
@@ -162,6 +197,7 @@ export class Conversations {
    * active (so first in the recency order), unfolded and focused. The view is remembered for next time.
    */
   switchView(address, view) {
+    if (this.isSecretary(address)) return this.pinned ? this.openSecretary(view) : null;
     if ((view !== "chat" && view !== "terminal") || isModAddress(address)) return null;
     this.views.set(address, view);
     const old = this.panels.find((x) => x.address === address);
@@ -172,24 +208,7 @@ export class Conversations {
       const { selectionStart, selectionEnd, selectionDirection } = old.input;
       p.chatSelection = [selectionStart, selectionEnd, selectionDirection];
     }
-    this.panels[this.panels.indexOf(old)] = p;
-    this.order = this.order.map((x) => (x === old ? p : x));
-    this.shut.delete(old);
-    if (this.active === old) this.active = null;
-    old.onClose = () => {};   // leaving, not closing: the scene keeps its selection
-    delete old.root.dataset.address;   // the turning-out face is no longer this address's drawer (the tour's coach marks)
-    const leave = () => { old.close(); old.root.remove(); };
-    if (this.motion()) {
-      // turned over in place, a paper card: the old face (still showing its content) turns edge-on where it stands,
-      // then the new one turns in from its other edge; the old drawer closes once it is out of sight
-      let gone = false;
-      const out = () => { if (!gone) { gone = true; leave(); } };
-      old.root.classList.replace("flip-in", "flip-out") || old.root.classList.add("flip-out");   // turned in before
-      old.root.addEventListener("animationend", (e) => { if (e.target === old.root) out(); });
-      setTimeout(out, FLIP_MS * 2 + 120);   // no animationend (hidden window, styles not loaded): gone all the same
-      // kept after the turn: without it the drawer's own entrance (convo-in, a slide and fade) would start over
-      p.root.classList.add("flip-in");
-    } else leave();
+    this._replace(old, p, this.motion());
     // back from the terminal: the person may have resumed another session there, so the chat checks its history
     p.open(address, view === "chat" ? { check: true } : undefined);
     if (view === "chat" && old.chatSelection) p.input.setSelectionRange(...old.chatSelection);
@@ -198,6 +217,78 @@ export class Conversations {
     p.focusMain?.();
     return p;
   }
+  /** p takes old's place, not yet opened or active; turning: the drawer turns over, else old goes at once. */
+  _replace(old, p, turning) {
+    this.panels[this.panels.indexOf(old)] = p;
+    this.order = this.order.map((x) => (x === old ? p : x));
+    this.shut.delete(old);
+    if (this.active === old) this.active = null;
+    const keep = old === this.front, turn = old.turning = {};   // the front only goes out of sight, unless it is back by then
+    p.turning = null; p.root.classList.remove("flip-out", "flip-in", "active", "finished");
+    if (keep) old.leave(); else old.onClose = () => {};   // leaving, not closing: the scene keeps its selection
+    delete old.root.dataset.address;   // the turning-out face is no longer this address's drawer (the tour's coach marks)
+    const leave = () => { if (!keep) { old.close(); old.root.remove(); } else if (old.turning === turn) old.root.hidden = true; };
+    if (turning) {
+      // turned over in place, a paper card: the old face (still showing its content) turns edge-on where it stands,
+      // then the new one turns in from its other edge; the old drawer closes once it is out of sight
+      let gone = false;
+      const out = () => { if (!gone) { gone = true; old.root.removeEventListener("animationend", ended); leave(); } };
+      const ended = (e) => { if (e.target === old.root) out(); };
+      old.root.classList.replace("flip-in", "flip-out") || old.root.classList.add("flip-out");   // turned in before
+      old.root.addEventListener("animationend", ended);
+      setTimeout(out, FLIP_MS * 2 + 120);   // no animationend (hidden window, styles not loaded): gone all the same
+      // kept after the turn: without it the drawer's own entrance (convo-in, a slide and fade) would start over
+      p.root.classList.add("flip-in");
+    } else leave();
+  }
+  /**
+   * The secretary's panel, opened or brought forward with the focus in it. Its front has two tabs, "standup" and "chat"; its
+   * back is their "terminal". view: one of the three; none: an open one stays as it is, else the side and tab used last
+   * (Standup the first time). Without a terminal the front is shown. → the panel, or null while there is no secretary.
+   */
+  openSecretary(view) {
+    const st = this.getState(), person = secretaryPerson(st), old = this.pinned, asked = ["standup", "chat", "terminal"].includes(view);
+    if (!secretaryOn(st)) return null;
+    if (person) this.secretaryWas.add(person.address);
+    const want = asked ? view : !old ? this.views.viewFor(SECRETARY) : old instanceof TerminalDrawer ? "terminal" : old.tab;
+    if (asked || !old) this.views.set(SECRETARY, want);
+    const back = want === "terminal" && !!person;
+    let p = old;
+    if (!old || (old instanceof TerminalDrawer) !== back) {
+      p = this.pinned = back ? this._makeBack() : this._front();
+      if (old) this._replace(old, p, this.motion()); else this.panels.unshift(p);
+    }
+    if (!back) p.showTab(want === "terminal" ? this.views.tab() : want);
+    if (p !== old) p.open(back ? person.address : SECRETARY, { check: old instanceof TerminalDrawer });
+    this._activate(p);
+    this._layout();
+    p.focusMain();
+    return p;
+  }
+  /** The front stays while the terminal is up, so that all on it is there again when the panel turns back. */
+  _front() {
+    return this.front ??= this._make("secretary", {
+      tab: this.views.tab(), onTab: (tab) => this.views.set(SECRETARY, tab),
+    });
+  }
+  _makeBack() {
+    const p = this._make("terminal", { secretary: true, onGone: () => this._secretaryGone(p), widthKey: SECRETARY, onSwitch: () => this.openSecretary(this.views.tab()) });
+    return p;
+  }
+  /** Their terminal is gone (restarted, exited) while it is up: the front takes its place as it stands, a strip or not, and
+   *  says what is going on. The side the person chose is not forgotten. */
+  _secretaryGone(old) {
+    if (old !== this.pinned) return;
+    if (!secretaryOn(this.getState())) { old.close(); return; }
+    const active = this.active === old, shut = this.shut.has(old), had = old.root.contains(globalThis.document.activeElement);
+    const p = this.pinned = this._front();
+    this._replace(old, p, false);
+    if (shut) this.shut.add(p);
+    if (active) { this.active = p; p.root.classList.add("active"); }
+    p.open(SECRETARY);
+    this._layout();
+    if (had) p.focusMain();
+  }
   /**
    * Cmd+↑: the active drawer turns over (chat ⇄ terminal) as a click on its switch button does: only when that
    * button is there and usable (an agent; a chat whose person is known). An active mod panel turns to its next (dir 1) /
@@ -205,6 +296,10 @@ export class Conversations {
    */
   flip(dir = 1) {
     const p = this.active;
+    if (p && p === this.pinned) {   // the terminal, and back to the tab that was open
+      if (!secretaryPerson(this.getState())) return false;
+      return !!this.openSecretary(p instanceof TerminalDrawer ? this.views.tab() : "terminal");
+    }
     if (p instanceof ModPanel) return this.panels.includes(p) && p.turn(dir);
     if (!p || !this.panels.includes(p) || p.address == null) return false;
     if (!p.switchBtn || p.switchBtn.hidden || p.switchBtn.disabled) return false;
@@ -227,30 +322,39 @@ export class Conversations {
   }
   /** A mod_panel broadcast: to that mod's open panel (none open: dropped). */
   deliverMod(id, msg) { this.panels.find((p) => p instanceof ModPanel && p.id === id)?.deliver(msg); }
-  /** kind: true / "terminal" → a terminal drawer, "mod" → a mod panel, else a conversation. */
-  _make(term) {
+  /** kind: true / "terminal" → a terminal drawer, "mod" → a mod panel, "secretary" → the front of their panel, else a conversation.
+   *  more: further options of that drawer. */
+  _make(term, more = {}) {
     const common = { host: this.host, getState: this.getState, onFocus: (panel) => this._activate(panel), onClose: (a) => this._closed(p, a), onSwitch: (a, v) => this.switchView(a, v) };
     const p = term === "mod"
       ? new ModPanel({ ...common, request: this.request, win: this.win, motion: () => this.motion(), onPage: () => this.pageFocus() })
+      : term === "secretary"
+      ? new SecretaryPanel({ ...common, request: this.request, connected: this.connected, markdown: this.markdown, win: this.win, drafts: this.drafts, memo: this.standup, onSpaces: () => this.onSpaces?.(), ...more })
       : term
-      ? new TerminalDrawer({ ...common, term: this.term, request: this.request, connected: this.connected, onActive: (a) => this.onTermActive?.(a), onResize: () => this._layout(), storage: this.storage })
-      : new ConversationPanel({ ...common, request: this.request, connected: this.connected, markdown: this.markdown, drafts: this.drafts, localLabel: this.localLabel });
-    // a click anywhere on a strip (its name, its icon) opens it with the focus in it
-    p.root.addEventListener("click", () => { if (this.panels.includes(p) && p.root.classList.contains("folded")) { this._activate(p); this._layout(); p.focusMain?.(); } });
+      ? new TerminalDrawer({ ...common, term: this.term, request: this.request, connected: this.connected, onActive: (a) => this.onTermActive?.(a), onResize: () => this._layout(), storage: this.storage, ...more })
+      : new ConversationPanel({ ...common, request: this.request, connected: this.connected, markdown: this.markdown, drafts: this.drafts, localLabel: this.localLabel, ...more });
+    // a click anywhere on a strip (its name, its icon) opens it with the focus in it; the secretary's glowing for a list or
+    // a report opens on that tab
+    p.root.addEventListener("click", () => {
+      if (!this.panels.includes(p) || !p.root.classList.contains("folded")) return;
+      if (p === this.pinned) { const news = secretaryNews(this.getState()); this.openSecretary(news && news !== "ask" ? "standup" : undefined); return; }
+      this._activate(p); this._layout(); p.focusMain?.();
+    });
     return p;
   }
   /**
    * Cmd+← / Cmd+→: make the drawer to the left / right of the active one active (wrapping round), unfold it if it
    * is a strip, and focus it (its composer, or its terminal). Skip explicitly folded strips without reminders.
    * With no drawer focused, → enters the leftmost eligible drawer and ←
-   * the rightmost. → true when there was a drawer to go to.
+   * the rightmost. The secretary's panel is no stop on the way; from it both go to the drawer next to it.
+   * → true when there was a drawer to go to.
    */
   cycle(dir) {
-    const eligible = this.panels.filter((p) => !this.shut.has(p) || hasReminder(p));
+    const eligible = this.panels.filter((p) => p !== this.pinned && (!this.shut.has(p) || hasReminder(p)));
     if (!eligible.length) return false;
     const i = this.hasFocus ? eligible.indexOf(this.active) : -1;
     if (i >= 0 && eligible.length === 1) return false;
-    const p = i < 0 ? (dir < 0 ? eligible.at(-1) : eligible[0])
+    const p = i < 0 ? (dir < 0 && !(this.pinned && this.hasFocus && this.active === this.pinned) ? eligible.at(-1) : eligible[0])
       : eligible[(i + (dir < 0 ? -1 : 1) + eligible.length) % eligible.length];
     this._activate(p);
     this._layout();
@@ -267,6 +371,7 @@ export class Conversations {
   move(dir) {
     const p = this.active, i = this.panels.indexOf(p), j = i + (dir < 0 ? -1 : 1);
     if (i < 0 || j < 0 || j >= this.panels.length) return false;
+    if (this.pinned && (p === this.pinned || this.panels[j] === this.pinned)) return false;   // not of the group
     const neighbor = this.panels[j];
     if (this.shut.has(neighbor)) {
       if (!hasReminder(neighbor)) return false;
@@ -349,7 +454,8 @@ export class Conversations {
   }
   /**
    * Cmd+↓: fold the active drawer into a strip; the open drawer on its left becomes active and gets the focus (on its
-   * right when it was the leftmost open one). Folding the last open one takes the focus out of the drawers.
+   * right when it was the leftmost open one). Folding the last open one takes the focus out of the drawers. The secretary's
+   * takes over only when no other is open. Folded itself it stays where it is; an agent's drawer takes over if one is open, or opens in the room it leaves.
    * → true when there was an open drawer to fold.
    */
   fold() {
@@ -357,7 +463,9 @@ export class Conversations {
     if (!p || !isOpen(p)) return false;
     this.shut.add(p);
     const i = this.panels.indexOf(p);
-    const next = this.panels.slice(0, i).reverse().find(isOpen) ?? this.panels.slice(i + 1).find(isOpen);
+    const left = this.panels.slice(0, i).filter((x) => x !== this.pinned).reverse(), right = this.panels.slice(i + 1);
+    const next = p === this.pinned ? right.find((x) => isOpen(x) && !x.root.classList.contains("folded")) ?? this.order.find(isOpen)
+      : left.find(isOpen) ?? right.find(isOpen) ?? (this.pinned && isOpen(this.pinned) ? this.pinned : undefined);
     this.panels.splice(i, 1);
     this.panels.push(p);
     if (next) this._activate(next);
@@ -367,17 +475,23 @@ export class Conversations {
     return true;
   }
   /** Close one person's drawer, or the active one. */
-  close(address = this.address) { this.panels.find((p) => p.address === address)?.close(); }
+  close(address = this.address) { this._find(address)?.close(); }
   closeAll() { for (const p of [...this.panels]) p.close(); }
   /** Each drawer follows the world; one may close as it does (a mod gone), so a copy is walked and the closed skipped. */
   update() {
+    const st = this.getState(), person = secretaryPerson(st), sec = this.pinned;
+    if (person) this.secretaryWas.add(person.address);
+    if (sec && Array.isArray(st?.people)) {   // a world is there
+      if (!secretaryOn(st)) sec.close();
+      else if (sec instanceof TerminalDrawer && sec.address !== person?.address) this._secretaryGone(sec);
+    }
     for (const p of [...this.panels]) if (this.panels.includes(p)) p.update();
-    const firstPlainStrip = this.panels.findIndex((p) => this.shut.has(p) && !hasReminder(p));
-    if (firstPlainStrip >= 0 && this.panels.slice(firstPlainStrip + 1).some((p) => this.shut.has(p) && hasReminder(p))) this._layout();
+    const group = this.panels.filter((p) => p !== this.pinned), firstPlainStrip = group.findIndex((p) => this.shut.has(p) && !hasReminder(p));
+    if (firstPlainStrip >= 0 && group.slice(firstPlainStrip + 1).some((p) => this.shut.has(p) && hasReminder(p))) this._layout();
   }
   /** The chat history setting changed: the open chats read their posts again (closed agents read them when opened). */
   refreshPosts() { for (const p of this.panels) p.refreshPosts?.(); }
-  reconnected() { for (const p of this.panels) p.reconnected(); }
+  reconnected() { for (const p of this.panels) p.reconnected(); if (this.front && this.front !== this.pinned) this.front.reconnected(); }
 
   _activate(p) {
     this.shut.delete(p);
@@ -396,6 +510,10 @@ export class Conversations {
     this.panels.splice(i, 1);
     this.order = this.order.filter((x) => x !== p);
     this.shut.delete(p);
+    if (this.pinned === p) {   // both sides go
+      this.front?.destroy(); this.front?.root.remove();
+      this.pinned = this.front = null;
+    }
     if (this.page === p) this._leavePage();   // its iframe went away with the focus in it
     p.root.remove();
     // a strip folded only for lack of room opens again when the room is there; one folded by Cmd+↓ / Shift+Cmd+↓ (shut)
@@ -409,11 +527,12 @@ export class Conversations {
     this._layout();
     this.onCloseCb?.(address, this.address);
   }
-  /** Open / fold and place every drawer; when even the strips don't fit, the least recently used close. */
+  /** Open / fold and place every drawer; when even the strips don't fit, the least recently used close (not the secretary's). */
   _layout() {
-    let plan = planLayout(this.panels, this.order.filter((p) => !this.shut.has(p)), innerWidth, undefined, this._minLeftFree);
-    while (!plan.fits && this.panels.length > 1) {
-      const old = this.order[this.order.length - 1];
+    let plan = planLayout(this.panels, this.order.filter((p) => !this.shut.has(p)), innerWidth, undefined, this._minLeftFree, this.pinned);
+    const group = this.order.filter((p) => p !== this.pinned);
+    while (!plan.fits && group.length > 1) {
+      const old = group[group.length - 1];
       old.close();                                   // → _closed → _layout again
       return;
     }
@@ -422,9 +541,12 @@ export class Conversations {
       const w = plan.widths.get(p);
       p.root.classList.toggle("folded", w === STRIP_W);
       p.root.style.width = `${w}px`;
-      p.root.style.right = `${plan.rights.get(p)}px`;
+      if (p === this.pinned) p.root.style.left = `${plan.lefts.get(p)}px`; else p.root.style.right = `${plan.rights.get(p)}px`;
       p.layoutChanged?.();
     }
+    // for what else stands at the window's left (toasts, the tour's card): the room the secretary's panel takes
+    const style = this.host.ownerDocument.documentElement.style;
+    if (this.pinned) style.setProperty("--left-panel", `${GAP + plan.widths.get(this.pinned)}px`); else style.removeProperty("--left-panel");
     for (const p of this.panels) if (p instanceof ModPanel) p.refreshVisible();   // after the folding decisions
     this.onOpen?.(this.panels.filter((p) => plan.widths.get(p) !== STRIP_W).map((p) => p.address));
   }

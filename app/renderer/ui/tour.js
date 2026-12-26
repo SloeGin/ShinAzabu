@@ -266,13 +266,15 @@ export class CoachMarks {
     Object.assign(el.style, { left: `${Math.round(r.left - PAD)}px`, top: `${Math.round(r.top - PAD)}px`,
       width: `${Math.round(r.width + 2 * PAD)}px`, height: `${Math.round(r.height + 2 * PAD)}px` });
   }
-  /** The off-screen arrow toward target (null: none): inside the window and left of the drawers, clear of the card and the dock. */
+  /** The off-screen arrow toward target (null: none): inside the window, between the secretary's panel (left) and the drawers (right), clear of the card and the dock. */
   _arrow(target) {
     const win = this.doc.defaultView, vw = win.innerWidth, vh = win.innerHeight;
     const bounds = { left: EDGE, top: EDGE, right: vw - EDGE, bottom: vh - EDGE };
     let off = null;
     if (target && this.locate.offscreen) {
-      const drawers = [...this.doc.querySelectorAll(".convo:not([hidden])")].map((e) => e.getBoundingClientRect()).filter((d) => d.width > 0);
+      const drawers = [...this.doc.querySelectorAll(".convo:not([hidden]):not(.secretary)")].map((e) => e.getBoundingClientRect()).filter((d) => d.width > 0);
+      const left = this.doc.querySelector(".convo.secretary:not([hidden])")?.getBoundingClientRect();
+      if (left?.width > 0) bounds.left = Math.min(bounds.right - 100, left.right + EDGE);
       if (drawers.length) bounds.right = Math.max(bounds.left + 100, Math.min(bounds.right, ...drawers.map((d) => d.left - EDGE)));
       off = this.locate.offscreen(target, bounds);
     }

@@ -1,0 +1,42 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "noImplicitAny": false,
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "skipLibCheck": false,
+    "allowImportingTsExtensions": true,
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "target": "esnext",
+    "typeRoots": [
+      "node_modules/@types"
+    ],
+    "types": [
+      "node"
+    ],
+    "lib": [
+      "esnext",
+      "dom",
+      "dom.iterable"
+    ]
+  },
+  "files": [
+    "renderer/contracts/theme.d.ts",
+    "renderer/seating.js",
+    "renderer/walk.js",
+    "renderer/layout.js",
+    "renderer/scene/logo.js",
+    "renderer/scene/usage.js",
+    "renderer/theme-choice.js",
+    "renderer/themes/index.js",
+    "renderer/themes/azabu/index.js",
+    "renderer/themes/azabu/arrange.js",
+    "renderer/themes/azabu/places.js",
+    "renderer/themes/azabu/look.js",
+    "renderer/themes/ship/places.js",
+    "renderer/themes/ship/arrange.js",
+    "renderer/themes/ship/look.js"
+  ]
+}

@@ -11,12 +11,13 @@ export function askFor(inbox, address) {
 
 /**
  * What the block shows. entry: inbox ask (or null); local: { busy, answeredAskId, note }.
- * -> { mode: "none" | "ask" | "unreadable" | "answered", askId, question, buttons: [{ want, label, kind }], busy, note }
+ * -> { mode: "none" | "ask" | "plan" | "unreadable" | "answered", askId, question, buttons: [{ want, label, kind }], busy, note }
  * Buttons exist only in "ask" mode: a readable entry with an askId and at least one option.
  */
 export function approvalView(entry, local = {}) {
   const note = local.note ?? null, busy = !!local.busy;
   if (!entry) return { mode: "none", askId: null, question: "", buttons: [], busy, note };
+  if (entry.plan === true) return { mode: "plan", askId: null, question: "", buttons: [], busy, note };
   const readable = entry.readable === true && typeof entry.askId === "string" && entry.askId.length > 0 && Array.isArray(entry.options) && entry.options.length > 0;
   if (!readable) return { mode: "unreadable", askId: null, question: String(entry.question ?? ""), buttons: [], busy, note };
   if (local.answeredAskId && local.answeredAskId === entry.askId) return { mode: "answered", askId: entry.askId, question: String(entry.question ?? ""), buttons: [], busy, note };

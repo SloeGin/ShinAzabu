@@ -3,9 +3,12 @@ import { Store } from "./store.js";
 import { renderDebug } from "./debug.js";
 import { createOffice } from "./scene/office.js";
 import { Floors } from "./floors.js";
-import { fakeWorld, withWalkIn, fakeOps, fakeTerm, withManifests, fakeMods } from "./fakeworld.js";
+import { THEMES } from "./themes/index.js";
+import { themeId, savedTheme, saveTheme, syncChoices } from "./theme-choice.js";
+import { remoteScene } from "./frame/remote.js";
+import { whyText } from "./ui/theme-picker.js";
+import { fakeWorld, withWalkIn, fakeOps, fakeTerm, withManifests, fakeMods, fakeUsage } from "./fakeworld.js";
 import { parseFloor } from "./scene/bounds.js";
-import { planFloor } from "./scene/floorplan.js";
 import { createMarkdown } from "./ui/markdown.js";
 import { Conversations, whenPerson, MIN_LEFT_FREE } from "./ui/conversations.js";
 import { isModAddress } from "./ui/modpanel.js";
@@ -16,9 +19,10 @@ import { NewRoomForm, HireForm, WELCOME_APPS } from "./ui/new_room.js";
 import { NewFloorForm } from "./ui/new_floor.js";
 import { PortsPanel, ShownSync, shownRoom } from "./ui/ports.js";
 import { SettingsForm, formValues } from "./ui/settings.js";
-import { NameTags, typingTarget } from "./ui/nametags.js";
+import { NameTags, typingTarget, takesSpace } from "./ui/nametags.js";
 import { QuickRadial } from "./ui/radial.js";
 import { Dock, Toasts } from "./ui/dock.js";
+import { SECRETARY, secretaryFigure, secretaryPick } from "./secretary.js";
 import { t, lang, saveLang } from "./i18n.js";
 import { tourOps } from "./tour/ops.js";
 import { tourTerm } from "./tour/term.js";
@@ -27,6 +31,22 @@ import { startTour, onboardFlag, noSceneFinish, drawerMemory, donePick } from ".
 const ov = window.shinazabu.sceneOverrides ?? {};
 // the welcome tour's world (first launch, Replay, the web page): its own floor label and forms' apps
 const welcome = ov.world === "welcome", localLabel = welcome ? t("欢迎") : null;
+/** The office's look and floor plan; the scene and the plans must share one. */
+let refused = null;                                      // { id, why }: the imported theme that was wanted and stays off
+const themeDir = typeof ov.themedir === "string" ? ov.themedir : null;   // --theme-dir: the theme kit's preview of a folder
+const imported = welcome ? null : await openImported(themeDir ?? ov.theme ?? savedTheme());
+/** The scene of an imported theme, in its frame (a hoisted function), or null: one of the office's own, or it stays off. */
+async function openImported(id) {
+  if (typeof id !== "string" || Object.hasOwn(THEMES, id) || !window.shinazabu.themeStart) return null;
+  // told here as well: were main's note of a failure not kept, the page would reload for ever
+  const failed = themeDir ? null : (() => { try { return JSON.parse(sessionStorage.getItem("shinazabu.failed")); } catch { return null; } })();
+  const { hash, manifest, off } = failed?.id === id ? { off: failed.why } : await window.shinazabu.themeStart(id).catch((e) => ({ off: String(e?.message ?? e) }));
+  if (!hash) { refused = { id, why: off }; console.warn(`theme ${id} stays off: ${off}`); return null; }
+  const scene = remoteScene({ host: document.getElementById("office"), hash, manifest, options: ov, onSteady: () => window.shinazabu.themeUp(hash), onFail: (why) => { if (themeDir) { window.__themeFailed = true; console.error(`THEME FAILED ${why}`); return; } console.error(`theme failed: ${why}`); try { sessionStorage.setItem("shinazabu.failed", JSON.stringify({ id, why })); } catch { /* blocked */ } window.shinazabu.themeFailed(hash, why).catch(() => {}).then(() => location.reload()); } });
+  const meta = await scene.ready;
+  return { scene, theme: { id: manifest.id, name: manifest.name, ...meta } };
+}
+const theme = imported ? imported.theme : THEMES[themeId({ themes: THEMES, override: ov.theme, world: ov.world, saved: savedTheme() })];
 const store = new Store();
 const backend = new Backend({ getBackend: () => window.shinazabu.getBackend() });
 const el = document.getElementById("debug");
@@ -36,26 +56,19 @@ const render = () => renderDebug(el, store.state, status);
 // a new world always resets the store; F5: people already on screen keep their sticker, nobody re-walks in
 backend.on("world", (s) => { if (!fakeWorld(ov.world)) window.__office?.people?.expectReplace(); store.setWorld(s); ui?.reconnected(); });
 backend.on("patch", (ops) => store.apply(ops));
-// The saved language lives in the backend config (settings_set); localStorage is only the copy read at startup. If they
-// differ (a config edited by hand, another window), adopt the backend's and reload once (sessionStorage guards a loop).
-let langChecked = false;
-const syncLanguage = async () => {
-  if (langChecked || fakeWorld(ov.world)) return;
-  langChecked = true;
-  try {
-    const cfg = await backend.request("settings_get", {});
-    const want = cfg?.language === "zh" ? "zh" : "en";
-    if (want === lang()) return;
-    let tried = null; try { tried = sessionStorage.getItem("shinazabu.lang-sync"); } catch { /* blocked */ }
-    if (tried === want) return;
-    try { sessionStorage.setItem("shinazabu.lang-sync", want); } catch { /* blocked */ }
-    saveLang(want);
-    location.reload();
-  } catch { langChecked = false; }
+// The saved language and theme live in the backend config (settings_set); localStorage is only the copy read at startup. If
+// they differ (a config edited by hand, another window), adopt the backend's and reload once (theme-choice.js).
+let choicesChecked = false;
+const checkChoices = () => {
+  if (choicesChecked || fakeWorld(ov.world)) return;
+  choicesChecked = true;
+  let session = null; try { session = sessionStorage; } catch { /* blocked */ }
+  syncChoices({ config: () => backend.request("settings_get", {}), shown: { language: lang(), theme: theme.id }, themes: THEMES, session, fixed: ov.theme === theme.id, imported: (id) => !!window.shinazabu.themeStart && id !== refused?.id,
+    save: (k, v) => (k === "theme" ? saveTheme(v) : saveLang(v)), reload: () => location.reload() }).catch(() => { choicesChecked = false; });
 };
 // back from the welcome tour: the onboarded flag goes through the backend, which owns config.json
 const onboard = ov.onboard === "1" && !fakeWorld(ov.world) ? onboardFlag((op, a) => backend.request(op, a), backend.status) : null;
-backend.on("status", (s) => { status = s === "connected" ? "connected" : "reconnecting…"; render(); if (s === "connected") { syncLanguage(); onboard?.connected(); } });
+backend.on("status", (s) => { status = s === "connected" ? "connected" : "reconnecting…"; render(); if (s === "connected") { checkChoices(); onboard?.connected(); } });
 store.on("change", render);
 window.shinazabu.onBackendRestart(() => backend.reconnect());
 // a file dropped anywhere but a conversation must not navigate the window to it
@@ -67,7 +80,7 @@ if (!fakeWorld(ov.world)) backend.connect();
 
 // The office diorama is the main view; if WebGL or the vendored three.js fails, fall back to the debug panel.
 try {
-  window.__office = createOffice(document.getElementById("office"), ov);
+  window.__office = imported ? imported.scene.office : createOffice(document.getElementById("office"), ov, theme);
 } catch (e) {
   console.error("office scene failed:", e);
   el.hidden = false;
@@ -80,23 +93,25 @@ window.__areaResults = areaResults;
 if (window.__office) {
   const fb = parseFloor(ov.floor);
   const floors = new Floors({
-    office: window.__office, host: document.getElementById("floors"), fade: document.getElementById("floorfade"),
+    theme, plans: imported?.scene.plans, office: window.__office, host: document.getElementById("floors"), fade: document.getElementById("floorfade"),
     minFloor: fb ? { w: fb.maxX - fb.minX, d: fb.maxZ - fb.minZ } : null,
     machine: typeof ov.machine === "string" ? (ov.machine === "local" ? null : ov.machine) : undefined,
-    selection: () => (window.__ui?.panel?.isOpen && !isModAddress(window.__ui.panel.address) ? window.__ui.panel.address : null),
+    selection: () => (window.__ui?.panel?.isOpen ? window.__ui.sceneAddress(window.__ui.panel.address) : null),
     onAdd: welcome ? null : () => window.__ui?.addFloor?.(),   // the ＋ after the floor tabs (none on the welcome floor: no other floors)
     localLabel,
   });
   window.__floors = floors;
   let fake = fakeWorld(ov.world);
   // the mod kit's preview (--mod-dir): only that mod, in the near plot, in --mod-state with --mod-unread messages
-  if (fake && typeof ov.mod === "string") fake = { ...fake, mods: fakeMods({ id: ov.mod, state: ov.modstate ?? "idle", unread: Number(ov.modunread) || 0 }) };
+  if (fake && typeof ov.mod === "string") fake = { ...fake, mods: fakeMods({ id: ov.mod, slot: ov.modslot, state: ov.modstate ?? "idle", unread: Number(ov.modunread) || 0 }) };
+  if (fake && ov.idle === "spots") fake = { ...fake, people: fake.people.map((p) => (p.kind === "terminal" ? p : { ...p, state: "idle" })) };
   if (fake && typeof ov.realweather === "string") {
     const [kind, fog] = ov.realweather.split(":");
     fake = { ...fake, weather: { kind: ["rain", "snow", "fog"].includes(kind) ? kind : null, fog: fog || null, place: "Test", source: "city", at: Date.now() } };
   }
+  if (fake && typeof ov.usage === "string") fake = { ...fake, usage: fakeUsage(ov.usage) };
   window.__fakeWorld = fake;
-  const show = () => { try { floors.setWorld(fake ?? store.state); } catch (e) { console.error("floors failed:", e); } window.__ui?.refresh(); };
+  const show = () => { try { window.__office.setSecretary(secretaryFigure(fake ?? store.state)); floors.setWorld(fake ?? store.state); } catch (e) { console.error("floors failed:", e); } window.__ui?.refresh(); };
   // F7: fake new_room / hire add to the fake world (the new zone appears, the person walks in); fake mod ops change its mods
   window.__setFakeWorld = (w) => { if (!fake) return; fake = w; window.__fakeWorld = w; syncMods(); show(); };
   if (!fake) store.on("change", show);
@@ -104,6 +119,10 @@ if (window.__office) {
   const syncWeather = () => window.__office?.setRealWeather?.((fake ?? store.state)?.weather ?? null);
   if (!fake) store.on("change", syncWeather);
   syncWeather();
+  // what is left of the agent subscriptions (backend state.usage), for a theme that shows it
+  const syncUsage = () => window.__office?.setUsage?.((fake ?? store.state)?.usage ?? []);
+  if (!fake) store.on("change", syncUsage);
+  syncUsage();
   // mod areas: world mods → every floor's near plot / meeting room; one-shot area triggers from the backend. Load
   // results (fits or error) are kept per mod for Settings; nothing is sent to the backend.
   window.__office.onAreaResult((r) => { areaResults.set(r.id, r.error ? { error: r.error } : { fits: r.fits }); if (window.__ui?.settings?.isOpen) window.__ui.settings.renderMods(); });
@@ -122,13 +141,15 @@ if (window.__office) {
   // F5 shots: --walkin <ms> adds a person to the fake world after that long (they walk in from the elevator);
   // --focus <address> puts the camera close on that person's seat (--focus @x,z: on that floor point)
   if (fake && Number(ov.walkin) > 0) setTimeout(() => { fake = withWalkIn(fake); window.__fakeWorld = fake; show(); }, Number(ov.walkin));
+  if (fake && ov.idle === "spots") setTimeout(() => window.__office?.people?.placeAtSpots(), 300);
+  if (themeDir) setTimeout(() => { if (!window.__themeFailed) console.warn(`THEME READY ${themeDir}`); }, 1500);
   if (typeof ov.focus === "string") setTimeout(() => {
     const plot = /^plot:(near|meeting)$/.exec(ov.focus)?.[1];   // --focus plot:near: close on that mod plot's centre
-    const fl = plot && floors.plan?.floor, pr = fl && planFloor(fl.w, fl.d).plots[plot];   // plots are floor-local
-    if (pr) { const c = floors.plan.center ?? { x: 0, z: 0 }; window.__office.setView("person", { x: (pr.x0 + pr.x1) / 2 + c.x, z: (pr.z0 + pr.z1) / 2 + c.z }); return; }
+    const pr = plot && floors.plan?.modSlots[plot].plot;
+    if (pr) { window.__office.setView("person", { x: (pr.x0 + pr.x1) / 2, z: (pr.z0 + pr.z1) / 2 }); return; }
     const at = /^@(-?[\d.]+),(-?[\d.]+)$/.exec(ov.focus);   // --focus @x,z: a point on the floor (floor-local, metres)
     if (at) { const c = floors.plan?.center ?? { x: 0, z: 0 }; window.__office.setView("person", { x: +at[1] + c.x, z: +at[2] + c.z }); return; }
-    const s = floors.plan?.seats?.[ov.focus];
+    const seats = floors.plan?.seats ?? {}, s = ov.focus === "desk" ? Object.values(seats)[0] : seats[ov.focus];   // --focus desk: anybody's
     if (s) window.__office.setView("person", { x: s.pos[0], z: s.pos[1] }); else console.warn(`focus: no seat for ${ov.focus}`);
   }, 300);
 }
@@ -165,6 +186,8 @@ const ui = (() => {
   const loadAgentView = () => Promise.resolve(request("settings_get", {})).then((c) => { ({ agentView, chatHistory } = formValues(c)); }, () => {});
   if (connected()) loadAgentView();   // a fake world, or a backend that connected before this ran
   backend.on("status", (s) => { if (s === "connected" && !fakeState()) loadAgentView(); });
+  /** Whom a drawer's address is in the scene: a mod nobody (null), the secretary (their terminal's address in the chat) their figure. */
+  const sceneAddress = (a) => (a == null || isModAddress(a) ? null : panel.isSecretary(a) ? SECRETARY : a);
   // F6+: several conversations (and terminal drawers) side by side; the active one's person is selected in the scene
   // the welcome world remembers views, drafts and widths in memory only: nothing carries between tours or into the office
   const { storage, views, drafts, forget: forgetMemory } = drawerMemory({ welcome });
@@ -172,12 +195,14 @@ const ui = (() => {
     host, getState, request, connected, markdown: createMarkdown(window), term, views, drafts, storage, defaultView: () => agentView, localLabel,
     onTermActive: (a) => people()?.setActive?.(a),
     // a mod's panel ("mod:<id>") is never a person: the scene's selection stays as it is
-    onActivate: (a) => { if (!isModAddress(a)) people()?.select(a); },
-    onClose: (a, next) => { if (people()?.selected === a) people().select(next && !isModAddress(next) ? next : null); },
+    onActivate: (a) => { if (!isModAddress(a)) people()?.select(sceneAddress(a)); },
+    onClose: (a, next) => { const was = sceneAddress(a); if (was != null && people()?.selected === was) people().select(sceneAddress(next)); },
     onOpen: (open) => people()?.setOpen?.(open.filter((a) => !isModAddress(a))),   // an open drawer keeps its agent at the desk
     onModFocus: (on) => window.shinazabu?.setModFocus?.(on),   // a mod page has the focus: main catches (Shift+)Cmd+←/→ and Esc (onModKey)
     // while the welcome tour runs the drawers leave the left free for its hint card; a real office folds only for room
     minLeftFree: tour ? tourLeft : 0,
+    // the switches that let the secretary read a space, with the keyboard on the first one
+    onSpaces: () => { dock.toggleList(true); (dock.list.querySelector('button[data-act="sec"]') ?? dock.roomsBtn).focus(); },
   });
   // forgetMemory(address): gone for good (dismissed, or its space closed): nothing kept for it — its view, its terminal's width
   // a mod's messages to its panel (dropped when its panel is not open)
@@ -191,7 +216,10 @@ const ui = (() => {
   // an office terminal's address opens its terminal drawer instead; → the drawer
   // the welcome tour's done step: their own agent picked (its sticker, its computer, the inbox, its folded strip) ends it
   const picked = donePick({ tour, host });
+  // the secretary (their figure, the inbox, a notification): their panel, on every floor alike and with no camera move
+  const openSecretary = () => panel.openSecretary(secretaryPick(getState()));
   const openPerson = (address) => {
+    if (panel.isSecretary(address)) return openSecretary();
     picked(address);
     if (isTerminal(address)) return openTerminal(address);
     people()?.select(address); people()?.summon?.(address); return panel.open(address);
@@ -204,15 +232,15 @@ const ui = (() => {
   /** Inbox pick: switch to the person's floor if needed, put the camera on them, select them and open the panel. */
   const focusPerson = (address, entryId) => {
     if (isModAddress(address)) { if (entryId === undefined) openMod(address); else pickModEntry(address.slice(4), entryId); return; }   // a mod's notification: its panel, no camera move
+    if (panel.isSecretary(address)) { openSecretary(); return; }
     picked(address);
     const floors = window.__floors, office = window.__office;
     const { machine } = describe(getState(), address);
     const look = () => {
       const s = floors?.plan?.seats?.[address], w = office?.people?.where(address);
       const at = s ? { x: s.pos[0], z: s.pos[1] } : w ? { x: w.x, z: w.z } : null;
-      // keep the person left of the drawer: shift the look-at point right by half the drawer's share of the width
-      const pw = panel.occupiedWidth(address);
-      if (at) office.setView("person", { ...at, shiftX: Math.min(0.4, (pw + 12) / innerWidth / 2) });
+      // keep the person clear of the drawers on the right and the secretary's panel on the left: in the middle between them
+      if (at) office.setView("person", { ...at, shiftX: panel.viewShift(address) });
       openPerson(address);
     };
     if (floors && (floors.current ?? null) !== (machine ?? null) && floors.switchTo(machine)) setTimeout(look, 600); else look();
@@ -271,8 +299,14 @@ const ui = (() => {
     host, request, connected,
     onAdded: (r) => { toasts.show({ title: t("新楼层加好了"), body: `${r?.name ?? ""}${r?.target && r.target !== r.name ? ` · ${r.target}` : ""}` }); if (r?.name) goFloor(r.name); },
   });
+  // the themes folder; a theme agreed to (again) may start again in this session
+  const imports = window.shinazabu.themeList ? { list: () => window.shinazabu.themeList(), folder: () => window.shinazabu.themeFolder(), pick: async (id) => { const a = await window.shinazabu.themePick(id); if (a === "use") try { sessionStorage.removeItem("shinazabu.failed"); } catch { /* blocked */ } if (a?.check) { const r = await request("theme_review", { folder: a.check }); if (r?.address) awaitAgent(r.address, true); } return a; } } : null;
+  if (refused) {
+    let told = null; const now = JSON.stringify(refused); try { told = sessionStorage.getItem("shinazabu.told"); sessionStorage.setItem("shinazabu.told", now); } catch { /* blocked: said at each load */ }
+    if (told !== now) toasts.show({ title: t("主题“{id}”没有打开，先用麻布办公室", { id: refused.id }), body: whyText(refused.why, { words: false }) });
+  }
   const replay = !fakeState() && window.shinazabu.replayWelcome ? () => window.shinazabu.replayWelcome() : null;
-  const settings = new SettingsForm({ host, request, connected, replay, weather: () => getState()?.weather ?? null, mods: () => getState()?.mods ?? [], areaResults: () => areaResults, onSaved: (v) => {
+  const settings = new SettingsForm({ host, theme, imports, request, connected, getState, replay, weather: () => getState()?.weather ?? null, mods: () => getState()?.mods ?? [], areaResults: () => areaResults, onSaved: (v) => {
     agentView = v.agentView;
     if (v.chatHistory !== chatHistory) { chatHistory = v.chatHistory; panel.refreshPosts(); }
     toasts.show({ title: t("设置已保存") });
@@ -318,7 +352,7 @@ const ui = (() => {
   const tags = new NameTags({ host, getState, getOffice: () => window.__office, zoneColor: (id) => window.__floors?.plan?.zones?.[id]?.color ?? null });
   window.addEventListener("keydown", (e) => {
     if (e.code !== "Space" && e.key !== " ") return;
-    if (e.ctrlKey || e.metaKey || e.altKey || typingTarget(e.target) || forms.some((f) => f.isOpen)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || takesSpace(e.target) || forms.some((f) => f.isOpen)) return;
     e.preventDefault();
     const a = document.activeElement;
     if (a && a !== document.body) a.blur?.();
@@ -326,8 +360,8 @@ const ui = (() => {
   }, true);
   window.addEventListener("keyup", (e) => { if (e.code === "Space" || e.key === " ") tags.hide(); });
   window.addEventListener("blur", () => tags.hide());
-  // a click on a space's sign: the quick radial there (Hire / Dismiss → one slice per person / Close; its hub: Find →
-  // one slice per person, a click opens their drawer with the focus in it)
+  // a click on a space's sign: the quick radial there (Find / Dismiss → one slice per person, Close, Hire;
+  // Find opens the selected drawer with the focus in it; the second ring's hub goes back)
   const radial = new QuickRadial({
     host, getState, request, connected, tags, getOffice: () => window.__office,
     zoneColor: (id) => hex(window.__floors?.plan?.zones?.[id]?.color),
@@ -420,7 +454,7 @@ const ui = (() => {
     if (newFloor.isOpen && !newFloor.card.contains(e.target) && !e.target?.closest?.(".floor-tab.add")) newFloor.close();
   });
   refresh();
-  // shots: --open <address> opens a conversation, --inbox opens the list
+  // shots: --open <address> opens a conversation (secretary: their panel), --inbox opens the list
   if (typeof ov.open === "string") ov.open.split(",").filter(Boolean).forEach((a, i) => setTimeout(() => focusPerson(a), 400 + i * 300));
   if (ov.inbox === "1") setTimeout(() => inbox.toggle(true), 400);
   if (ov.tags === "1") setTimeout(() => tags.show(), 400);
@@ -432,7 +466,7 @@ const ui = (() => {
     if (hv != null) radial._hover(radial.slices[parseInt(hv, 10)]?.key ?? null);
     if (hv?.endsWith("!")) radial._pick(radial.slices[parseInt(hv, 10)]);   // …:<n>! also clicks it once (asks)
   }, 900);
-  // F7 shots: --form new[:<typed folder>] | hire:<roomId> | ports[:<roomId>] | settings[:general|agent|keys|mods] | spaces
+  // F7 shots: --form new[:<typed folder>] | hire:<roomId> | ports[:<roomId>] | settings[:general|theme|agent|secretary|mods|keys] | spaces
   if (typeof ov.form === "string") setTimeout(() => {
     const [kind, arg] = [ov.form.split(":")[0], ov.form.slice(ov.form.indexOf(":") + 1)];
     const has = ov.form.includes(":");
@@ -453,6 +487,6 @@ const ui = (() => {
   const reconnected = () => { panel.reconnected(); shown.reset(); syncShown(); ports.reconnected(); forms.forEach((f) => f.reconnected()); };
   // the floor tabs' ＋: the new-floor panel drops from there; a second click puts it away
   const addFloor = () => { if (newFloor.isOpen) { newFloor.close(); return; } dock.toggleList(false); ports.close(); closeForms(); newFloor.open(); dock.update(); };
-  return { tour, tags, radial, panel, inbox, refresh, reconnected, focusPerson, openMod, newFloor, addFloor, newRoom, hire, settings, ports, dock, toasts, lookAt };
+  return { sceneAddress, tour, tags, radial, panel, inbox, refresh, reconnected, focusPerson, openMod, newFloor, addFloor, newRoom, hire, settings, ports, dock, toasts, lookAt };
 })();
 window.__ui = ui;

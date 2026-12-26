@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,6 +67,22 @@ test("kit: make-hello-fax still writes the same area.glb", async () => {
   const before = await readFile(glb);
   await run(process.execPath, [join(repo, "tools/mod-sample/make-hello-fax.mjs")]);
   assert.ok(before.equals(await readFile(glb)), "area.glb changed");
+});
+
+test("kit: a model written again is never half there: the old file until the new one takes its place, no other file left", async () => {
+  const dir = join(tmp, "again"), out = join(dir, "area.glb"), scene = (w) => { const s = new T.Scene(); kit.bx(s, w, 0.5, 0.5, "wood", 0, 0, 0); return s; };
+  await mkdir(dir);
+  await kit.exportGlb(scene(0.5), [], out);
+  const before = await readFile(out), reader = await open(out);
+  try {
+    await kit.exportGlb(scene(1.5), [], out);
+    assert.ok(before.equals(await reader.readFile()), "who had it open still reads the old one");
+  } finally { await reader.close(); }
+  assert.ok(!before.equals(await readFile(out)));
+  assert.deepEqual(await readdir(dir), ["area.glb"]);
+  await mkdir(join(dir, "folder.glb"));
+  await assert.rejects(kit.exportGlb(scene(1), [], join(dir, "folder.glb")));
+  assert.deepEqual((await readdir(dir)).sort(), ["area.glb", "folder.glb"]);
 });
 
 // ---- check

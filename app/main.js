@@ -1,24 +1,27 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme, Notification, protocol, screen, shell } from "electron";
-import { spawn } from "node:child_process";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, protocol, screen, shell } from "electron";
+import { execFile, spawn } from "node:child_process";
 import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isAllowedNav, isExternalHttp, windowKey } from "./nav.js";
-import { launchMode, backendEnv, backendArgs, hostMessage, isFirstRun, configFile, welcomeTransition } from "./mode.js";
+import { launchError, launchMode, optionOf, backendEnv, backendArgs, hostMessage, isFirstRun, configFile, welcomeTransition } from "./mode.js";
+import { readPackage } from "./theme-package.js";
+import { serveScene } from "./themeproto.js";
+import { ThemeLibrary, consentQuestion } from "./theme-library.js";
 import { FIXED, defaultBounds, restoreBounds, windowStateFile, readWindowState, writeWindowState } from "./window-state.js";
 import { resolveModUrl, readServed, responseHeaders, allowFrameNav } from "./modproto.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // the app icon (icons/: png for the window and the macOS Dock while run unpackaged, icns / ico for a packaged build)
 const ICON = path.join(here, "icons", "icon.png");
-app.setName("Shin Azabu");   // the name inside the program (the macOS menu bar / Dock name comes from the Electron bundle)
+app.setName("Shin Azabu");   // the name inside the program (the macOS menu bar / Dock name comes from the bundle: scripts/name-dev-app.mjs)
 const BACKEND_MAIN = path.join(here, "..", "backend", "src", "main.js");
 const APP_URL = pathToFileURL(path.join(here, "renderer", "index.html")).href;
 const argv = process.argv.slice(process.defaultApp ? 2 : 1);   // `electron .` passes the app path first; a packaged app does not
-const argOf = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : null; };
+const argOf = (k) => optionOf(argv, k);
 const shotPath = argOf("--shot");
-const shotAfter = Number(argOf("--after") ?? 4000);
+const shotAfter = Number(argOf("--after") ?? 4000), shotThen = Number(argOf("--then") ?? 0) || 0;
 const capturePath = argOf("--capture");   // dev: an interactive window that saves a screenshot on SIGUSR1 (see createWindow)
 // --perf <seconds>: open a real (visible, focused) window, let the renderer measure frame times for that long
 // after a 3 s warm-up, print one "PERF {…}" line and quit. --maximize fills the display (real size and pixel ratio).
@@ -29,10 +32,20 @@ const maximize = argv.includes("--maximize");
 // The renderer validates them; here they are only forwarded as strings.
 // --mod-dir <folder> (fake world only, the mod kit's preview): serve that mod folder first and show its mod alone
 const modDir = argOf("--mod-dir") ? path.resolve(argOf("--mod-dir")) : null;
+// --theme-dir <folder> (fake world only, the theme kit's preview): the office in that theme, its files read once, here
+const themeDir = argOf("--theme-dir") ? path.resolve(argOf("--theme-dir")) : argOf("--theme-dir");
+const refuse = (why) => { console.error(why); app.exit(2); process.exit(2); };
+{ const why = launchError({ world: argOf("--world") ?? process.env.SHINAZABU_WORLD ?? null, themeDir, usage: argOf("--usage") }); if (why) refuse(why); }
+protocol.registerSchemesAsPrivileged(["shinazabu-mod", "shinazabu-scene"].map((scheme) => ({ scheme, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } })));
+const themePkg = themeDir ? await readPackage(themeDir) : null;
+if (themePkg && !themePkg.ok) refuse(themePkg.reasons.join("\n"));
 let sceneOverrides = Object.fromEntries([
+  ["themedir", themePkg?.manifest.id],
+  ["idle", argOf("--idle") ?? undefined],                              // fake world only: "spots" = idle people start at the idle spots
   ["time", argOf("--time") ?? process.env.SHINAZABU_TIME],
   ["weather", argOf("--weather") ?? process.env.SHINAZABU_WEATHER],
   ["view", argOf("--view") ?? process.env.SHINAZABU_VIEW],
+  ["theme", argOf("--theme") ?? process.env.SHINAZABU_THEME],          // this theme, whatever Settings says
   ["floor", argOf("--floor") ?? process.env.SHINAZABU_FLOOR],
   ["probes", argv.includes("--probes") ? "1" : process.env.SHINAZABU_PROBES],
   ["perf", perfSecs > 0 ? String(perfSecs) : undefined],
@@ -42,6 +55,7 @@ let sceneOverrides = Object.fromEntries([
   ["focus", argOf("--focus") ?? process.env.SHINAZABU_FOCUS],       // F5: close camera on this person's seat (address)
   ["walkin", argOf("--walkin") ?? undefined],
   ["realweather", argOf("--real-weather") ?? undefined],               // fake world only: rain|snow|fog[:light|medium|heavy] as if from the backend
+  ["usage", argOf("--usage") ?? undefined],                            // fake world only: made-up subscriptions (0 | 1 | 3 | low | stale)
   ["open", argOf("--open") ?? undefined],                              // F6: open this person's conversation after load (address)
   ["form", argOf("--form") ?? undefined],                              // F7: open a form after load (new[:folder] | hire:<room> | ports[:<room>] | settings | spaces)
   ["tags", argv.includes("--tags") ? "1" : undefined],                 // show the Space name tags after load (shots)
@@ -49,13 +63,27 @@ let sceneOverrides = Object.fromEntries([
   ["inbox", argv.includes("--inbox") ? "1" : undefined],
   ["mod", modDir ? path.basename(modDir) : undefined],                // the mod kit's preview: this mod folder's mod alone in the fake world's near plot
   ["modstate", argOf("--mod-state") ?? undefined],                     // … in this state
+  ["modslot", argOf("--mod-slot") ?? undefined],                       // … in this place: near (default) | meeting
   ["modunread", argOf("--mod-unread") ?? undefined],                   // … with this many unread               // F6: open the inbox list after load                          // F5: fake world only: a new person walks in after <ms>   // render each frame k times: 60 fps at k means ≥ k× GPU headroom
-].filter(([, v]) => typeof v === "string" && v.length > 0 && v.length < 64));
+].filter(([, v]) => typeof v === "string" && v.length > 0 && v.length < 200));
 // I2: --world demo|busy needs no backend; --shot / --perf run a passive backend; a normal run is the only instance
 const mode = launchMode({ world: sceneOverrides.world ?? null, shot: !!shotPath, perf: perfSecs > 0 });
 // a shot's window may sit behind other windows: macOS occlusion would stop it painting, and the capture would be the
 // bare background colour
 if (shotPath) app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
+// No frame may take the keyboard by script (window.focus(), focus() …) unless its iframe is allowed to: an imported theme would read what is
+// typed in the office. Nothing in the page can hold that off (inert, taking the focus back: tried); test-window/hostile.mjs watches it.
+app.commandLine.appendSwitch("enable-blink-features", ["BlockingFocusWithoutUserActivation", app.commandLine.getSwitchValue("enable-blink-features")].filter(Boolean).join(","));
+// No host name is ever looked up: a theme could write words into one, and neither the page's policy nor the proxy stops a look-up. The office's
+// window only talks to 127.0.0.1; the backend is a process of its own and not concerned.
+app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1");
+// Only the person's own office uses its data folder: a second program in it, as for a picture or a test, rebuilds the caches the running one has open.
+if (!mode.singleInstance) {
+  const own = fs.mkdtempSync(path.join(os.tmpdir(), "shin-azabu-"));
+  app.setPath("userData", own);
+  // Chromium may still write a few small files after this: the system clears its temporary folder
+  process.on("exit", () => { try { fs.rmSync(own, { recursive: true, force: true }); } catch { /* in use */ } });
+}
 const secondInstance = mode.singleInstance && !app.requestSingleInstanceLock();
 if (secondInstance) { console.error("Shin Azabu is already running: focusing that window"); app.quit(); }
 // First launch (config.json without onboarded: true, no tool flag): this normal run opens on the welcome tour. The
@@ -76,12 +104,34 @@ if (!secondInstance) {
 // Chromium blocks the office page's (file://) fetch of mod.json / area.glb and a sandboxed panel's module scripts (origin
 // "null"); a panel still reaches only its own mod: every response carries its CSP (responseHeaders), and its frame may
 // not navigate out of shinazabu-mod://<id>/ (will-frame-navigate in createWindow).
-protocol.registerSchemesAsPrivileged([{ scheme: "shinazabu-mod", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
+// (registered at the top, before the theme folder is read: it must happen before the app is ready)
 const CONFIG_DIR = process.env.SHINAZABU_CONFIG_DIR || path.join(os.homedir(), ".config", "shinazabu");   // same as the backend
 // a fake world runs the repo's example mods (examples/mods/hello-fax), found first so a mod of the same id installed
 // in the config folder never changes a shot; a missing root is skipped
 const MOD_ROOTS = mode.backend ? [path.join(CONFIG_DIR, "mods")] : [path.join(here, "..", "examples", "mods"), path.join(CONFIG_DIR, "mods")];
 if (modDir && !mode.backend) MOD_ROOTS.unshift(path.dirname(modDir));
+// Imported themes (<configDir>/themes): only main reads them and asks the person (theme-library.js)
+const themesDir = path.join(CONFIG_DIR, "themes");
+const configLanguage = () => { try { return JSON.parse(fs.readFileSync(configFile(process.env, os.homedir()), "utf8")).language; } catch { return "en"; } };
+/** Whether this computer's shell finds Claude (asked each time: it may have been installed since). Runs nothing of Claude's. */
+const hasClaude = () => new Promise((ok) => execFile(process.env.SHELL || "/bin/sh", ["-lic", "command -v claude"], { timeout: 4000 }, (err, out) => ok(!err && !!out.trim())));
+const reviewSkill = () => { try { return fs.readFileSync(path.join(here, "..", "skills", "review-theme", "SKILL.md"), "utf8"); } catch { return ""; } };
+const themes = new ThemeLibrary({ dir: themesDir, stateFile: path.join(CONFIG_DIR, "imported-themes.json"), skill: reviewSkill(), ask: async ({ manifest, hash }) => {
+  const { options, answers } = consentQuestion({ manifest, hash, lang: configLanguage(), canCheck: !!mode.backend && !!reviewSkill() && await hasClaude() });
+  return answers[(await dialog.showMessageBox(win, options)).response];
+} });
+const own = (event) => isAllowedNav(event.senderFrame?.url, APP_URL);   // the office's page alone: no mod's panel, no theme's frame
+for (const [name, f] of Object.entries({
+  "theme-list": () => themes.list(), "theme-pick": (id) => themes.pick(id), "theme-start": async (id, wc) => { await shutNetwork(wc); return themePkg?.manifest.id === id ? { hash: themePkg.hash, manifest: themePkg.manifest } : themes.start(id); }, "theme-up": (hash) => themes.up(hash), "theme-failed": (hash, why) => themes.failed(hash, why),
+  "theme-folder": async () => { fs.mkdirSync(themesDir, { recursive: true }); return shell.openPath(themesDir); },
+})) ipcMain.handle(`shinazabu:${name}`, (event, ...args) => { if (!own(event)) throw new Error("forbidden"); return f(...args, event.sender); });
+
+/** Before an imported theme starts: this window reaches this computer only (its backend), WebRTC included, which no page policy covers. */
+async function shutNetwork(wc) {
+  wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+  await wc.session.setProxy({ proxyRules: "socks5://127.0.0.1:9", proxyBypassRules: "127.0.0.1" });
+}
+
 async function serveMod(request) {
   let id = null;
   try { id = new URL(request.url).host; } catch { /* refused below */ }
@@ -288,7 +338,10 @@ async function createWindow({ bounds = null, fullscreen = false, maximized = fal
   win.on("blur", () => modFocus.delete(wc));
   win.on("focus", () => wc.send("shinazabu:window-focus"));
   wc.on("did-navigate", () => modFocus.delete(wc));
-  wc.on("render-process-gone", () => modFocus.delete(wc));
+  wc.on("render-process-gone", () => {
+    modFocus.delete(wc);
+    if (themes.crashed("the window crashed while it was on") && !wc.isDestroyed()) wc.reload();   // with an imported theme on: again, without it
+  });
   // Cmd+W (Alt+W off the Mac) closes the active drawer (a terminal drawer detaches: the shell keeps running), never the
   // window: the page decides what it closes. Caught here because the app menu's Close Window shortcut would take it
   // before the page's keydown; preventDefault stops both. Cmd+Shift+W and Cmd+Q keep their usual meaning.
@@ -357,6 +410,11 @@ async function createWindow({ bounds = null, fullscreen = false, maximized = fal
     fs.mkdirSync(path.dirname(path.resolve(shotPath)), { recursive: true });
     fs.writeFileSync(path.resolve(shotPath), img.toPNG());
     console.log("saved", path.resolve(shotPath));
+    if (shotThen > 0) {   // a second picture that much later: what moves
+      await new Promise((r) => setTimeout(r, shotThen));
+      const later = path.resolve(shotPath).replace(/\.png$/i, "") + "-later.png";
+      fs.writeFileSync(later, (await wc.capturePage()).toPNG()); console.log("saved", later);
+    }
   } catch (e) { console.error("shot failed:", e); code = 1; }
   finally { quitting = true; await stopBackend(); app.exit(code); }
 }
@@ -369,12 +427,13 @@ const plainMenu = () => Menu.buildFromTemplate([
   { role: "fileMenu" }, { role: "editMenu" }, { role: "viewMenu" },
   { label: "Window", submenu: [{ role: "minimize" }, { label: "Close Window", click: (_, w) => w?.close() }] },
 ]);
-app.whenReady().then(() => { if (secondInstance) return; protocol.handle("shinazabu-mod", serveMod); if (process.platform !== "darwin") Menu.setApplicationMenu(plainMenu()); try { app.dock?.setIcon(ICON); } catch { /* no Dock (Linux, Windows) */ } if (appearance === "light" || appearance === "dark") nativeTheme.themeSource = appearance; if (mode.backend) startBackend(); createWindow().catch((e) => { console.error(e); app.quit(); }); });
+app.whenReady().then(() => { if (secondInstance) return; protocol.handle("shinazabu-mod", serveMod); protocol.handle("shinazabu-scene", serveScene({ files: (hash) => (themePkg?.hash === hash ? themePkg.files : themes.files(hash)), root: path.join(here, "renderer") })); if (process.platform !== "darwin") Menu.setApplicationMenu(plainMenu()); try { app.dock?.setIcon(ICON); } catch { /* no Dock (Linux, Windows) */ } if (appearance === "light" || appearance === "dark") nativeTheme.themeSource = appearance; if (mode.backend) startBackend(); createWindow().catch((e) => { console.error(e); app.quit(); }); });
 app.on("window-all-closed", () => app.quit());
 app.on("before-quit", (e) => {
   rememberWindow(win);   // Cmd+Q ends in app.exit, which closes no window: keep its size and place now
   if (quitting) return;
   quitting = true;
+  themes.leave();
   e.preventDefault();
   stopBackend().then(() => app.exit(0));
 });

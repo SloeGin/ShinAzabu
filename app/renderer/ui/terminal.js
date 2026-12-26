@@ -1,5 +1,5 @@
 // Terminal drawer: an office terminal (a shell desk), or an agent's own pane, shown in a drawer that looks like the conversation drawers and
-// folds the same way, but is resized by dragging its left edge. Closing only detaches; the shell keeps running.
+// folds the same way, but is resized by dragging its left edge (the secretary's, docked at the left, its right one). Closing only detaches; the shell keeps running.
 // xterm.js (global `Terminal` + `FitAddon.FitAddon`, vendored) is created through createXterm so tests can stub it.
 // World text (space name, folder) goes into the DOM via textContent only.
 
@@ -8,6 +8,7 @@ import { t } from "../i18n.js";
 import { findPaths, linkOpens } from "./paths.js";
 import { chatIcon } from "./icons.js";
 import { droppedFiles, shellWord } from "./conversation.js";
+import { agentsOf, stateText, unreadOf } from "../secretary.js";
 export { linkOpens };
 
 export const TERM_W_KEY = "shinazabu.termWidths";   // { address: px }, one width per terminal
@@ -52,25 +53,74 @@ export function findUrls(text) {
 export const isCopyKey = (e, mac = IS_MAC) => !mac && !!e?.ctrlKey && !!e?.shiftKey && !e?.altKey && !e?.metaKey
   && (e?.code === "KeyC" || String(e?.key ?? "").toLowerCase() === "c");
 
-/** One buffer line as text, with the cell column each character sits in (wide characters take two cells). */
-function lineCells(line) {
-  let text = ""; const cols = [];
-  for (let x = 0; x < line.length; x++) {
+/** One buffer line as text, with the cell column each character sits in (wide characters take two cells). full: it
+ *  has text up to its last column. */
+function lineCells(line, cols) {
+  let text = "", full = false; const at = [];
+  for (let x = 0; x < Math.min(line.length, cols); x++) {
     const cell = line.getCell(x);
     if (!cell || cell.getWidth() === 0) continue;
     const ch = cell.getChars() || " ";
-    for (let i = 0; i < ch.length; i++) cols.push(x);
+    for (let i = 0; i < ch.length; i++) at.push(x);
     text += ch;
+    full = ch !== " " && x + cell.getWidth() >= cols;
   }
-  return { text, cols };
+  return { text, at, full };
 }
 
-/** URL and (when openPath is given) absolute-path links in one line of text: [{ start, end, url } | { start, end, path }];
+/** URL and (when openPath is given) absolute-path links in one line of text (wrapped rows joined): [{ start, end, url } | { start, end, path }];
  *  a path inside a URL is the URL's. */
 export function findLinks(text, { paths = true } = {}) {
   const urls = findUrls(text);
   const inUrl = (p) => urls.some((u) => p.start < u.end && p.end > u.start);
   return [...urls, ...(paths ? findPaths(text).filter((p) => !inUrl(p)) : [])].sort((a, b) => a.start - b.start);
+}
+
+const MAX_LINK_ROWS = 50;   // how far up and down from a row a wrapped link is looked for
+const BULLET_RE = /^(?:[-*+•]|\d+[.)])(?:\s|$)/;
+/** Does a link cut off at the end of `text` go on in `next` (the row below, without its indent)? */
+function goesOn(text, next) {
+  const tail = /[^\s"'`<>]*$/.exec(text)[0], head = /^[^\s"'`<>]*/.exec(next)[0];
+  if (!tail || !head || BULLET_RE.test(next) || /^https?:\/\//.test(head)) return false;
+  if (!tail.includes("/") && !/^[([{]*https?:\/\//.test(tail + head)) return false;   // prose, then maybe a path of its own
+  return findLinks(text + next).some((l) => l.start < text.length && l.end > text.length);
+}
+/**
+ * The links on buffer row y (1-based), each whole, however many rows it runs over: [{ url | path, range }], range in
+ * xterm's 1-based cells. A row goes on in the next when xterm wrapped it (isWrapped). But the core's repaint (on every
+ * attach) and an agent's TUI end each row with a line break themselves, the TUI also indenting the next: there a row
+ * goes on when it is full to its last column and cuts a link off. A link that happens to end just there cannot be told
+ * from one that goes on.
+ */
+export function rowLinks(buffer, cols, y, { paths = true } = {}) {
+  const cache = new Map();
+  const row = (i) => {
+    if (!cache.has(i)) { const line = buffer.getLine(i); cache.set(i, line ? { ...lineCells(line, cols), wrapped: line.isWrapped } : null); }
+    return cache.get(i);
+  };
+  const y0 = y - 1;
+  if (!row(y0)) return [];
+  let first = y0;
+  while (y0 - first < MAX_LINK_ROWS && row(first - 1) && (row(first).wrapped || row(first - 1).full)) first--;
+  let text = "", at = [];   // the rows joined so far, and the cell [x, row] of each character
+  for (let i = first; i <= y0 + MAX_LINK_ROWS && row(i); i++) {
+    const r = row(i);
+    let from = 0;
+    if (i > first) {
+      const indent = r.text.length - r.text.trimStart().length;
+      if (r.wrapped) {   // a wide character that did not fit leaves the last cell of the row above empty
+        if (text.endsWith(" ") && !row(i - 1).full && r.at[1] === 2) { text = text.slice(0, -1); at.pop(); }
+      } else if (row(i - 1).full && goesOn(text, r.text.slice(indent))) from = indent;
+      else if (i > y0) break;
+      else { text = ""; at = []; }   // row y is further down: start again here
+    }
+    text += r.text.slice(from);
+    for (const x of r.at.slice(from)) at.push([x, i]);
+  }
+  return findLinks(text, { paths }).map(({ start, end, url, path }) => {
+    const [sx, sy] = at[start], [ex, ey] = at[end - 1];
+    return { url, path, range: { start: { x: sx + 1, y: sy + 1 }, end: { x: ex + 1, y: ey + 1 } } };
+  }).filter(({ range }) => range.start.y <= y && range.end.y >= y);
 }
 
 /**
@@ -105,12 +155,8 @@ export function defaultCreateXterm(el, { mac = IS_MAC, openUrl = (u) => globalTh
   // main process, a path with the system's default app via the backend)
   term.registerLinkProvider({
     provideLinks(y, done) {
-      const line = term.buffer.active.getLine(y - 1);
-      if (!line) return done(undefined);
-      const { text, cols } = lineCells(line);
-      const links = findLinks(text, { paths: !!openPath }).map(({ start, end, url, path }) => ({
-        text: url ?? path,
-        range: { start: { x: cols[start] + 1, y }, end: { x: cols[end - 1] + 1, y } },
+      const links = rowLinks(term.buffer.active, term.cols, y, { paths: !!openPath }).map(({ url, path, range }) => ({
+        text: url ?? path, range,
         activate: (e) => { if (linkOpens(e, mac)) { if (url) openUrl(url); else openPath(path); } },
       }));
       done(links.length ? links : undefined);
@@ -140,8 +186,10 @@ export function defaultCreateXterm(el, { mac = IS_MAC, openUrl = (u) => globalTh
 }
 
 export class TerminalDrawer {
-  constructor({ host, getState, term, onClose, onFocus = null, onActive = () => {}, onResize = () => {}, onSwitch = null, request = null, connected = () => true, createXterm = defaultCreateXterm, storage = globalThis.localStorage, waitMs = WAIT_MS }) {
-    Object.assign(this, { getState, term, onClose, onFocus, onActive, onResize, onSwitch, request, connected, createXterm, storage, waitMs });
+  /** For the secretary's, the back of their panel, also secretary: true (their state in the header), onGone(): asked instead of
+   *  closing when they are gone or their program ended, and widthKey: what its width is kept under (their address changes). */
+  constructor({ host, getState, term, onClose, onFocus = null, onActive = () => {}, onResize = () => {}, onSwitch = null, request = null, connected = () => true, createXterm = defaultCreateXterm, storage = globalThis.localStorage, waitMs = WAIT_MS, secretary = false, onGone = null, widthKey = null }) {
+    Object.assign(this, { getState, term, onClose, onFocus, onActive, onResize, onSwitch, request, connected, createXterm, storage, waitMs, secretary, onGone, widthKey });
     this.address = null; this.composing = false; this.session = null; this.ended = false; this.size = null; this.xterm = null;
     this.early = []; this.dead = false; this.attaching = false; this.waiting = false; this.waitTimer = null; this.endReason = null;
     this._build(host);
@@ -158,24 +206,25 @@ export class TerminalDrawer {
   get isAgent() {
     if (this.address == null) return false;
     const st = this.getState();
-    if ((st?.people ?? []).some((p) => p.address === this.address)) this.agent = true;
+    if (agentsOf(st).some((p) => p.address === this.address)) this.agent = true;
     else if ((st?.shells ?? []).some((s) => s.address === this.address && s.embedded)) this.agent = false;
     return !!this.agent;
   }
 
+  get _key() { return this.widthKey ?? this.address; }
   /** This terminal's width: the person's last drag of it (kept in storage), else a normal drawer's. */
   get prefW() {
     const all = this._widths();
-    const v = Number(all ? all[this.address] : memW.get(this.address));
+    const v = Number(all ? all[this._key] : memW.get(this._key));
     return v > 0 ? Math.max(MIN_TERM_W, Math.min(v, innerWidth - 120)) : drawerW(innerWidth);
   }
   set prefW(w) {
     if (this.address == null) return;
     const v = Math.max(MIN_TERM_W, Math.min(Math.round(w), innerWidth - 120));
-    memW.delete(this.address); memW.set(this.address, v);
+    memW.delete(this._key); memW.set(this._key, v);
     const all = this._widths();
     if (!all) return;
-    delete all[this.address]; all[this.address] = v;   // the most recent last; the oldest go past MAX_WIDTHS
+    delete all[this._key]; all[this._key] = v;   // the most recent last; the oldest go past MAX_WIDTHS
     const keys = Object.keys(all);
     for (const k of keys.slice(0, Math.max(0, keys.length - MAX_WIDTHS))) delete all[k];
     try { this.storage?.setItem(TERM_W_KEY, JSON.stringify(all)); } catch { /* full / blocked */ }
@@ -201,10 +250,11 @@ export class TerminalDrawer {
     this.closeBtn.setAttribute("aria-label", t("关闭"));
     // an agent's drawer: back to its chat (a speech bubble)
     this.switchBtn = mk("button", "btn ghost convo-switch"); this.switchBtn.type = "button"; this.switchBtn.hidden = true;
-    this.switchBtn.title = t("切换到对话"); this.switchBtn.setAttribute("aria-label", t("切换到对话"));
+    this.switchBtn.title = this.secretary ? t("翻回 Standup 和对话") : t("切换到对话"); this.switchBtn.setAttribute("aria-label", this.switchBtn.title);
     this.switchBtn.append(chatIcon());
     this.unreadEl = mk("span", "convo-unread");   // an agent's unread reply / waiting ask, shown on the strip only
     head.append(who, this.unreadEl, this.switchBtn, this.closeBtn);
+    if (this.secretary) { root.classList.add("secretary"); this.stateEl = mk("span", "convo-state"); this.switchBtn.before(this.stateEl); }
     this.noteEl = mk("div", "term-note"); this.noteEl.hidden = true;
     this.reconnectBtn = mk("button", "btn ghost term-reconnect", t("重新连接")); this.reconnectBtn.type = "button"; this.reconnectBtn.hidden = true;
     this.bodyEl = mk("div", "term-body");
@@ -235,9 +285,9 @@ export class TerminalDrawer {
 
   _drag(e) {
     e.preventDefault();
-    const x0 = e.clientX, w0 = this.root.getBoundingClientRect().width || this.prefW;
+    const x0 = e.clientX, out = this.root.classList.contains("secretary") ? -1 : 1, w0 = this.root.getBoundingClientRect().width || this.prefW;
     this.root.classList.add("resizing");
-    const move = (m) => { this.prefW = w0 + (x0 - m.clientX); this.onResize?.(); };
+    const move = (m) => { this.prefW = w0 + out * (x0 - m.clientX); this.onResize?.(); };
     const up = () => {
       this.root.classList.remove("resizing");
       globalThis.removeEventListener("pointermove", move); globalThis.removeEventListener("pointerup", up);
@@ -357,8 +407,9 @@ export class TerminalDrawer {
     this.noteEl.textContent = text; this.noteEl.hidden = !text;
     this.noteEl.classList.toggle("err", !!keep);
   }
+  _gone() { if (this.onGone) this.onGone(); else this.close(); }
   _ended(reason) {
-    if (reason === "exited" || reason === "killed") { this.close(); return; }
+    if (reason === "exited" || reason === "killed") { this._gone(); return; }
     this.ended = true; this.endReason = reason; this.session = null; this.early = [];
     this._note(t("终端连接已结束（{reason}）", { reason }), true);
     this.reconnectBtn.hidden = false;
@@ -400,7 +451,7 @@ export class TerminalDrawer {
    */
   _maybeSeen() {
     if (!this.request || !this.isOpen || !this.isAgent) return;
-    const p = (this.getState()?.people ?? []).find((x) => x.address === this.address);
+    const p = agentsOf(this.getState()).find((x) => x.address === this.address);
     if (!p || p.state !== "done" || this.root.classList.contains("folded") || !this.focused) return;
     const key = `${p.address}|${p.since ?? ""}`;
     if (this.seenKey === key || !this.connected()) return;
@@ -412,18 +463,19 @@ export class TerminalDrawer {
     if (!this.isOpen) return;
     const st = this.getState();
     const agent = this.isAgent;
-    const person = (st.people ?? []).find((p) => p.address === this.address);
+    const person = agentsOf(st).find((p) => p.address === this.address);
     const shell = (st.shells ?? []).find((s) => s.address === this.address);
     if (person || shell) this.wasHere = true;
-    else if (this.wasHere && (Array.isArray(st.people) || Array.isArray(st.shells))) { this.close(); return; }
+    else if (this.wasHere && (Array.isArray(st.people) || Array.isArray(st.shells))) { this._gone(); return; }
     const room = (st.rooms ?? []).find((r) => r.id === (person ?? shell)?.room);
     if (person) this.agentName = person.name || this.address;
     this.switchBtn.hidden = !agent || !this.onSwitch;
+    if (this.stateEl) { this.stateEl.className = `convo-state ${person?.state ?? "gone"}`; this.stateEl.textContent = stateText(person?.state); }
     if (person) this._finishGlow(person);
     // the strip marks an agent's unread reply or waiting ask, as its chat's does (styles.css shows it only when folded)
-    const entry = agent ? (st.inbox ?? []).find((e) => e?.address === this.address && (e.kind === "ask" || e.kind === "done")) : null;
-    this.root.dataset.unread = entry?.kind ?? "";
-    this.unreadEl.title = entry?.kind === "ask" ? t("请求权限") : entry ? t("完成了，有新回复") : "";
+    const unread = agent ? unreadOf(st, this.address) : null;
+    this.root.dataset.unread = unread?.kind ?? "";
+    this.unreadEl.title = unread?.title ?? "";
     this.nameEl.textContent = agent ? this.agentName ?? this.address : room?.name ?? shell?.title ?? this.address;
     this.nameEl.title = this.nameEl.textContent;
     this.subEl.textContent = room?.folder ?? "";

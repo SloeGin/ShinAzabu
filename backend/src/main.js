@@ -4,12 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { CoreClient, findHc } from "./core/client.js";
-import { CoreLines } from "./core/lines.js";
-import { World } from "./model/world.js";
-import { AttachStream } from "./core/attach.js";
+import { agentsIn, World } from "./model/world.js";
+import { HerdrTerminals } from "./sources/herdr/terminals.js";
+import { ScreenAgents } from "./services/screen-agents.js";
 import { TermSessions } from "./services/term.js";
 import { WeatherService, weatherConfig } from "./services/weather.js";
+import { UsageService } from "./services/usage.js";
 import { Posts } from "./services/posts.js";
 import { Machines } from "./services/machines.js";
 import { Files } from "./services/files.js";
@@ -20,17 +20,16 @@ import { Leftovers } from "./services/leftover.js";
 import { Forwards } from "./services/forward.js";
 import { openablePath } from "./services/openpath.js";
 import { notifier } from "./platform/notify.js";
+import { replaceFile } from "./platform/replace-file.js";
 import { Mods } from "./mods/manager.js";
+import { Secretary } from "./secretary/index.js";
 import { SHUTDOWN_KILL_MS } from "./mods/host.js";
 import { createServer } from "./ws/server.js";
 import { t, setLangSource } from "./i18n.js";
 
-const RETRY_MS = Number(process.env.SHINAZABU_RETRY_MS) || 2000;
-// connecting clients get hello/world once the first machine.list, the events snapshot and the local herdr-app doc
-// have landed, or after this cap (remote docs may come later)
+// connecting clients get hello/world once the machines, the first terminals and the local rooms have landed, or after
+// this cap (remote rooms may come later)
 const READY_MS = Number(process.env.SHINAZABU_READY_MS) || 5000;
-const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
-const RECONCILE_MS = Number(process.env.SHINAZABU_RECONCILE_MS) || 10000;
 const log = (...a) => console.error("[shinazabu]", ...a);
 const guard = (name, fn) => { let busy = false; return () => { if (busy) return; busy = true; Promise.resolve().then(fn).catch((e) => log(name, "failed:", e?.message ?? e)).finally(() => { busy = false; }); }; };
 const machineOf = (address) => { const i = String(address).indexOf("/"); return i < 0 ? null : address.slice(0, i); };
@@ -54,7 +53,6 @@ export async function start({
   const configFile = path.join(configDir, "config.json");
   const readConfig = () => { try { return JSON.parse(fs.readFileSync(configFile, "utf8")) ?? {}; } catch { return {}; } };
 
-  const hc = findHc(env);
   const boot = env.SHINAZABU_BOOT || crypto.randomBytes(8).toString("hex");
   const token = crypto.randomBytes(16).toString("hex");
   const config = readConfig();
@@ -63,34 +61,33 @@ export async function start({
   // the notifications. No forward reaping, no stopAll on exit, no notifications or sounds, no live actions.
   const passive = env.SHINAZABU_PASSIVE === "1";
 
-  const world = new World();
-  const events = new CoreClient({ command: hc });
-  const docs = new CoreClient({ command: hc });
-  const local = new CoreClient({ command: hc });
-  const rpc = new CoreLines({ main: local, make: () => new CoreClient({ command: hc }) });   // a silent ssh machine holds back only its own requests
+  const terminals = HerdrTerminals.connect({ env, log });
+  const agents = new ScreenAgents({ terminals });
+  const world = new World({ agents });
 
   let server;
   const toast = (t) => server?.broadcast({ type: "toast", level: t.level ?? "info", title: t.title ?? "", body: t.body ?? "" });
 
-  const conversations = new Conversations({ core: rpc, world });
-  const inbox = new Inbox({ core: rpc, world, conversations });
+  const conversations = new Conversations({ terminals, world });
+  const inbox = new Inbox({ agents, world, conversations });
   // the conversation panel's posts: one per ask / finished turn, the newest Settings → chatHistory (1–20, default 5)
   // per agent, older ones read from the transcript when a panel opens (Hakoniwa's office conversation)
   const posts = new Posts({
     world, log, max: () => config.chatHistory,
     fetchReply: (address, options) => conversations.reply(address, options),
     fetchHistory: (address, n) => conversations.history(address, n),
+    onRecord: (event) => secretary.onRecord(event),
   });
-  const machines = new Machines({ hc });
-  const files = new Files({ hc, world });
-  const actions = new Actions({ core: rpc, world });
-  const leftovers = new Leftovers({ core: rpc, log });   // an agent that exits into its shell keeps a desk as an office terminal
-  const terms = new TermSessions({ world, openStream: () => new AttachStream({ command: hc }), log });
-  const forwards = new Forwards({ core: rpc, world, boot, platform: process.platform, notify: toast, passive });
+  const machines = new Machines({ terminals });
+  const files = new Files({ terminals, world });
+  const actions = new Actions({ terminals, world, checksDir: path.join(configDir, "theme-checks") });
+  const leftovers = new Leftovers({ terminals, agents, log });   // an agent that exits into its shell keeps a desk as an office terminal
+  const terms = new TermSessions({ world, terminals, log });
+  const forwards = new Forwards({ terminals, world, boot, platform: process.platform, notify: toast, passive, log });
   // inside the app (SHINAZABU_HOST=electron) a notification is a stdout line the app shows as its own
   const post = env.SHINAZABU_HOST === "electron" ? (n) => out(JSON.stringify({ notify: n })) : null;
   const notes = notifier({ settings: config, passive, post });
-  const writeConfig = (next) => { fs.mkdirSync(configDir, { recursive: true }); fs.writeFileSync(configFile, JSON.stringify(next, null, 2)); };
+  const writeConfig = (next) => { fs.mkdirSync(configDir, { recursive: true }); replaceFile(configFile, JSON.stringify(next, null, 2)); };
   // real weather (rain / snow / fog at the person's place): no requests in passive mode, with realWeather: false,
   // or with SHINAZABU_NO_NET=1 (tests)
   const weather = new WeatherService({
@@ -98,6 +95,11 @@ export async function start({
     // merge into the live config (not a re-read: a corrupt file would read as {} and lose every setting)
     saveAuto: (entry) => { config.weatherAuto = entry; writeConfig({ ...config }); },
     onChange: (w) => world.setWeather(w),
+  });
+
+  // what is left of the agent subscriptions: their programs are asked on this machine; not in passive mode or tests
+  const usage = new UsageService({
+    exec: (...a) => terminals.exec(...a), onChange: (list) => world.setUsage(list), log, passive: passive || env.SHINAZABU_NO_NET === "1",
   });
 
   // only http(s) urls reach the browser: the open_url op and a mod's openUrl
@@ -116,6 +118,15 @@ export async function start({
     openUrl: openWebUrl,
   });
 
+  const secretary = new Secretary({
+    configDir, terminals, world, conversations, passive, log,
+    getConfig: () => config,
+    // written first: what could not be saved does not count
+    saveConfig: (next) => { writeConfig({ ...config, secretary: next.secretary }); config.secretary = next.secretary; },
+    openPath: (p) => openUrl(p),
+    notify: (n) => notes.notify(n),
+  });
+
   const handlers = {
     // what the person sends is part of the conversation (a prompt post)
     send: async ({ address, text }) => { const r = await actions.send(address, text); if (r?.ok !== false) posts.addPrompt(address, text); return r; },
@@ -124,6 +135,7 @@ export async function start({
     // hire {roomId, app, name?, resume?}: the room is looked up in the world (unknown / offline rooms are rejected)
     hire: (a) => actions.hireRoom(a ?? {}),
     new_room: (a) => actions.newRoom(a),
+    theme_review: (a) => actions.reviewTheme(a),
     term_attach: (a, c) => terms.attach(a, c),
     term_input: (a, c) => terms.input(a, c),
     term_resize: (a, c) => terms.resize(a, c),
@@ -134,30 +146,32 @@ export async function start({
     forward_start: ({ roomId, port }) => forwards.start(roomId, Number(port)),
     forward_stop: ({ address }) => forwards.stop(address),
     open_url: ({ url }) => openWebUrl(url),
-    // a Cmd / Ctrl click on a path in the drawer of `address`: a relative path is its space's folder's; this machine's
-    // files only (a remote agent's paths are on another computer)
+    // a Cmd / Ctrl click on a path in the drawer of `address`: a relative path is its space's folder's (for the secretary,
+    // their own folder); this machine's files only (a remote agent's paths are on another computer)
     open_path: async ({ path: p, address } = {}) => {
-      const w = world.get(), who = [...w.people, ...(w.shells ?? [])].find((x) => x.address === address);
+      const w = world.get(), who = [...agentsIn(w), ...(w.shells ?? [])].find((x) => x.address === address);
       const room = who ? w.rooms.find((r) => r.id === who.room) : null;
       if ((room?.machine ?? machineOf(String(address ?? ""))) != null) throw new Error(t("只能打开本机的文件"));
-      return openUrl(await openablePath(p, { base: room?.folder ?? null }));
+      return openUrl(await openablePath(p, { base: who?.kind === "secretary" ? secretary.home : room?.folder ?? null }));
     },
     list_dirs: (a) => actions.listDirs(a),
     list_sessions: (a) => actions.listSessions(a ?? {}),
     reply: ({ address }) => conversations.reply(address),
     posts: ({ address, check }) => posts.list(address, { check: !!check }),   // check: after the terminal view (see Posts.list)
     close_room: ({ roomId }) => actions.closeRoom({ roomId }),
-    // New floor: ssh-config hosts not added yet, and hc machine add
-    // files dropped on a conversation: local paths as they are, or copied beside a remote terminal (hc put)
+    // New floor: ssh-config hosts not added yet, and adding one
+    // files dropped on a conversation: local paths as they are, or copied beside a remote terminal
     put_files: (a) => files.put(a),
     ssh_hosts: () => machines.sshHosts(world.machines.flatMap((m) => [m.name, m.target])),
-    add_machine: async (a) => { const r = await machines.add(a); refreshMachines(); return r; },
+    add_machine: (a) => machines.add(a),
     mark_seen: ({ address }) => conversations.markSeen(address),
     rename: (a) => actions.rename(a),
     settings_get: () => readConfig(),
     settings_set: (a) => {
       const patch = a && typeof a.settings === "object" && a.settings ? a.settings : a;
       const next = { ...readConfig(), ...patch };
+      // the secretary's ops are the only ones that change its settings: a form can send back an old copy
+      if (config.secretary) next.secretary = config.secretary; else delete next.secretary;
       const wkey = (c) => `${weatherConfig(c, env.SHINAZABU_HOST).realWeather !== false}|${typeof c.weatherCity === "string" ? c.weatherCity.trim() : ""}|${c.language === "zh" ? "zh" : "en"}`;
       const before = wkey(config);
       for (const k of Object.keys(config)) delete config[k];
@@ -177,6 +191,8 @@ export async function start({
     mod_panel_close: ({ id }) => { mods.panelClosed(id); },
     mod_panel_send: ({ id, msg }) => { mods.panelMessage(id, msg); },   // dropped (mod not reading) still resolves
     mod_inbox_pick: ({ id, entryId }) => { mods.inboxPicked(id, entryId); },
+    // the secretary (Settings → Secretary, the Spaces list and the Standup view)
+    ...secretary.ops,
   };
   // passive: only reads (and local view state) go through; mark_seen is a silent no-op so a shot never turns done → idle
   const PASSIVE_OK = new Set(["reply", "posts", "ssh_hosts", "list_dirs", "list_sessions", "settings_get", "set_shown", "dismiss_check"]);
@@ -188,14 +204,14 @@ export async function start({
     return h(args ?? {}, client);
   };
 
-  const ready = { machines: deferred(), snapshot: deferred(), doc: deferred() };
   const readyCap = new Promise((r) => { const t = setTimeout(r, READY_MS); t.unref?.(); });
-  const whenReady = Promise.race([Promise.all([ready.machines.promise, ready.snapshot.promise, ready.doc.promise]), readyCap]);
+  const whenReady = Promise.race([terminals.ready, readyCap]);
 
   server = await createServer({ token, getState: () => world.get(), handle, ready: whenReady, log });
   world.on("change", (state) => {
     server.update(state);
     try { posts.observe(state); } catch (e) { log("posts failed:", e?.message ?? e); }
+    try { secretary.observe(state); } catch (e) { log("secretary failed:", e?.message ?? e); }
     if (passive) return;
     try { notes.observe(state); } catch (e) { log("notify failed:", e?.message ?? e); }
     try { leftovers.observe(state); } catch (e) { log("leftovers failed:", e?.message ?? e); }
@@ -203,97 +219,33 @@ export async function start({
   out(JSON.stringify({ port: server.port, token }));
   weather.start();
   mods.scan().catch((e) => log("mods scan failed:", e?.message ?? e));
+  whenReady.then(() => { if (!stopping) usage.start(); });
+  whenReady.then(() => secretary.start()).catch((e) => log("secretary failed:", e?.message ?? e));
 
-  // ---- docs and machines ----
-  const fetchLocalDoc = guard("local doc", async () => {
-    const d = await rpc.call("doc.get", { name: "herdr-app" });
-    world.setDoc(null, d?.value ?? {}, d?.version ?? 0);
-    ready.doc.resolve();
-  });
-  const polling = new Set();
-  const pollRemote = async (machine) => {
-    if (!machine || polling.has(machine)) return;
-    polling.add(machine);
-    try {
-      const d = await rpc.call("doc.get", { name: "herdr-app", on: machine });
-      world.setDoc(machine, d?.value ?? {}, d?.version ?? 0);
-    } catch { /* offline: keep the last doc */ } finally { polling.delete(machine); }
-  };
-  const remotes = () => world.machines.filter((m) => m.name && m.state === "connected").map((m) => m.name);
-  const refreshMachines = guard("machine.list", async () => {
-    const r = await rpc.call("machine.list", {});
-    world.setMachines(r?.machines ?? []);
-    ready.machines.resolve();
-    await Promise.all(remotes().filter((m) => !(m in world.docs)).map(pollRemote));
-  });
-
-  // ---- core clients ----
-  events.on("snapshot", (list) => { world.applySnapshot(list); ready.snapshot.resolve(); });
-  events.on("event", (e) => {
-    try {
-      world.applyEvent(e);
-      if ((e?.type === "created" || e?.type === "removed") && machineOf(e.terminal)) pollRemote(machineOf(e.terminal));
-    } catch (err) { log("event handling failed:", err?.message ?? err); }
-  });
-  // an agent's status cleared (the shell was in the foreground for a moment, e.g. as a turn ends): the core may report
-  // it again without an event, so read every terminal again shortly after (the world keeps the last status meanwhile)
-  const reread = guard("reread", async () => { const r = await rpc.call("terminal.list", {}); if (Array.isArray(r?.terminals)) world.reconcile(r.terminals); });
-  let rereadTimers = [];
-  world.on("status-cleared", () => {
-    if (rereadTimers.length) return;
-    rereadTimers = [1200, 3000].map((ms) => { const x = setTimeout(() => { reread(); rereadTimers = rereadTimers.filter((y) => y !== x); }, ms); x.unref?.(); return x; });
-  });
-  let resyncing = false;
-  events.on("missed", async () => {
-    if (resyncing) return;
-    resyncing = true;
-    try { events.stop(); await attempt("events resync", events, () => events.subscribe({})); } finally { resyncing = false; }
-  });
-  docs.on("event", (e) => { if (e?.type === "doc" && (e.data?.name ?? "herdr-app") === "herdr-app") fetchLocalDoc(); });
-  docs.on("snapshot", () => fetchLocalDoc());
-  for (const [n, c] of [["events", events], ["docs", docs], ["rpc", local]]) {
-    c.on("down", () => log(`${n} connection down`));
-    c.on("up", () => log(`${n} connection up`));
-  }
-
-  let stopping = false;
-  const attempt = async (name, client, after) => {
-    while (!stopping) {
-      try { await client.start(); if (after) await after(); return; } catch (e) {
-        log(`${name}: core not reachable (${e?.message ?? e}); retrying`);
-        client.stop();
-        await new Promise((r) => setTimeout(r, RETRY_MS));
-      }
-    }
-  };
-  const connectAll = async () => {
-    await attempt("rpc", local, async () => { await refreshMachines(); });
-    await Promise.all([
-      attempt("events", events, () => events.subscribe({})),
-      attempt("docs", docs, () => docs.subscribe({ docs: ["herdr-app"] })),
-    ]);
-  };
-  connectAll();
+  terminals.on("machines", (list) => world.setMachines(list));
+  terminals.on("rooms", (machine, records, version) => world.setRooms(machine, records, version));
+  terminals.on("terminals", (list) => world.setTerminals(list));
+  terminals.on("terminal", (address, terminal) => world.setTerminal(address, terminal));
+  terminals.start();
 
   // ---- ticks (never block request handling) ----
   const timers = [
     setInterval(guard("conversations", () => conversations.tick()), 3000),
     setInterval(guard("inbox", () => inbox.tick()), 500),
     setInterval(guard("forwards", () => forwards.tick()), 5000),
-    setInterval(refreshMachines, 15000),
-    // re-read every terminal: corrects anything the event stream did not carry (a foreground's folder) or lost
-    setInterval(guard("reconcile", async () => { const r = await rpc.call("terminal.list", {}); if (Array.isArray(r?.terminals) && world.reconcile(r.terminals)) log("reconcile: terminals corrected"); }), RECONCILE_MS),
-    setInterval(() => remotes().forEach(pollRemote), 5000),
   ];
   for (const t of timers) t.unref?.();
 
   // ---- lifecycle ----
+  let stopping = false;
   const shutdown = async () => {
     if (stopping) return;
     stopping = true;
     for (const t of timers) clearInterval(t);
     weather.stop();
+    usage.stop();
     posts.stop();
+    try { secretary.stop(); } catch (e) { log("secretary stop failed:", e?.message ?? e); }
     leftovers.stop();
     const killer = setTimeout(() => exit(0), SHUTDOWN_KILL_MS + 300);   // after the mods' SIGKILL (mods/host.js)
     await Promise.all([
@@ -301,7 +253,7 @@ export async function start({
       mods.stopAll().catch((e) => log("mods stopAll failed:", e?.message ?? e)),   // SIGKILL at SHUTDOWN_KILL_MS
     ]);
     clearTimeout(killer);
-    rpc.stop();
+    terminals.stop();
     exit(0);
   };
   stdin.on("end", shutdown);

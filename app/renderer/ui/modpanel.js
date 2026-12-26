@@ -144,6 +144,7 @@ export class ModPanel {
       this.root.hidden = false;
       const f = this.iframe = mk("iframe", "mod-frame");
       f.setAttribute("sandbox", "allow-scripts");
+      f.setAttribute("allow", "focus-without-user-activation *");   // it may move the cursor among its fields; an imported theme's frame may not (main.js)
       f.setAttribute("src", src);
       f.title = mod.name ?? id;
       f.addEventListener("load", () => { if (this.iframe !== f) return; this.loaded = true; this._postOpen(); if (this.seen) this._post({ type: "shinazabu-visible", visible: true }); });

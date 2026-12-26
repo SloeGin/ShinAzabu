@@ -6,8 +6,8 @@ import { readFile } from "node:fs/promises";
 import {
   plan, layoutKey, machineList, floorWorld, assignSeats, lanesFor, place, hash32, zoneColor, seatColor,
   FLOOR_STEPS, FLOOR_CAP, POD, ZONE_PALETTE, podLen, SIGN_YAW, planInputsKey, RETIRE, terminalMembers,
-} from "../renderer/layout.js";
-import { planFloor, MIN_FLOOR, FLOOR } from "../renderer/scene/floorplan.js";
+} from "./with-azabu.js";
+import { planFloor, MIN_FLOOR, FLOOR } from "../renderer/themes/azabu/floorplan.js";
 import { LightRegistry, Fader } from "../renderer/scene/style.js";
 
 // ---------------------------------------------------------------- fixtures
@@ -337,7 +337,7 @@ function stubDocument() {
 test("buildZones: no point lights, one lamp per desk + one per zone; dispose frees everything; rebuild; seat anchors", async () => {
   const T = await loadThree();
   stubDocument();
-  const { buildZones, isZoneShared, SEAT_Y, screenFor, screens } = await import("../renderer/scene/zones.js");
+  const { buildZones, isZoneShared, SEAT_Y, screenFor, screens } = await import("../renderer/themes/azabu/zones.js");
   const { isSharedMaterial, isSharedTexture } = await import("../renderer/scene/style.js");
   const scene = new T.Scene(), lights = new LightRegistry({ random: () => 0.5 });
   const ctx = { scene, lights, fader: new Fader() };
@@ -415,8 +415,8 @@ test("buildZones: no point lights, one lamp per desk + one per zone; dispose fre
 test("buildZones + floor together: the zones never touch the frozen floor group; point budget unchanged", async () => {
   const T = await loadThree();
   stubDocument();
-  const { buildFloor } = await import("../renderer/scene/floor.js");
-  const { buildZones } = await import("../renderer/scene/zones.js");
+  const { buildFloor } = await import("../renderer/themes/azabu/floor.js");
+  const { buildZones } = await import("../renderer/themes/azabu/zones.js");
   const scene = new T.Scene(), lights = new LightRegistry(), fader = new Fader();
   const ctx = { scene, lights, fader, weather: { name: "night", roofs: [] }, now: () => new Date(2026, 11, 4, 21, 30) };
   const p = plan(rooms(14), people(Array(14).fill(2)));
@@ -525,7 +525,7 @@ test("Floors: a state-only patch replans nothing; layout inputs replan only that
 test("zones per zone: online flip and unchanged states rebuild nothing; one changed zone is rebuilt alone, leak-free", async () => {
   const T = await loadThree();
   stubDocument();
-  const { buildZones, zoneKey, isZoneShared } = await import("../renderer/scene/zones.js");
+  const { buildZones, zoneKey, isZoneShared } = await import("../renderer/themes/azabu/zones.js");
   const { isSharedMaterial, isSharedTexture } = await import("../renderer/scene/style.js");
   const scene = new T.Scene(), lights = new LightRegistry({ random: () => 0.5 });
   const ctx = { scene, lights };
@@ -638,7 +638,7 @@ test("plan: a terminal gets a desk in its room like an agent", () => {
 test("a terminal's desk has no chair and a working screen", async () => {
   const T = await loadThree();
   stubDocument();
-  const { buildZones, screens } = await import("../renderer/scene/zones.js");
+  const { buildZones, screens } = await import("../renderer/themes/azabu/zones.js");
   const scene = new T.Scene(), lights = new LightRegistry({ random: () => 0.5 });
   const ag = people([1], { states: ["idle"] });
   const term = terminalMembers([{ address: "ts1", room: "r0", tab: "tb", title: "zsh", embedded: true }]);
@@ -708,7 +708,7 @@ test("desks shrink when the people at the front leave: the ones at the back move
 test("zones outline: a sign's and a computer's world corners frame the real meshes", async () => {
   const T = await loadThree();
   stubDocument();
-  const { buildZones } = await import("../renderer/scene/zones.js");
+  const { buildZones } = await import("../renderer/themes/azabu/zones.js");
   const scene = new T.Scene(), lights = new LightRegistry({ random: () => 0.5 });
   const ps = people([2], { states: ["working"] }), p = plan(rooms(1), ps);
   const z = buildZones({ scene, lights, fader: new Fader() }, p, { detail: 3 });
@@ -731,4 +731,12 @@ test("zones outline: a sign's and a computer's world corners frame the real mesh
   assert.equal(z.outline({ sign: "nope" }), null);
   assert.equal(z.outline({ computer: "nobody" }), null);
   z.dispose();
+});
+
+test("--floor wide and shallow: a space too long for it is still shown, on a floor that holds it", () => {
+  for (const n of [10, 24, 40]) {
+    const ps = Array.from({ length: n }, (_, i) => ({ address: `a${i}`, room: "r1", parent: null }));
+    const p = plan([{ id: "r1", name: "one", machine: null }], ps, null, { minFloor: { w: 44, d: 20 } });
+    assert.ok(p.zones.r1, `${n} people`); assert.equal(Object.keys(p.seats).length, n);
+  }
 });

@@ -1,85 +1,19 @@
-// Prompt v4 §4 weather presets (verbatim table) + local-time selection + override parsing,
-// and the runtime that applies a preset to a scene (sky, fog, the three ambient lights, shadows, particles).
-// Pure data and selection functions are THREE-free so node --test can import them.
+// The runtime that applies a light preset to a scene (sky, fog, the three ambient lights, shadows, particles), real weather
+// as an overlay on a preset, and override parsing. The presets and which one is on come from the theme's look.
+// Pure functions are THREE-free so node --test can import them.
 
 import { deriveView, DEFAULT_BOUNDS } from "./bounds.js";
 const R = () => globalThis.THREE;
 
-/** §4 table. Values are final ("the values in the table are final"). */
-export const PRESETS = Object.freeze({
-  rainNight: {
-    key: "rain", sky: ["#1b2448", "#0f1531", "#05070e"], skyMid: 0.5,
-    fog: { color: 0x0e1430, density: 0.0075 },
-    ambient: { color: 0x3a4677, intensity: 0.62 },
-    hemi: { sky: 0x6f82d6, ground: 0x1c1a33, intensity: 0.38 },
-    dir: { color: 0x9fb0ff, intensity: 0.45, position: [-6, 18, 12], shadow: false },
-    artificial: { indoor: "warm", outdoor: "coolWhite", note: "indoor warm light + cool-white street lamps" },
-    ground: "wet", particles: "rain", farEvent: null,
-  },
-  snowNight: {
-    key: "snow", sky: ["#1b2448", "#0f1531", "#05070e"], skyMid: 0.5,
-    fog: { color: 0x0e1430, density: 0.0075 },
-    ambient: { color: 0x3a4677, intensity: 0.62 },
-    hemi: { sky: 0x6f82d6, ground: 0x1c1a33, intensity: 0.38 },
-    dir: { color: 0x9fb0ff, intensity: 0.45, position: [-6, 18, 12], shadow: false },
-    artificial: { indoor: "warm", outdoor: "warm", sodium: 0xffb066, incandescent: 0xffd9a0, hearth: 0xff8a3a, note: "all warm" },
-    ground: "meltOnly", particles: "snow", farEvent: null,
-  },
-  day: {
-    key: "day", sky: ["#5b95cf", "#9fc3e3", "#d9cfbf"], skyMid: 0.5,
-    fog: { color: 0xa9c4dc, density: 0.0045 },
-    ambient: { color: 0xb8c4e2, intensity: 0.32 },
-    hemi: { sky: 0xbcd2f4, ground: 0x7a6c5e, intensity: 0.2 },
-    dir: { color: 0xffeccc, intensity: 0.5, position: [-13, 17, 9], shadow: true },
-    artificial: { indoor: "warm", outdoor: "off", note: "indoor warm light, outdoor lights off" },
-    ground: null, particles: "dust", farEvent: null,
-  },
-  dusk: {
-    key: "dusk", sky: ["#2b2c63", "#9b5277", "#eda05d"], skyMid: 0.55,
-    fog: { color: 0x8a5a76, density: 0.0075 },
-    ambient: { color: 0x4c4a7e, intensity: 0.5 },
-    hemi: { sky: 0x8f86c9, ground: 0x2a2034, intensity: 0.35 },
-    dir: { color: 0xffb36b, intensity: 0.8, position: [-15, 10, 13], shadow: true },
-    artificial: { indoor: "warm", outdoor: "lantern", lantern: 0xffb46a, note: "indoor warm light + lanterns, stone lanterns, votive lamps; no cool-white street lamps" },
-    ground: null, particles: "dust", farEvent: null,
-  },
-  mist: {
-    key: "mist", sky: ["#4d6190", "#8d98ba", "#c4aea6"], skyMid: 0.5,
-    fog: { color: 0x9ea7c2, density: 0.0075, levels: { light: 0.0075, medium: 0.0135, heavy: 0.018 } },
-    ambient: { color: 0x7f8bb5, intensity: 0.55 },
-    hemi: { sky: 0xa8b8e8, ground: 0x3b3a52, intensity: 0.42 },
-    dir: { color: 0xc9d4ff, intensity: 0.5, position: [-6, 18, 12], shadow: false },
-    artificial: { indoor: "warm", outdoor: "lantern", note: "indoor warm light + lanterns, andon lamps, hearth fire; no cool-white street lamps" },
-    ground: "dew", particles: "mist", farEvent: null,
-  },
-  night: {
-    key: "night", sky: ["#1b2448", "#0f1531", "#05070e"], skyMid: 0.5,
-    fog: { color: 0x0e1430, density: 0.0075 },
-    ambient: { color: 0x3a4677, intensity: 0.62 },
-    hemi: { sky: 0x6f82d6, ground: 0x1c1a33, intensity: 0.38 },
-    dir: { color: 0x9fb0ff, intensity: 0.45, position: [-6, 18, 12], shadow: false },
-    artificial: { indoor: "warm", outdoor: "festival", bulb: 0xffd7a6, string: 0xffc890, stone: 0xffc98a, big: 0xffc890, note: "stall bulbs, lantern strings, stone lanterns; no cool-white street lamps" },
-    ground: "waterOnly", particles: "fireflies", farEvent: "fireworks",
-  },
-});
-export const PRESET_NAMES = Object.freeze(Object.keys(PRESETS));
 /** §4 shadow settings (day, dusk). */
 export const SHADOW = Object.freeze({ mapSize: 2048, extent: 15, near: 1, far: 60, bias: -0.0006, normalBias: 0.03 });
 
-const ALIASES = {
-  rain: "rainNight", rainy: "rainNight", "rain-night": "rainNight",
-  snow: "snowNight", snowy: "snowNight", "snow-night": "snowNight",
-  day: "day", sunny: "day", afternoon: "day",
-  dusk: "dusk", evening: "dusk", sunset: "dusk",
-  mist: "mist", dawn: "mist", morning: "mist",
-  night: "night", "summer-night": "night", clear: "night",
-};
-/** Preset name from a preset key or an ASCII alias; null when unknown. */
-export function normalizePreset(name) {
+/** Preset name from a preset key or an ASCII alias of the look; null when unknown. */
+export function presetName(look, name) {
   if (typeof name !== "string") return null;
   const s = name.trim();
-  if (PRESETS[s]) return s;
-  return ALIASES[s.toLowerCase()] ?? null;
+  if (Object.hasOwn(look.presets, s)) return s;
+  return look.aliases[s.toLowerCase()] ?? null;
 }
 /** "HH:MM" → minutes after midnight, or null. */
 export function parseTime(s) {
@@ -90,50 +24,15 @@ export function parseTime(s) {
   if (h > 23 || mi > 59) return null;
   return h * 60 + mi;
 }
-/**
- * Pick by local time: mist 6–9, day 9–17, dusk 17–19, night 19–6.
- * Night is snowNight when flags.snow, rainNight when flags.rain, else night (original design: rain only replaces the night preset).
- * override.weather wins outright; override.time replaces the clock.
- */
-export function pickPreset({ minutes, flags = {}, override = {} } = {}) {
-  const forced = normalizePreset(override.weather);
-  if (forced) return forced;
-  const ot = parseTime(override.time);
-  const m = ot ?? minutes;
-  const h = m / 60;
-  if (h >= 6 && h < 9) return "mist";
-  if (h >= 9 && h < 17) return "day";
-  if (h >= 17 && h < 19) return "dusk";
-  if (flags.snow) return "snowNight";
-  if (flags.rain) return "rainNight";
-  return "night";
-}
 export const minutesOf = (d) => d.getHours() * 60 + d.getMinutes();
 
 // ---------------------------------------------------------------- real weather (backend state.weather)
 // Deviation: rain/snow only replace the night presets → rain and snow in day, morning and dusk = that period's preset + an overlay (sky and fog color mixed 40% toward the mist fog color,
 // directional light ×0.6 with no shadows, particles swapped for rain/snow); fog = mist's light/medium/heavy fog density + mist particles + sky mixed 30/60/85% toward the fog color. Reason: real weather (2026-12-04, the person's request).
 export const OVERCAST = Object.freeze({ grey: 0x9ea7c2, mix: 0.4, sun: 0.6 });
-export const FOG_LEVELS = PRESETS.mist.fog.levels;
+export const FOG_LEVELS = Object.freeze({ light: 0.0075, medium: 0.0135, heavy: 0.018 });
 /** Fog: the sky fades toward the fog colour too, or fogged-out towers leave blue gaps against it. */
 export const FOG_SKY_MIX = Object.freeze({ light: 0.3, medium: 0.6, heavy: 0.85 });
-const NIGHT = "night";
-
-/**
- * Time-of-day preset + real weather → { name, overlay }. overlay = { precip: "rain"|"snow"|null, fog: "light"|"medium"|"heavy"|null } | null.
- * --weather wins outright (no overlay); --time only replaces the clock. Night rain/snow use the rainNight/snowNight presets as they are.
- */
-export function composeWeather({ minutes, real = null, override = {} } = {}) {
-  const forced = normalizePreset(override.weather);
-  if (forced) return { name: forced, overlay: null };
-  let name = pickPreset({ minutes, override });
-  if (!real || typeof real !== "object") return { name, overlay: null };
-  let precip = real.kind === "rain" || real.kind === "snow" ? real.kind : null;
-  const fog = FOG_LEVELS[real.fog] ? real.fog : real.kind === "fog" ? "light" : null;
-  if (name === NIGHT && precip) { name = precip === "rain" ? "rainNight" : "snowNight"; precip = null; }
-  return { name, overlay: precip || fog ? { precip, fog } : null };
-}
-
 const mixHex = (a, b, t) => {
   const ch = (x, k) => (x >> k) & 255;
   const m = (k) => Math.round(ch(a, k) + (ch(b, k) - ch(a, k)) * t);
@@ -142,7 +41,7 @@ const mixHex = (a, b, t) => {
 const css = (n) => "#" + n.toString(16).padStart(6, "0");
 const num = (c) => parseInt(String(c).replace("#", ""), 16);
 
-/** A preset with the real-weather overlay applied (a new object; PRESETS stay frozen and untouched). */
+/** A preset with the real-weather overlay applied (a new object; the presets stay untouched). */
 export function overlayPreset(p, overlay) {
   if (!overlay) return p;
   const q = { ...p, fog: { ...p.fog }, dir: { ...p.dir } };
@@ -185,8 +84,9 @@ function skyTexture(p) {
  * (same direction), particle areas = the floor. At 20×20 every value is the table value.
  */
 export class Weather {
-  constructor({ scene, renderer, fogLevel = "light", onSkyMid } = {}) {
+  constructor({ scene, renderer, presets, fogLevel = "light", onSkyMid } = {}) {
     const T = R();
+    this.presets = presets;
     this.scene = scene; this.renderer = renderer; this.fogLevel = fogLevel; this.onSkyMid = onSkyMid;
     this.ambient = new T.AmbientLight(0xffffff, 0);
     this.hemi = new T.HemisphereLight(0xffffff, 0x000000, 0);
@@ -205,8 +105,8 @@ export class Weather {
     this.view = null;
     this.setFloorBounds(DEFAULT_BOUNDS);
   }
-  setFloorBounds(b) {
-    this.view = deriveView(b);
+  setFloorBounds(b, scale = null) {
+    this.view = deriveView(b, scale);
     const v = this.view, sc = this.dir.shadow.camera, e = v.shadow.extent;
     sc.left = -e; sc.right = e; sc.top = e; sc.bottom = -e;
     sc.near = v.shadow.near; sc.far = v.shadow.far; sc.updateProjectionMatrix();
@@ -218,7 +118,7 @@ export class Weather {
   }
   /** Preset by name, optionally with the real-weather overlay (composeWeather). Same name + overlay → no-op. */
   apply(name, overlay = null) {
-    const base = PRESETS[name];
+    const base = Object.hasOwn(this.presets, name) ? this.presets[name] : null;
     if (!base) throw new Error(`unknown weather preset ${name}`);
     const key = name + JSON.stringify(overlay ?? null);
     if (this.key === key) return;

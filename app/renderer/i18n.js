@@ -19,6 +19,9 @@ export function fill(text, vars) {
   return vars ? text.replace(/\{(\w+)\}/g, (m, k) => (k in vars && vars[k] != null ? String(vars[k]) : m)) : text;
 }
 
+/** A theme's { zh, en } text in the current language. */
+export const said = (text) => (current === "zh" ? text.zh : text.en);
+
 export function t(zh, vars) {
   const text = current === "zh" ? zh : Object.hasOwn(EN, zh) ? EN[zh] : zh;
   return fill(text, vars);

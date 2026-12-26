@@ -1,3 +1,4 @@
+// @ts-check
 // Recent sessions an agent had in a folder, so New space / Hire can resume one. The files live on the agent's machine:
 // one sh script per app runs there (machine.exec, local or ssh) and prints raw lines; parseSessions turns them into
 // { id, title, time }. Sessions another live agent has open are left out (Claude: exact; Codex / Antigravity / Kiro:
@@ -92,7 +93,8 @@ const etimeSec = (s) => {
 
 /** Split the script output into header lines (@now / @busy / @proc) and @@ blocks. */
 function blocks(stdout) {
-  const head = { now: 0, busy: new Set(), procs: [] }, out = [];
+  const head = { now: 0, busy: new Set(), procs: /** @type {number[]} */ ([]) }, out = [];
+  /** @type {{ name: string, lines: string[] } | null} */
   let cur = null;
   for (const line of String(stdout ?? "").split("\n")) {
     if (line.startsWith("@@")) { cur = { name: line.slice(2), lines: [] }; out.push(cur); continue; }
@@ -187,7 +189,7 @@ export function parseSessions(app, folder, stdout) {
 }
 
 /** exec(machine, argv) → Promise<stdout>. Never rejects: anything wrong is just no sessions. */
-export async function listSessions({ machine = null, folder, app } = {}, exec) {
+export async function listSessions(/** @type {any} */ { machine = null, folder, app } = {}, exec) {
   const script = sessionScript(app);
   if (!script || typeof folder !== "string" || !folder.startsWith("/")) return { sessions: [] };
   try {

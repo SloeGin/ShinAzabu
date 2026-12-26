@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { diff } from "../src/ws/diff.js";
-import { roomsFrom } from "../src/model/rooms.js";
+import { roomsFromRaw as roomsFrom } from "./over-herdr.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fx = (n) => JSON.parse(fs.readFileSync(path.join(here, "fixtures", n), "utf8"));
@@ -13,7 +13,7 @@ fs.mkdirSync(out, { recursive: true });
 const write = (n, v) => fs.writeFileSync(path.join(out, n), JSON.stringify(v, null, 2) + "\n");
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
-const s = roomsFrom({ docs: { "": fx("doc-local.json").value, vps: fx("doc-remote.json").value }, terminals: fx("core-snapshot.json"), machines: fx("machines.json").machines });
+const { secretary: _own, ...s } = roomsFrom({ docs: { "": fx("doc-local.json").value, vps: fx("doc-remote.json").value }, terminals: fx("core-snapshot.json"), machines: fx("machines.json").machines });
 const world = { ...s, machines: fx("machines.json").machines, inbox: [], forwards: {}, docVersions: {} };
 const empty = { rooms: [], people: [], shells: [], machines: [], inbox: [], forwards: {}, docVersions: {} };
 

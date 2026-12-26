@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { feedEvent, feedRaw, newWorld, overHerdr } from "./over-herdr.js";
 import { readFileSync } from "node:fs";
-import { World } from "../src/model/world.js";
+import { ScreenAgents } from "../src/services/screen-agents.js";
 import { Inbox } from "../src/services/inbox.js";
 import { ANSWERED_SHOW_MS } from "../src/screen/approve.js";
 
@@ -9,11 +10,11 @@ const fx = (n) => readFileSync(new URL(`./fixtures/${n}`, import.meta.url), "utf
 const ASK = fx("ask-bash.txt"), FLAT = fx("ask-bash-flat.txt"), BOXED = fx("ask-boxed-unreadable.txt");
 const T = (address, state, extra = {}) => ({ address, status: { app: "claude-code", state }, state: "live", turn: 5, labels: {}, status_ms: 1000, ...extra });
 const mk = (list, screens) => {
-  const world = new World(); world.applySnapshot(list);
+  const world = newWorld(); feedRaw(world, list);
   const calls = []; const clock = { t: 100000 };
   const core = { calls, async call(method, params) { calls.push({ method, params }); if (method === "terminal.read") return { text: typeof screens.cur === "function" ? screens.cur() : screens.cur }; if (method === "terminal.keys") return {}; if (method === "terminal.label") return {}; throw new Error("no " + method); } };
-  const conversations = { async markSeen(a) { await core.call("terminal.label", { terminal: a, labels: { "herdr.seen": "5" } }); world.applyEvent({ type: "labels", terminal: a, data: { labels: { "herdr.seen": "5" } } }); } };
-  const inbox = new Inbox({ core, world, conversations, now: () => clock.t });
+  const conversations = { async markSeen(a) { await core.call("terminal.label", { terminal: a, labels: { "herdr.seen": "5" } }); feedEvent(world, { type: "labels", terminal: a, data: { labels: { "herdr.seen": "5" } } }); } };
+  const inbox = new Inbox({ agents: new ScreenAgents({ terminals: overHerdr(core) }), world, conversations, now: () => clock.t });
   return { world, core, calls, clock, inbox, conversations, keys: () => calls.filter((c) => c.method === "terminal.keys") };
 };
 
@@ -72,7 +73,7 @@ test("same screen asked again after an answer shows a new entry once the answere
 test("a re-ask with a new since shows at once", async () => {
   const m = mk([T("t1", "blocked")], { cur: ASK });
   await m.inbox.tick(); await m.inbox.answer("t1", "yes", m.world.inbox[0].askId);
-  m.world.applyEvent({ type: "status", terminal: "t1", data: { status_ms: 2000 } });
+  feedEvent(m.world, { type: "status", terminal: "t1", data: { status_ms: 2000 } });
   await m.inbox.tick();
   assert.equal(m.world.inbox.length, 1); assert.equal(m.world.inbox[0].since, 2000);
 });
@@ -167,4 +168,34 @@ test("Codex wrapped command heading and options keep the reason and exclude earl
   const m = mk([codexBlocked()], s);
   await m.inbox.tick();
   assert.equal(m.world.inbox[0].question, dialog);
+});
+
+const SEC = (state) => T("s1", state, { labels: { "shinazabu.secretary": "k1" } });
+
+test("secretary: its ask is an inbox entry that answer() accepts", async () => {
+  const m = mk([SEC("blocked")], { cur: ASK });
+  m.world.setSecretaryKey("k1");
+  await m.inbox.tick();
+  const [e] = m.world.inbox;
+  assert.deepEqual([e.address, e.kind, e.readable], ["s1", "ask", true]);
+  assert.deepEqual(await m.inbox.answer("s1", "yes", e.askId), { ok: true, key: "1" });
+  assert.deepEqual(m.keys()[0].params, { terminal: "s1", keys: ["1"] });
+  assert.equal(m.world.inbox.length, 0);
+});
+
+test("secretary: a finished turn of its makes no entry", async () => {
+  const m = mk([SEC("done"), T("d1", "done")], { cur: ASK });
+  m.world.setSecretaryKey("k1");
+  await m.inbox.tick();
+  assert.deepEqual(m.world.inbox.map((e) => e.address), ["d1"]);
+});
+
+test("a waiting plan is an ask without buttons, and its screen is never read for options", async () => {
+  const { world, inbox, calls, keys } = mk([T("t1", "done")], { cur: ASK });
+  world.setPlanWaiting("t1", true);
+  await inbox.tick();
+  assert.deepEqual(world.inbox, [{ address: "t1", kind: "ask", plan: true, since: 1000, question: "", askId: null, options: [], readable: false }]);
+  assert.equal(calls.length, 0);
+  assert.equal((await inbox.answer("t1", "yes", "x")).ok, false);
+  assert.equal(keys().length, 0);
 });

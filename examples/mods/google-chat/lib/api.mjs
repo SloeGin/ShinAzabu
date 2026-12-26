@@ -1,6 +1,8 @@
 // A small Google Chat / People API client. fetch and the token source are injected, so nothing here touches the
 // network on its own. Errors carry an HTTP status and Google's status word only: never URLs, names or text.
+import { randomUUID } from "node:crypto";
 
+const UPLOAD = "https://chat.googleapis.com/upload/v1/";
 const CHAT = "https://chat.googleapis.com/v1/";
 const PEOPLE = "https://people.googleapis.com/v1/";
 const PHOTO_MAX = 256 * 1024;
@@ -111,14 +113,14 @@ export class ChatApi {
     this.onUnauthorized = onUnauthorized;
   }
 
-  /** One authorized JSON call. A 401 gets one fresh token and one retry; any other non-2xx throws ApiError. */
-  async call(method, href, body) {
+  /** One authorized call, answered in JSON; type: the body is bytes of that type, not JSON. A 401 gets one fresh token and one retry; any other non-2xx throws ApiError. */
+  async call(method, href, body, type = null) {
     const send = (tok) => {
       const headers = { authorization: `Bearer ${tok}`, accept: "application/json" };
       const init = { method, headers };
       if (body !== undefined) {
-        headers["content-type"] = "application/json";
-        init.body = JSON.stringify(body);
+        headers["content-type"] = type ?? "application/json";
+        init.body = type ? body : JSON.stringify(body);
       }
       return this.fetch(href, init);
     };
@@ -189,12 +191,33 @@ export class ChatApi {
     return list.map((m) => m?.member).filter(Boolean);
   }
 
-  /** Posts a message; with a thread name, replies in that thread (or starts a new one if it is gone). */
-  send(name, text, thread) {
-    const body = thread ? { text, thread: { name: thread } } : { text };
+  /**
+   * Posts a message; with a thread name, replies in that thread (or starts a new one if it is gone).
+   * @param {{ quote?: { name: string, lastUpdateTime: string }, attachments?: object[] }} more  attachments: upload's answers
+   */
+  send(name, text, thread, { quote, attachments } = {}) {
+    const body = {
+      ...(text || !attachments?.length ? { text } : {}),
+      ...(thread ? { thread: { name: thread } } : {}),
+      ...(quote ? { quotedMessageMetadata: { name: messageName(quote.name), lastUpdateTime: quote.lastUpdateTime } } : {}),
+      ...(attachments?.length ? { attachment: attachments } : {}),
+    };
     return this.call("POST", url(CHAT, `${space(name)}/messages`, {
       messageReplyOption: thread ? "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD" : undefined,
     }), body);
+  }
+
+  /** Uploads a file ({ name, mime, bytes }) to a conversation; → what send takes as an attachment. */
+  async upload(name, file) {
+    const boundary = `part-${randomUUID()}`;
+    const body = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ filename: file.name })}\r\n`
+        + `--${boundary}\r\nContent-Type: ${file.mime}\r\n\r\n`),
+      file.bytes,
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+    return this.call("POST", url(UPLOAD, `${space(name)}/attachments:upload`, { uploadType: "multipart" }), body,
+      `multipart/related; boundary=${boundary}`);
   }
 
   /** A person's own reactions to a message ({ name, emoji }), every page. */

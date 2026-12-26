@@ -141,9 +141,11 @@ test("floor tabs count agents only", async () => {
       rooms: [{ id: "a" }], machines: [],
       people: [{ address: "t1", room: "a", state: "working" }],
       shells: [{ address: "ts1", room: "a", tab: "tb", title: "zsh", embedded: true }],
+      secretary: { enabled: true, status: "ready", person: { address: "tsec", room: null, kind: "secretary", state: "blocked" } },
     });
+    assert.ok(made.some((e) => e.className === "dot busy"), "the secretary's question does not colour the floor's tab");
     const count = made.find((e) => e.className === "count");
-    assert.equal(count.textContent, "1 · 1", "1 room · 1 agent (the terminal is not counted)");
+    assert.equal(count.textContent, "1 · 1", "1 room · 1 agent (neither the terminal nor the secretary is counted)");
     const last = office.applied[office.applied.length - 1];
     assert.deepEqual(last.persons.map((x) => [x.address, x.kind ?? "agent"]), [["t1", "agent"], ["ts1", "terminal"]]);
     assert.ok(last.p.seats.ts1, "the terminal is planned a desk");

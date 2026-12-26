@@ -15,7 +15,7 @@ const T = await loadThree();
 const { checkArea, checkGlb, restyle, AreaAnimator, loadArea, disposeArea, MOD_PALETTE, MAX_BYTES, MAX_TRIS, MAX_MESHES, MAX_NODES,
   MAX_DECODED, MAX_VERTICES, MAX_KEYS } = await import("../renderer/scene/modarea.js");
 const { toon, PALETTE, outlineMaterial } = await import("../renderer/scene/style.js");
-const { COLORS } = await import("../renderer/scene/props.js");
+const { COLORS } = await import("../renderer/themes/azabu/props.js");
 
 const AREA = { model: "area.glb", entry: "Printer", glass: false, states: { idle: { clip: "waiting" } }, events: {}, bindings: [] };
 /** A root holding a Printer node and a box mesh spanning x/y/z ranges. */

@@ -86,15 +86,15 @@ test("hire args: the room id (the backend looks it up), app, name when given, re
 });
 
 test("settings: exact settings_set args, form values from config", () => {
-  assert.deepEqual(settingsArgs({ notifications: true, sound: false }).args, { settings: { agentView: "chat", chatHistory: 5, notifications: true, sound: false, realWeather: true, weatherCity: "", language: "en" } });
+  assert.deepEqual(settingsArgs({ notifications: true, sound: false }).args, { settings: { agentView: "chat", chatHistory: 5, notifications: true, sound: false, realWeather: true, weatherCity: "", language: "en", theme: "azabu" } });
   assert.deepEqual(settingsArgs({ realWeather: false, weatherCity: "  上海 " }).args.settings.weatherCity, "上海");
   assert.ok(settingsArgs({ weatherCity: "x".repeat(81) }).error);
   assert.ok(settingsArgs({ weatherCity: "a\nb" }).error);
   assert.equal(settingsArgs({ agentView: "terminal" }).args.settings.agentView, "terminal");
   assert.equal(settingsArgs({ agentView: "x" }).args.settings.agentView, "chat");
   assert.equal("terminalTemplate" in settingsArgs({}).args.settings, false, "the template is gone");
-  assert.deepEqual(formValues({}), { agentView: "chat", chatHistory: 5, notifications: true, sound: true, realWeather: true, weatherCity: "", language: "en" }); // absent = on (notify.js)
-  assert.deepEqual(formValues({ terminalTemplate: "kitty -e sh -c {cmd}", agentView: "terminal", notifications: false, sound: false, realWeather: false, weatherCity: "Toronto" }), { agentView: "terminal", chatHistory: 5, notifications: false, sound: false, realWeather: false, weatherCity: "Toronto", language: "en" });
+  assert.deepEqual(formValues({}), { agentView: "chat", chatHistory: 5, notifications: true, sound: true, realWeather: true, weatherCity: "", language: "en", theme: "azabu" }); // absent = on (notify.js)
+  assert.deepEqual(formValues({ terminalTemplate: "kitty -e sh -c {cmd}", agentView: "terminal", notifications: false, sound: false, realWeather: false, weatherCity: "Toronto" }), { agentView: "terminal", chatHistory: 5, notifications: false, sound: false, realWeather: false, weatherCity: "Toronto", language: "en", theme: "azabu" });
   assert.equal(formValues({ agentView: "bogus" }).agentView, "chat");
   assert.equal(formValues({ chatHistory: 12 }).chatHistory, 12);
   assert.equal(formValues({ chatHistory: 99 }).chatHistory, 20);
@@ -508,14 +508,14 @@ test("settings round-trip: settings_get fills the form, settings_set sends the e
   const opened = form.open();
   assert.equal(form.submitBtn.disabled, true); // until the settings arrive
   await opened;
-  assert.deepEqual(form.values(), { agentView: "chat", chatHistory: 5, notifications: true, sound: false, realWeather: true, weatherCity: "", language: "en" });
+  assert.deepEqual(form.values(), { agentView: "chat", chatHistory: 5, notifications: true, sound: false, realWeather: true, weatherCity: "", language: "en", theme: "azabu" });
   form.viewSeg.buttons.get("terminal").click();
   form.history.value = "12";
   form.notifications.checked = false; form.sound.checked = true;
   form.city.value = " 上海 ";
   await Promise.all([form.submit(), form.submit()]);
-  assert.deepEqual(calls.filter((c) => c[0] === "settings_set"), [["settings_set", { settings: { agentView: "terminal", chatHistory: 12, notifications: false, sound: true, realWeather: true, weatherCity: "上海", language: "en" } }]]);
-  assert.deepEqual(saved, [{ agentView: "terminal", chatHistory: 12, notifications: false, sound: true, realWeather: true, weatherCity: "上海", language: "en" }]);
+  assert.deepEqual(calls.filter((c) => c[0] === "settings_set"), [["settings_set", { settings: { agentView: "terminal", chatHistory: 12, notifications: false, sound: true, realWeather: true, weatherCity: "上海", language: "en", theme: "azabu" } }]]);
+  assert.deepEqual(saved, [{ agentView: "terminal", chatHistory: 12, notifications: false, sound: true, realWeather: true, weatherCity: "上海", language: "en", theme: "azabu" }]);
   assert.equal(form.isOpen, false);
   await form.open();
   assert.deepEqual(form.values(), saved[0]);
@@ -758,6 +758,44 @@ test("settings language: default English, saved with settings_set as language, r
   }
 });
 
+test("settings: the theme is offered when there are two, and a changed one reloads once", async () => {
+  const { SettingsForm } = await import("../renderer/ui/settings.js"), { THEMES } = await import("../renderer/themes/index.js"), { THEME_KEY } = await import("../renderer/theme-choice.js");
+  const store = new Map(), before = globalThis.localStorage; globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  try {
+    const cfg = { language: "zh" }, ship = { ...THEMES.azabu, id: "ship", name: { zh: "飞船", en: "Ship" } }; let reloads = 0;
+    const make = (themes) => new SettingsForm({ host: dom().host, themes, theme: THEMES.azabu, reload: () => { reloads++; }, request: async (op, a) => (op === "settings_get" ? { ...cfg } : Object.assign(cfg, a.settings)) });
+    assert.equal(make({ azabu: THEMES.azabu }).themeSeg, null, "one theme: nothing to choose");
+    const form = make({ azabu: THEMES.azabu, ship }); await form.open();
+    assert.deepEqual([...form.themeSeg.buttons.values()].map((b) => b.querySelector(".theme-name").textContent), ["麻布办公室", "飞船"]); assert.ok([...form.themeSeg.buttons.values()].every((b) => b.classList.contains("theme-row") && b.querySelector("img")), "a card with a picture, as an imported one");
+    assert.ok(form.panes.get("theme").contains(form.themeSeg.el) && !form.panes.get("general").contains(form.themeSeg.el)); assert.equal(make({ azabu: THEMES.azabu }).tabs.has("theme"), false, "nothing to choose, no tab"); assert.equal(form.themeSeg.value, "azabu");
+    await form.submit(); assert.equal(reloads, 0);
+    await form.open(); form.themeSeg.buttons.get("ship").click(); assert.equal(form.themeHelp.hidden, false); await form.submit();
+    assert.equal(cfg.theme, "ship"); assert.equal(store.get(THEME_KEY), "ship"); assert.equal(reloads, 1);
+    cfg.theme = "gone"; await form.open(); assert.equal(form.themeSeg.value, "azabu", "an unknown theme shows what is on screen");
+  } finally { globalThis.localStorage = before; }
+});
+
+test("settings: imported themes are listed with who made them; main is asked before one is saved, and a no changes nothing", async () => {
+  const { SettingsForm } = await import("../renderer/ui/settings.js"), { THEMES } = await import("../renderer/themes/index.js");
+  const store = new Map(), before = globalThis.localStorage; globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  try {
+    const cfg = { language: "zh" }, calls = []; let reloads = 0, answer = "cancel", found = [
+      { id: "bamboo", name: { zh: "竹林列车", en: "Bamboo" }, version: "1.2.0", author: "<b>Someone</b>", preview: "data:image/png;base64,AAAA", state: "ready", reasons: [] },
+      { id: "flaky", name: { zh: "坏的", en: "Flaky" }, version: "0.1.0", author: "x", preview: null, state: "ready", reasons: [], off: "it stopped answering" },
+      { id: "trap", name: { zh: "trap", en: "trap" }, version: "", author: "", preview: null, state: "refused", reasons: ["index.js: imports node:fs"] }];
+    const imports = { list: async () => found, pick: async (id) => { calls.push(id); return answer; }, folder: () => { calls.push("folder"); } };
+    const form = new SettingsForm({ host: dom().host, imports, themes: THEMES, theme: THEMES.azabu, reload: () => { reloads++; }, request: async (op, a) => (op === "settings_get" ? { ...cfg } : Object.assign(cfg, a.settings)) });
+    await form.open(); await form.themeSeg.rescan(); const row = (id) => form.themeSeg.buttons.get(id);
+    assert.deepEqual([...form.themeSeg.buttons.keys()], ["azabu", "ship", "bamboo", "flaky", "trap"]); assert.match(row("bamboo").textContent, /竹林列车.*1\.2\.0.*<b>Someone<\/b>/); assert.equal(row("bamboo").querySelector("b"), null); assert.match(row("bamboo").querySelector("img").src, /^data:image\/png/);
+    assert.match(row("flaky").textContent, /没有反应/); assert.equal(row("flaky").disabled, false); assert.match(row("trap").textContent, /node:fs/); assert.equal(row("trap").disabled, true); row("trap").click(); assert.equal(form.themeSeg.value, "azabu");
+    row("bamboo").click(); assert.equal(form.themeSeg.value, "bamboo"); await form.submit(); assert.deepEqual(calls, ["bamboo"]); assert.equal(cfg.theme, undefined, "nothing saved"); assert.equal(reloads, 0); assert.equal(form.isOpen, true); assert.equal(form.themeSeg.value, "azabu", "the old choice");
+    row("bamboo").click(); answer = { refused: "index.js: imports node:fs" }; await form.submit(); assert.match(form.noteEl.textContent, /node:fs/); assert.equal(cfg.theme, undefined);
+    row("bamboo").click(); answer = "use"; await form.submit(); assert.equal(cfg.theme, "bamboo"); assert.equal(reloads, 1);
+    await form.open(); assert.equal(form.themeSeg.value, "azabu", "what is on screen"); found = []; form.themeSeg.el.querySelector(".theme-rescan").click(); await new Promise((r) => setTimeout(r)); assert.deepEqual([...form.themeSeg.buttons.keys()], ["azabu", "ship"]); form.themeSeg.el.querySelector(".theme-folder").click(); assert.equal(calls.at(-1), "folder");
+    const n = calls.length; row("ship").click(); await form.submit(); assert.equal(cfg.theme, "ship"); assert.equal(calls.length, n, "the office's own needs no question");
+  } finally { globalThis.localStorage = before; }
+});
+
 test("settings: a Shortcuts tab lists the keys with this platform's modifier, and the mouse", async () => {
   const { host } = dom();
   const { SettingsForm, shortcuts } = await import("../renderer/ui/settings.js");
@@ -768,7 +806,7 @@ test("settings: a Shortcuts tab lists the keys with this platform's modifier, an
   for (const k of ["Esc", "Shift+⌘↓", "⌘↑", "⌘↓", "F11", "F1"]) assert.ok(keysOf(mac).includes(k), k);
   assert.ok(mac.mouse.length >= 5 && mac.mouse.every((r) => r.keys && r.what));
   const form = new SettingsForm({ host, request: async () => ({}) });
-  assert.deepEqual([...form.tabs.keys()], ["general", "agent", "keys", "mods"]);
+  assert.deepEqual([...form.tabs.keys()], ["general", "theme", "agent", "secretary", "mods", "keys"]);
   assert.equal(form.tabs.get("agent").textContent, "Agent");
   form.tabs.get("keys").click();
   const pane = form.panes.get("keys");
@@ -801,10 +839,21 @@ async function modsForm({ mods = modFixture(), results = new Map(), handlers = {
   return { form, ref, rec, row };
 }
 
+test("settings: the weather line and the mod places are named by the theme", async () => {
+  const { SettingsForm } = await import("../renderer/ui/settings.js"), { THEMES } = await import("../renderer/themes/index.js"), { setLang } = await import("../renderer/i18n.js");
+  const said = { zh: "流星", en: "Meteors" }, theme = { slotNames: { near: { zh: "植物区", en: "Plants" }, meeting: { zh: "睡眠舱", en: "Pods" } }, weatherHint: said };
+  const hint = (f) => [...f.panes.get("general").querySelectorAll(".dlg-hint")].map((e) => e.textContent), areas = (th) => modRow(modFixture()[0], new Map(), th).areas.options.map((o) => o.label);
+  const { modRow } = await import("../renderer/ui/settings.js");
+  assert.ok(hint(new SettingsForm({ host: dom().host, request: async () => ({}), theme })).includes("流星"));
+  assert.ok(hint(new SettingsForm({ host: dom().host, request: async () => ({}), theme: THEMES.azabu })).includes("窗外的雨、雪、雾跟着所在地此刻的天气；天空和光照仍按本地时间"));
+  assert.deepEqual(areas(theme), ["不放", "植物区", "睡眠舱"]); assert.deepEqual(areas(THEMES.azabu), ["不放", "近处角落", "会议室"]);
+  setLang("en"); try { assert.deepEqual(areas(THEMES.azabu).slice(1), ["Near corner", "Meeting room"]); assert.deepEqual(areas(theme).slice(1), ["Plants", "Pods"]); } finally { setLang("zh"); }
+});
+
 test("settings mods tab: lists mods with status and reason", async () => {
   const results = new Map([["hello-fax", { error: "模型太高" }], ["ticker", { error: "stale" }], ["gone", { error: "gone too" }]]);
   const { form, row } = await modsForm({ results });
-  assert.deepEqual([...form.tabs.keys()], ["general", "agent", "keys", "mods"]);
+  assert.deepEqual([...form.tabs.keys()], ["general", "theme", "agent", "secretary", "mods", "keys"]);
   assert.equal(form.panes.get("mods").hidden, false);
   assert.deepEqual([...form.panes.get("mods").querySelectorAll(".mod-row")].map((r) => r.dataset.id), ["hello-fax", "broken", "ticker"]);
   const fax = row("hello-fax");
@@ -1038,7 +1087,7 @@ test("fake mod timer: adds an entry (idle → state unread, then newMessage each
   w = { ...w, mods: w.mods.map((m) => ({ ...m, entries: [], unread: 0, state: "idle" })) };
   const events = [], posted = [];
   const ops = fakeOps(() => w, () => {}, { setWorld: (x) => { w = x; }, modEvent: (id, e) => events.push([id, e]), modPanel: (id, msg) => posted.push([id, msg]), modEvery: 20 });
-  await new Promise((r) => setTimeout(r, 55));
+  for (let i = 0; i < 100 && w.mods.find((x) => x.id === "hello-fax").entries.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
   ops.stop();
   const fax = w.mods.find((x) => x.id === "hello-fax");
   const n = fax.entries.length;
@@ -1049,4 +1098,10 @@ test("fake mod timer: adds an entry (idle → state unread, then newMessage each
   assert.deepEqual(posted.at(-1), ["hello-fax", { type: "messages", entries: fax.entries }]);
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(w.mods[0].entries.length, n, "stopped");
+});
+
+test("settings: every button that does something looks alike; only Save stands out", async () => {
+  const { SettingsForm } = await import("../renderer/ui/settings.js"); const form = new SettingsForm({ host: dom().host, replay: () => {}, imports: { list: async () => [], pick: async () => "cancel", folder: () => {} }, request: async () => ({}) }); await form.open();
+  const choices = ".dlg-tab, .dlg-seg-btn, .theme-row, .dlg-x, .convo-x", acts = [...form.card.querySelectorAll("button")].filter((b) => !b.matches(choices) && b !== form.submitBtn);
+  assert.ok(acts.length >= 10, String(acts.length)); assert.deepEqual([...new Set(acts.map((b) => [...b.classList].filter((c) => ["btn", "ghost", "primary", "dock-act", "mods-btn"].includes(c)).join(" ")))], ["btn ghost"]); assert.ok(form.submitBtn.classList.contains("primary"));
 });

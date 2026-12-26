@@ -1656,3 +1656,172 @@ test("mute: not offered for direct messages and group chats, nor before the list
     assert.ok(!p.shown(p.$("#mute")), kind);
   }
 });
+
+// ---- quotes, pictures to send ---------------------------------------------------------------------------------------
+
+const TA = `${CONV}/threads/t0`;
+const reply = (i) => msg(i, { user: "users/3", thread: TA, inThread: true });
+async function chatWith(messages, extra = {}) {
+  const p = await setup();
+  p.win.URL.createObjectURL = () => "blob:x";
+  p.win.URL.revokeObjectURL = () => {};
+  p.open({ entryId: CONV });
+  p.fromMod({ type: "status", status: "ok" });
+  p.draw = (list, more = {}) => p.fromMod({ type: "conv", id: CONV, name: "Launch Team", messages: list, hasEarlier: false, canThread: true, ...extra, ...more });
+  p.draw(messages);
+  p.msgEl = (i) => p.$$("#msgs .msg").find((el) => el.dataset.id === `${CONV}/messages/m${i}`);
+  p.drag = (type, on, files) => {
+    const e = new p.win.Event(type, { bubbles: true, cancelable: true });
+    e.dataTransfer = { types: files ? ["Files"] : ["text/plain"], files: files ?? [], dropEffect: "none" };
+    on.dispatchEvent(e);
+    return e;
+  };
+  p.file = (size = 4, name = "cat.png", type = "image/png") => {
+    const f = new p.win.File(["x"], name, { type });
+    Object.defineProperty(f, "size", { value: size });
+    f.arrayBuffer = async () => new Uint8Array(size).fill(65).buffer;
+    return f;
+  };
+  return p;
+}
+const tick = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
+const ofType = (p, type) => p.toMod().filter((m) => m.type === type);
+
+test("threads: Reply in thread is also on a first message that has replies: it opens them and puts the caret in the field", async () => {
+  const p = await chatWith([msg(0), reply(1)]);
+  p.msgEl(0).querySelector(".reply").click();
+  assert.equal(p.win.document.activeElement, p.$(".thread-text"));
+  assert.ok(p.msgEl(1));
+});
+
+test("threads: a reply Google put outside the thread is said under the composer", async () => {
+  const p = await chatWith([msg(0), reply(1)]);
+  p.$(".thread-row").click();
+  p.$(".thread-text").value = "re";
+  p.$(".thread-send").click();
+  p.fromMod({ type: "sent", conv: CONV, thread: TA, ok: true, misplaced: true });
+  assert.match(p.$("#sendNote").textContent, /not in the thread/);
+});
+
+test("quotes: a quoted message stands above the text, escaped, and leads to it, also into a folded thread", async () => {
+  const p = await chatWith([msg(0), reply(1), msg(2, { quote: { id: `${CONV}/messages/m1`, user: "users/3", sender: "", text: "old" } }),
+    msg(3, { quote: { id: `${CONV}/messages/gone`, user: null, sender: "Ken", text: "<b>hi</b>" } })]);
+  const q = p.msgEl(2).querySelector(".quote");
+  assert.match(q.textContent, /Person 1.*hello 1/);
+  const far = p.msgEl(3).querySelector(".quote");
+  assert.match(far.textContent, /Ken.*<b>hi<\/b>/);
+  assert.equal(far.querySelector("b"), null);
+  assert.equal(far.disabled, true, "not loaded: nowhere to go");
+  q.click();
+  assert.ok(p.msgEl(1).classList.contains("flash"));
+});
+
+test("quotes: Quote on a message puts it over the composer; it goes with the text; × and Esc take it away", async () => {
+  const p = await chatWith([msg(0, { updated: "2026-12-20T09:30:00Z" })]);
+  p.msgEl(0).querySelector(".do-quote").click();
+  assert.match(p.$("#composer .adds").textContent, /Person 0.*hello 0/);
+  p.$("#composer .adds .remove").click();
+  assert.equal(p.$("#composer .adds").textContent, "");
+  p.msgEl(0).querySelector(".do-quote").click();
+  p.$("#text").focus();
+  p.office({ type: "shinazabu-key", key: "Escape", seq: 1 });
+  assert.equal(p.$("#composer .adds").textContent, "");
+  p.msgEl(0).querySelector(".do-quote").click();
+  p.$("#send").click();
+  assert.equal(ofType(p, "send").length, 0, "a quote alone is no message");
+  p.$("#text").value = "yes";
+  p.$("#send").click();
+  const quote = { id: `${CONV}/messages/m0`, time: "2026-12-20T09:30:00Z" };
+  assert.deepEqual(ofType(p, "send"), [{ type: "send", conv: CONV, text: "yes", quote }]);
+  assert.equal(p.$("#composer .adds").textContent, "");
+  p.fromMod({ type: "sent", conv: CONV, ok: false, error: "400", text: "yes" });
+  assert.equal(p.$("#text").value, "yes");
+  assert.match(p.$("#composer .adds").textContent, /hello 0/, "given back with the text");
+});
+
+test("quotes: a reply is quoted in its own thread's field; where threads cannot be answered it has no Quote", async () => {
+  const p = await chatWith([msg(0), reply(1)]);
+  p.$(".thread-row").click();
+  p.msgEl(1).querySelector(".do-quote").click();
+  assert.equal(p.$("#composer .adds").textContent, "");
+  assert.match(p.$(".thread-box .adds").textContent, /hello 1/);
+  p.$(".thread-text").value = "ok";
+  p.$(".thread-send").click();
+  assert.deepEqual(ofType(p, "send")[0], { type: "send", conv: CONV, text: "ok", thread: TA, quote: { id: `${CONV}/messages/m1`, time: msg(1).time } });
+  p.draw([msg(0), reply(1)], { canThread: false });
+  assert.equal(p.msgEl(1).querySelector(".do-quote"), null);
+  assert.ok(p.msgEl(0).querySelector(".do-quote"));
+});
+
+test("files: a picture dropped on the chat waits over the composer, goes in parts, then the message", async () => {
+  const p = await chatWith([msg(0)]);
+  assert.equal(p.drag("dragover", p.$("#scroll"), [p.file()]).defaultPrevented, true);
+  assert.ok(p.$("#composer").classList.contains("drop"));
+  p.drag("drop", p.$("#scroll"), [p.file(135000 * 3 + 1)]);
+  assert.ok(!p.$("#composer").classList.contains("drop"));
+  assert.equal(p.$$("#composer .adds img").length, 1);
+  assert.equal(ofType(p, "upload").length, 0, "nothing leaves before Send");
+  p.$("#send").click();
+  await tick();
+  let up = ofType(p, "upload");
+  assert.deepEqual(up.map((m) => [m.part, m.parts, m.name, m.mime]), [0, 1, 2].map((n) => [n, 4, "cat.png", "image/png"]));
+  assert.equal(up[0].data.length, 180000);
+  p.fromMod({ type: "uploaded", id: up[0].id, next: 3 });
+  await tick();
+  p.timers.run(200);
+  await tick();
+  up = ofType(p, "upload");
+  assert.equal(up.length, 4);
+  assert.equal(ofType(p, "send").length, 0);
+  p.fromMod({ type: "uploaded", id: up[0].id, next: 4 });
+  await tick();
+  const [m] = ofType(p, "send");
+  assert.deepEqual(m, { type: "send", conv: CONV, text: "", ref: m.ref, files: [up[0].id] });
+  p.fromMod({ type: "sent", conv: CONV, ref: m.ref, ok: true });
+  assert.equal(p.$("#sendNote").textContent, "");
+});
+
+test("files: a text sent while a picture is on its way is not taken for it; a failure gives the picture back", async () => {
+  const p = await chatWith([msg(0)]);
+  p.drag("drop", p.$("#text"), [p.file()]);
+  p.$("#send").click();
+  await tick();
+  p.$("#text").value = "meanwhile";
+  p.$("#send").click();
+  p.fromMod({ type: "sent", conv: CONV, ok: true });
+  assert.match(p.$("#sendNote").textContent, /Sending/);
+  p.fromMod({ type: "uploaded", id: ofType(p, "upload")[0].id, error: "lost" });
+  await tick();
+  assert.equal(p.$$("#composer .adds img").length, 1);
+  assert.match(p.$("#sendNote").textContent, /lost/);
+  assert.equal(p.$("#text").value, "");
+});
+
+test("files: dropped on an open thread they go to its field; other files and too big ones are refused with a note", async () => {
+  const p = await chatWith([msg(0), reply(1)]);
+  p.$(".thread-row").click();
+  p.drag("drop", p.msgEl(1), [p.file()]);
+  assert.equal(p.$$(".thread-box .adds img").length, 1);
+  assert.equal(p.$$("#composer .adds img").length, 0);
+  p.drag("drop", p.$("#text"), [p.file(4, "a.pdf", "application/pdf")]);
+  assert.match(p.$("#sendNote").textContent, /PNG/);
+  p.drag("drop", p.$("#text"), [p.file(21 * 1024 * 1024)]);
+  assert.match(p.$("#sendNote").textContent, /20 MB/);
+  assert.equal(p.$$("#composer .adds img").length, 0);
+  assert.equal(p.drag("dragover", p.$("#scroll"), null).defaultPrevented, false, "text dragged is the field's own business");
+});
+
+test("files: a pasted picture is attached; a paste with text stays a paste; signed out, nothing is left", async () => {
+  const p = await chatWith([msg(0)]);
+  const paste = (files, text) => {
+    const e = new p.win.Event("paste", { bubbles: true, cancelable: true });
+    e.clipboardData = { files, getData: () => text };
+    p.$("#text").dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  assert.equal(paste([p.file()], "cells"), false);
+  assert.equal(paste([p.file()], ""), true);
+  assert.equal(p.$$("#composer .adds img").length, 1);
+  p.fromMod({ type: "status", status: "signedOut" });
+  assert.equal(p.$$("#composer .adds img").length, 0);
+});

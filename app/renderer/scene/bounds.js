@@ -33,20 +33,23 @@ export function parseFloor(s) {
   return { minX: -w / 2, maxX: w / 2, minZ: -d / 2, maxZ: d / 2 };
 }
 
-export function deriveView(bounds) {
+/** scale: the theme's own (contracts/theme.d.ts Scale); what it leaves out follows the longer side of the floor. */
+export function deriveView(bounds, scale = null) {
   const b = normBounds(bounds);
   const w = b.maxX - b.minX, d = b.maxZ - b.minZ;
   const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
-  const s = Math.max(w, d) / REF_SIZE;
+  const s = (scale?.size ?? Math.max(w, d)) / REF_SIZE;
   const k = REF.clampHalf / (REF_SIZE / 2);
   return {
     bounds: b, s, center: { x: cx, z: cz }, half: { x: w / 2, z: d / 2 },
     clamp: { x: [cx - k * w / 2, cx + k * w / 2], y: [...REF.clampY], z: [cz - k * d / 2, cz + k * d / 2] },
-    minDistance: REF.minDistance * s, maxDistance: REF.maxDistance * s, far: REF.far * s,
-    shadow: { extent: REF.shadowExtent * s, near: REF.shadowNear, far: REF.shadowFar * s },
+    minDistance: scale?.minDistance ?? REF.minDistance * s, maxDistance: scale?.maxDistance ?? REF.maxDistance * s, far: REF.far * s,
+    shadow: { extent: scale?.shadow ?? REF.shadowExtent * s, near: REF.shadowNear, far: REF.shadowFar * s },
     fogScale: 0.5 / s,                    // FogExp2 density ÷ 2s: the city spreads ≈ 2× as far out as the presets were tuned for; ÷ s keeps the same haze over the same fraction of the view
     skyR: REF.skyR * s,
     particles: { x: [b.minX, b.maxX], z: [b.minZ, b.maxZ] },
     mist: { x: [cx - (REF.mistHalf / 10) * w / 2, cx + (REF.mistHalf / 10) * w / 2], z: [cz - (REF.mistHalf / 10) * d / 2, cz + (REF.mistHalf / 10) * d / 2] },
   };
 }
+/** The floor of a plan, as bounds. */
+export const boundsOf = (p) => ({ minX: p.center.x - p.floor.w / 2, maxX: p.center.x + p.floor.w / 2, minZ: p.center.z - p.floor.d / 2, maxZ: p.center.z + p.floor.d / 2 });

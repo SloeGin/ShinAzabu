@@ -6,7 +6,7 @@
    every place this scene departs from it is listed as a numbered deviation (F2-*, F3-*, ...) with its reason.
 
    F2 built the base: renderer/post (core.js), style kit (style.js), weather presets (weather.js),
-   camera (camera.js), floor-bounds scaling (bounds.js). F3 built the office floor (floor.js + floorplan.js,
+   camera (camera.js), floor-bounds scaling (bounds.js). F3 built the office floor (now themes/azabu/floor.js + floorplan.js,
    props.js, plants.js, skyline.js; its own §2 header with placement table, light budget, motion list and
    self-check is at the top of floor.js). F4 adds the desk-pod zones (zones.js from the pure layout.js plan; floors.js picks the machine), F5 the paper-sticker people
    (people.js; pure parts in characters.js and walk.js; its own header with deviations F5-* is at the top of people.js).
@@ -43,28 +43,58 @@
 
 import { createCore } from "./core.js";
 import { createCamera } from "./camera.js";
-import { buildFloor } from "./floor.js";
-import { buildZones } from "./zones.js";
 import { createPeople, makeBodies, atlasLoader } from "./people.js";
 import CHARACTERS from "../assets/characters/index.js";
-import { DEFAULT_BOUNDS, normBounds, parseFloor } from "./bounds.js";
-import { Weather, composeWeather, minutesOf, normalizePreset, parseTime } from "./weather.js";
-import { MIN_FLOOR, DAYLIGHT_SCALE } from "./floorplan.js";
+import { parseFloor, boundsOf } from "./bounds.js";
+import { plan } from "../layout.js";
+import { Weather, minutesOf, presetName, parseTime } from "./weather.js";
+import { THEMES, DEFAULT_THEME } from "../themes/index.js";
 import { Fader, LightRegistry } from "./style.js";
+import { usageFeed } from "./usage.js";
 import { createModPlots, nearestThing } from "./modplots.js";
 
+/**
+ * The weather where the person is (backend state.weather). set(w): tells the shell that stands and the light, once per change;
+ * built(shell): a new shell hears what it is now. A shell without setWeather leaves it to the look's overlay.
+ */
+export function realWeather({ shell, changed }) {
+  let now = null;
+  return {
+    get now() { return now; },
+    built(s) { s?.setWeather?.(now); },
+    set(w) {
+      const next = w && typeof w === "object" ? { kind: w.kind ?? null, fog: w.fog ?? null } : null;
+      if (JSON.stringify(next) === JSON.stringify(now)) return;
+      now = next; shell()?.setWeather?.(now); changed();
+    },
+  };
+}
+
+/** A theme's shell, standing: rain and snow know where they may fall, and it knows the weather. */
+export function standShell(theme, ctx, plan, { real, weather, usage = null }) {
+  const shell = theme.buildShell(ctx, plan, { detail: DETAIL });
+  weather.setOutdoor(shell.outdoor);
+  real.built(shell);
+  usage?.built(shell);
+  return shell;
+}
+
 const RECHECK_MS = 30000;
+const DETAIL = 3;       // Prompt v4's three detail layers: all of them
+
+/** Whether the theme's shell must be built again for this plan. key: of the one that stands, or null. */
+export function shellFor(key, theme, p) { const next = theme.shellKey(p); return { rebuild: next !== key, key: next }; }
 
 /**
  * overrides: { time?: "HH:MM", weather?: preset name or alias, view?: camera view name, floor?: "WxD", probes?: "1" } (validated here).
  * Returns a small API; the render loop runs until dispose().
  */
-export function createOffice(host, overrides = {}) {
-  const T = globalThis.THREE;
+export function createOffice(host, overrides = {}, theme = THEMES[DEFAULT_THEME]) {
+  const T = globalThis.THREE, { look } = theme;
   if (!T || !T.OrbitControls || !T.EffectComposer || !T.UnrealBloomPass) throw new Error("three.js r128 vendor scripts not loaded");
   const ov = {
     time: parseTime(overrides.time) != null ? overrides.time : null,
-    weather: normalizePreset(overrides.weather),
+    weather: presetName(look, overrides.weather),
     view: typeof overrides.view === "string" ? overrides.view : null,
     floor: parseFloor(overrides.floor),
     probes: overrides.probes === "1",   // F2 shadow probes: the real floor replaced them (ignored since F3)
@@ -73,42 +103,35 @@ export function createOffice(host, overrides = {}) {
 
   const scene = new T.Scene();
   const aspect = (host.clientWidth || 1) / (host.clientHeight || 1);
-  // the floor has a minimum size (floorplan MIN_FLOOR); bounds follow what is actually built
-  const fit = (b) => {
-    const n = normBounds(b), cx = (n.minX + n.maxX) / 2, cz = (n.minZ + n.maxZ) / 2;
-    const w = Math.max(MIN_FLOOR.w, n.maxX - n.minX), d = Math.max(MIN_FLOOR.d, n.maxZ - n.minZ);
-    return { minX: cx - w / 2, maxX: cx + w / 2, minZ: cz - d / 2, maxZ: cz + d / 2 };
-  };
-  let bounds = fit(ov.floor ?? DEFAULT_BOUNDS);
-  const cam = createCamera(aspect, bounds);
+  // until the first world arrives: the theme's floor with nobody on it
+  const least = ov.floor && { w: ov.floor.maxX - ov.floor.minX, d: ov.floor.maxZ - ov.floor.minZ };
+  let shown = plan([], [], null, { theme, minFloor: least }), bounds = boundsOf(shown), shellKey = null;
+  const cam = createCamera(aspect, bounds, { scale: shown.scale, views: theme.views });
   const core = createCore(host, scene, cam.camera);
   cam.attach(core.canvas);
   if (ov.view && !cam.setView(ov.view)) console.warn(`unknown view ${ov.view}`);
 
   const weather = new Weather({
-    scene, renderer: core.renderer, fogLevel: "light",
+    scene, renderer: core.renderer, presets: look.presets, fogLevel: "light",
     onSkyMid: (c) => { document.body.style.background = c; },
   });
   const lights = new LightRegistry();
   const fader = new Fader();
-  weather.setFloorBounds(bounds);
+  weather.setFloorBounds(bounds, shown.scale);
   // the scene clock: real local time, or the --time override (wall clock and weather agree)
   const otm = parseTime(ov.time);
   const now = () => { const d = new Date(); if (otm != null) d.setHours(Math.floor(otm / 60), otm % 60); return d; };
-  let detail = 3;
-  const ctx = { scene, lights, fader, weather, now };
+  const ctx = { scene, lights, fader, weather, now, look };
+  const real = realWeather({ shell: () => floor, changed: () => applyWeather() });
+  const usage = usageFeed({ shell: () => floor });
   const makeFloor = () => {
-    const f = buildFloor(ctx, {
-      w: bounds.maxX - bounds.minX, d: bounds.maxZ - bounds.minZ, detail,
-      center: { x: (bounds.minX + bounds.maxX) / 2, z: (bounds.minZ + bounds.maxZ) / 2 },
-    });
-    weather.setOutdoor(f.outdoor);
-    return f;
+    shellKey = theme.shellKey(shown);
+    return standShell(theme, ctx, shown, { real, weather, usage });
   };
   let floor = makeFloor();
   // mod areas (near plot, meeting room): every floor shows the same areas; a floor rebuild re-applies them (attach)
   const areaListeners = new Set();
-  const modPlots = createModPlots({ onResult: (r) => { for (const f of areaListeners) { try { f(r); } catch (e) { console.error(e); } } } });
+  const modPlots = createModPlots({ modPalette: look.modPalette, onResult: (r) => { for (const f of areaListeners) { try { f(r); } catch (e) { console.error(e); } } } });
   modPlots.attach(floor);
   // F4: the desk-pod zones of the shown machine (a sibling group of the frozen floor group)
   let zones = null, zonePlan = null;
@@ -121,16 +144,15 @@ export function createOffice(host, overrides = {}) {
       pickSign: (ray) => zones?.pickSign?.(ray) ?? null,        // a click on a space's sign: its quick radial ("sign-click", { room, distance })
       // a click on a mod's entry object ("mod:<id>") or the reception computer ("reception"): "thing-click". The
       // computer is only furniture in the welcome tour: its ring leads to Settings, which has nothing to set there
-      pickThing: (ray) => { const r = overrides.world === "welcome" ? null : floor?.pickReception?.(ray); return nearestThing(modPlots.pick(ray), r ? { thing: "reception", distance: r.distance } : null); },
+      pickThing: (ray) => { const r = overrides.world === "welcome" ? null : floor?.pickModEntry?.(ray); return nearestThing(modPlots.pick(ray), r ? { thing: "reception", distance: r.distance } : null); },
       onThingHover: (thing) => modPlots.hover(thing),
     });
   } catch (e) { console.error("people layer failed:", e); }
 
   // real weather from the backend (state.weather): rain / snow / fog on top of the time-of-day preset
-  let real = null;
-  const choose = () => composeWeather({ minutes: minutesOf(new Date()), real, override: ov });
+  const choose = () => look.choose({ minutes: otm ?? minutesOf(new Date()), real: real.now, forced: ov.weather });
   // weather preset + registry-wide daylight factor for every lamp (floor, F4 desk lamps, …) together
-  const applyWeather = () => { const { name, overlay } = choose(); weather.apply(name, overlay); lights.setDaylight(DAYLIGHT_SCALE[name] ?? 1); };
+  const applyWeather = () => { const { name, overlay } = choose(); weather.apply(name, overlay); lights.setDaylight(look.daylight[name] ?? 1); };
   applyWeather();
   const recheck = setInterval(applyWeather, RECHECK_MS);
 
@@ -164,7 +186,7 @@ export function createOffice(host, overrides = {}) {
           dropped: perf.iv.filter((v) => v > 25).length,
           cpuAvgMs: +avg(perf.cpu).toFixed(2), cpuP95Ms: +pct(perf.cpu, 0.95).toFixed(2),
           drawCalls: perf.calls, triangles: perf.tris, buffer: [db.x, db.y], pixelRatio: core.renderer.getPixelRatio(),
-          floor: `${floor?.w}x${floor?.d}`, detail: floor?.detail, zones: zonePlan ? Object.keys(zonePlan.zones).length : 0,
+          floor: `${shown.floor.w}x${shown.floor.d}`, detail: DETAIL, zones: zonePlan ? Object.keys(zonePlan.zones).length : 0,
           desks: zones?.desks ?? 0, seated: zonePlan ? Object.keys(zonePlan.seats).length : 0, people: people?.count ?? 0, preset: weather.name, load: perfLoad,
         }));
       }
@@ -193,43 +215,34 @@ export function createOffice(host, overrides = {}) {
   const api = {
     scene, camera: cam.camera, get controls() { return cam.controls; }, core, weather, lights, fader,
     get bounds() { return bounds; },
-    /** The office floor (F3): freeRect, zoneRects, hub, entrance, doors, setElevatorOpen … (see floor.js). */
+    /** The theme's shell (contracts/theme.d.ts Shell). */
     get floor() { return floor; },
-    /**
-     * Floor extent changed (F4: from the layout). Rebuilds the floor (the old one is disposed completely:
-     * geometry, materials, textures, light-registry and fader entries, roofs) and rescales camera limits /
-     * clamp, shadows, fog and particles. detail: 1–3 (Prompt v4 three detail layers; default keeps the current).
-     */
-    setFloorBounds(b, { reframe = false, detail: dl } = {}) {
-      bounds = fit(b);
-      if (dl != null) detail = dl;
-      cam.setFloorBounds(bounds, { reframe });
-      weather.setFloorBounds(bounds);
-      if (floor) { modPlots.detach(floor); floor.dispose(); }
-      floor = makeFloor();
-      modPlots.attach(floor);
-      return bounds;
-    },
     /** The built zones (F4): seatAnchor(address), deskAnchor(zone, slot), setState … (see zones.js). */
     get zones() { return zones; },
     get plan() { return zonePlan; },
     /**
-     * Show one machine's floor from a layout.js plan: rebuilds the floor when plan.floor differs from the built
-     * one, rebuilds only the zones whose zoneKey changed (online/offline and people are state, not geometry), and
+     * Show one machine's floor from a layout.js plan: rebuilds the shell when the theme's shellKey
+     * differs, rebuilds only the zones whose zoneKey changed (online/offline and people are state, not geometry), and
      * applies people states (screens, lamps, laptops) when they changed. force: rebuild every zone (floor switch).
      * reframe: back to the default camera framing. reset: a floor switch (F5: people are placed at once, nobody walks
      * in). → { built: [zoneId], removed: [zoneId] }
      */
     applyPlan(p, persons = [], { force = false, reframe = false, reset = false } = {}) {
       if (!p) return false;
-      let rebuilt = false;
-      if (!floor || floor.w !== p.floor.w || floor.d !== p.floor.d) {
-        api.setFloorBounds({ minX: p.center.x - p.floor.w / 2, maxX: p.center.x + p.floor.w / 2, minZ: p.center.z - p.floor.d / 2, maxZ: p.center.z + p.floor.d / 2 }, { reframe });
+      if (shellFor(shellKey, theme, p).rebuild) {
+        // the old floor is disposed completely (geometry, materials, textures, lights, fader entries, roofs), and camera
+        // limits, shadows, fog and particles follow the new one; the mods' areas are applied again (attach)
+        shown = p; bounds = boundsOf(p);
+        cam.setFloorBounds(bounds, { reframe, scale: p.scale });
+        weather.setFloorBounds(bounds, p.scale);
+        modPlots.detach(floor); floor.dispose();
+        floor = makeFloor();
+        modPlots.attach(floor);
         force = true;
       } else if (reframe) cam.setView("default");
       if (reframe && ov.view) cam.setView(ov.view);      // keep the --view override across the first plan / floor switch
       // per-zone rebuilds: only zones whose geometry key changed are rebuilt; online and people are state
-      if (!zones || zones.detail !== detail) { zones?.dispose(); zones = buildZones(ctx, p, { detail }); force = false; }
+      if (!zones) { zones = theme.buildDesks(ctx, p, { detail: DETAIL }); force = false; }
       zonePlan = p;
       const r = zones.setState(p, persons, { force });
       people?.sync(p, persons, { reset });
@@ -239,6 +252,8 @@ export function createOffice(host, overrides = {}) {
     seatAnchor(address, out) { return zones?.seatAnchor(address, out) ?? null; },
     /** The sticker people (F5): sync, pick, select, where, expectReplace … (see people.js). */
     get people() { return people; },
+    /** The secretary at reception: { state, attention } | null. The people layer keeps it across floors and rebuilds. */
+    setSecretary(spec) { people?.setSecretary(spec); },
     /** World corners of a tour target, for its outline box: { person } the sticker as drawn, { computer } the monitor,
      *  { sign } the space's sign → [{ x, y, z }] | null. */
     outline(target) {
@@ -256,10 +271,10 @@ export function createOffice(host, overrides = {}) {
     get frames() { return frames; },
     /** Backend state.weather ({kind, fog, …} | null): applied at once, nothing rebuilt. */
     setRealWeather(w) {
-      const next = w && typeof w === "object" ? { kind: w.kind ?? null, fog: w.fog ?? null } : null;
-      if (JSON.stringify(next) === JSON.stringify(real)) return;
-      real = next; applyWeather();
+      real.set(w);
     },
+    /** Backend state.usage: what is left of the agent subscriptions. */
+    setUsage(list) { usage.set(list); },
     get overlay() { return weather.overlay; },
     setView(name, at) { return cam.setView(name, at); },
     /** Slide the view (camera and target together) by (dx, dz) over ms: the quick radial finds someone off-screen. */

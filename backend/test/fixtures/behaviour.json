@@ -1,0 +1,2956 @@
+{
+ "writes": [
+  [
+   "terminal.run",
+   {
+    "cwd": "/w/deep",
+    "labels": {
+     "herdr.space": "sp1",
+     "herdr.tab": "<tb1>",
+     "shinazabu.embedded": "1"
+    },
+    "keep": true,
+    "no_parent": true
+   }
+  ],
+  [
+   "doc.set",
+   {
+    "name": "herdr-app",
+    "value": {
+     "spaces": [
+      {
+       "id": "sp1",
+       "name": "azabu",
+       "folder": "/w/azabu",
+       "tabs": [
+        {
+         "id": "tb1",
+         "name": "",
+         "root": {
+          "type": "row",
+          "id": "tb1",
+          "children": [
+           {
+            "type": "block",
+            "id": "p-tb1",
+            "content": {
+             "terminal": "t1"
+            }
+           }
+          ]
+         }
+        },
+        {
+         "id": "tb2",
+         "name": "",
+         "root": {
+          "type": "row",
+          "id": "tb2",
+          "children": [
+           {
+            "type": "block",
+            "id": "p-tb2",
+            "content": {
+             "terminal": "t2"
+            }
+           }
+          ]
+         }
+        },
+        {
+         "id": "<tb1>",
+         "name": "",
+         "root": {
+          "type": "row",
+          "id": "<tb1>",
+          "children": [
+           {
+            "type": "block",
+            "id": "<p2>",
+            "content": {
+             "terminal": "new4"
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "version": 1
+   }
+  ],
+  [
+   "terminal.run",
+   {
+    "cwd": "/srv/app",
+    "labels": {
+     "herdr.space": "sp9",
+     "herdr.tab": "<tb3>",
+     "herdr.display": "Bob"
+    },
+    "keep": true,
+    "no_parent": true,
+    "argv": [
+     "sh",
+     "-c",
+     "program=$1; shift\ncommand -v \"$program\" >/dev/null 2>&1 && exec \"$@\"\ns=$SHELL; [ -n \"$s\" ] || s=$(getent passwd \"$(id -un)\" 2>/dev/null | cut -d: -f7); [ -n \"$s\" ] || s=/bin/sh\nexec \"$s\" -lic \"$0\"",
+     "exec claude",
+     "claude",
+     "claude"
+    ],
+    "on": "vps"
+   }
+  ],
+  [
+   "doc.set",
+   {
+    "name": "herdr-app",
+    "on": "vps",
+    "value": {
+     "spaces": [
+      {
+       "id": "sp9",
+       "name": "",
+       "folder": "/srv/app",
+       "tabs": [
+        {
+         "id": "tb9",
+         "name": "",
+         "root": {
+          "type": "row",
+          "id": "tb9",
+          "children": [
+           {
+            "type": "block",
+            "id": "p-tb9",
+            "content": {
+             "terminal": "t9"
+            }
+           }
+          ]
+         }
+        },
+        {
+         "id": "<tb3>",
+         "name": "Bob",
+         "root": {
+          "type": "row",
+          "id": "<tb3>",
+          "children": [
+           {
+            "type": "block",
+            "id": "<p4>",
+            "content": {
+             "terminal": "new5"
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "version": 1
+   }
+  ],
+  [
+   "terminal.run",
+   {
+    "cwd": "/w/new",
+    "labels": {
+     "herdr.space": "<sp5>",
+     "herdr.tab": "<tb6>",
+     "herdr.display": "new one"
+    },
+    "keep": true,
+    "no_parent": true,
+    "argv": [
+     "sh",
+     "-c",
+     "program=$1; shift\ncommand -v \"$program\" >/dev/null 2>&1 && exec \"$@\"\ns=$SHELL; [ -n \"$s\" ] || s=$(getent passwd \"$(id -un)\" 2>/dev/null | cut -d: -f7); [ -n \"$s\" ] || s=/bin/sh\nexec \"$s\" -lic \"$0\"",
+     "sha1:9781b915a369c672c2eaf79cebff631a3cee2628",
+     "codex",
+     "sh",
+     "-c",
+     "sha1:ca702f1207a2b1d65c5df88cbc0c9048d31b1d4c",
+     "shinazabu-codex-pane"
+    ]
+   }
+  ],
+  [
+   "doc.set",
+   {
+    "name": "herdr-app",
+    "value": {
+     "spaces": [
+      {
+       "id": "sp1",
+       "name": "azabu",
+       "folder": "/w/azabu",
+       "tabs": [
+        {
+         "id": "tb1",
+         "name": "",
+         "root": {
+          "type": "row",
+          "id": "tb1",
+          "children": [
+           {
+            "type": "block",
+            "id": "p-tb1",
+            "content": {
+             "terminal": "t1"
+            }
+           }
+          ]
+         }
+        },
+        {
+         "id": "tb2",
+         "name": "",
+         "root": {
+          "type": "row",
+          "id": "tb2",
+          "children": [
+           {
+            "type": "block",
+            "id": "p-tb2",
+            "content": {
+             "terminal": "t2"
+            }
+           }
+          ]
+         }
+        },
+        {
+         "id": "<tb1>",
+         "name": "",
+         "root": {
+          "type": "row",
+          "id": "<tb1>",
+          "children": [
+           {
+            "type": "block",
+            "id": "<p2>",
+            "content": {
+             "terminal": "new4"
+            }
+           }
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "id": "<sp5>",
+       "name": "new one",
+       "folder": "/w/new",
+       "tabs": [
+        {
+         "id": "<tb6>",
+         "name": "",
+         "root": {
+          "type": "row",
+          "id": "<tb6>",
+          "children": [
+           {
+            "type": "block",
+            "id": "<p7>",
+            "content": {
+             "terminal": "new6"
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "version": 2
+   }
+  ],
+  [
+   "terminal.label",
+   {
+    "terminal": "t1",
+    "labels": {
+     "herdr.display": "Ada"
+    }
+   }
+  ],
+  [
+   "doc.set",
+   {
+    "name": "herdr-app",
+    "value": {
+     "spaces": [
+      {
+       "id": "sp1",
+       "name": "azabu",
+       "folder": "/w/azabu",
+       "tabs": [
+        {
+         "id": "tb1",
+         "name": "Ada",
+         "root": {
+          "type": "row",
+          "id": "tb1",
+          "children": [
+           {
+            "type": "block",
+            "id": "p-tb1",
+            "content": {
+             "terminal": "t1"
+            }
+           }
+          ]
+         }
+        },
+        {
+         "id": "tb2",
+         "name": "",
+         "root": {
+          "type": "row",
+          "id": "tb2",
+          "children": [
+           {
+            "type": "block",
+            "id": "p-tb2",
+            "content": {
+             "terminal": "t2"
+            }
+           }
+          ]
+         }
+        },
+        {
+         "id": "<tb1>",
+         "name": "",
+         "root": {
+          "type": "row",
+          "id": "<tb1>",
+          "children": [
+           {
+            "type": "block",
+            "id": "<p2>",
+            "content": {
+             "terminal": "new4"
+            }
+           }
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "id": "<sp5>",
+       "name": "new one",
+       "folder": "/w/new",
+       "tabs": [
+        {
+         "id": "<tb6>",
+         "name": "",
+         "root": {
+          "type": "row",
+          "id": "<tb6>",
+          "children": [
+           {
+            "type": "block",
+            "id": "<p7>",
+            "content": {
+             "terminal": "new6"
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "version": 3
+   }
+  ],
+  [
+   "terminal.send",
+   {
+    "terminal": "t1",
+    "text": "hello"
+   }
+  ],
+  [
+   "terminal.interrupt",
+   {
+    "terminal": "vps/t9"
+   }
+  ],
+  [
+   "terminal.keys",
+   {
+    "terminal": "t2",
+    "keys": [
+     "1"
+    ]
+   }
+  ],
+  [
+   "terminal.label",
+   {
+    "terminal": "t1",
+    "labels": {
+     "herdr.seen": "3"
+    }
+   }
+  ],
+  [
+   "terminal.run",
+   {
+    "argv": [
+     "ssh",
+     "-N",
+     "-o",
+     "ExitOnForwardFailure=yes",
+     "-o",
+     "BatchMode=yes",
+     "-o",
+     "ServerAliveInterval=30",
+     "-o",
+     "ServerAliveCountMax=3",
+     "-L",
+     "127.0.0.1:<local>:127.0.0.1:43117",
+     "u@vps"
+    ],
+    "labels": {
+     "office.forward": "vps/sp9",
+     "office.forward.machine": "vps",
+     "office.forward.port": "<local>",
+     "office.forward.local": "<local>",
+     "office.forward.boot": "boot"
+    },
+    "no_parent": true
+   }
+  ],
+  [
+   "terminal.kill",
+   {
+    "terminal": "new7"
+   }
+  ],
+  [
+   "terminal.rm",
+   {
+    "terminal": "new7"
+   }
+  ],
+  [
+   "terminal.kill",
+   {
+    "terminal": "t1"
+   }
+  ],
+  [
+   "terminal.kill",
+   {
+    "terminal": "new6"
+   }
+  ],
+  [
+   "doc.set",
+   {
+    "name": "herdr-app",
+    "value": {
+     "spaces": [
+      {
+       "id": "sp1",
+       "name": "azabu",
+       "folder": "/w/azabu",
+       "tabs": [
+        {
+         "id": "tb1",
+         "name": "Ada",
+         "root": {
+          "type": "row",
+          "id": "tb1",
+          "children": [
+           {
+            "type": "block",
+            "id": "p-tb1",
+            "content": {
+             "terminal": "t1"
+            }
+           }
+          ]
+         }
+        },
+        {
+         "id": "tb2",
+         "name": "",
+         "root": {
+          "type": "row",
+          "id": "tb2",
+          "children": [
+           {
+            "type": "block",
+            "id": "p-tb2",
+            "content": {
+             "terminal": "t2"
+            }
+           }
+          ]
+         }
+        },
+        {
+         "id": "<tb1>",
+         "name": "",
+         "root": {
+          "type": "row",
+          "id": "<tb1>",
+          "children": [
+           {
+            "type": "block",
+            "id": "<p2>",
+            "content": {
+             "terminal": "new4"
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "version": 4
+   }
+  ]
+ ],
+ "results": [
+  [
+   "set_shown",
+   {
+    "ok": true
+   }
+  ],
+  [
+   "hire",
+   {
+    "ok": true,
+    "value": {
+     "address": "new4"
+    }
+   }
+  ],
+  [
+   "hire",
+   {
+    "ok": true,
+    "value": {
+     "address": "vps/new5"
+    }
+   }
+  ],
+  [
+   "new_room",
+   {
+    "ok": true,
+    "value": {
+     "address": "new6",
+     "room": "<sp5>"
+    }
+   }
+  ],
+  [
+   "rename",
+   {
+    "ok": true,
+    "value": {
+     "name": "Ada",
+     "tab": true
+    }
+   }
+  ],
+  [
+   "send",
+   {
+    "ok": true,
+    "value": {
+     "turn": 3,
+     "status": "done"
+    }
+   }
+  ],
+  [
+   "interrupt",
+   {
+    "ok": true
+   }
+  ],
+  [
+   "approve",
+   {
+    "ok": true,
+    "value": {
+     "ok": true,
+     "key": "1"
+    }
+   }
+  ],
+  [
+   "mark_seen",
+   {
+    "ok": true
+   }
+  ],
+  [
+   "dismiss_check",
+   {
+    "ok": true,
+    "value": {
+     "busy": true,
+     "what": null
+    }
+   }
+  ],
+  [
+   "forward_start",
+   {
+    "ok": true,
+    "value": {
+     "address": "new7",
+     "local": "<local>"
+    }
+   }
+  ],
+  [
+   "forward_stop",
+   {
+    "ok": true
+   }
+  ],
+  [
+   "dismiss",
+   {
+    "ok": true
+   }
+  ],
+  [
+   "close_room",
+   {
+    "ok": true,
+    "value": {
+     "closed": 1
+    }
+   }
+  ],
+  [
+   "hire",
+   {
+    "ok": false,
+    "error": "Unknown room gone"
+   }
+  ]
+ ],
+ "states": [
+  [
+   "start",
+   {
+    "rooms": [
+     {
+      "id": "sp1",
+      "machine": null,
+      "name": "azabu",
+      "folder": "/w/deep",
+      "madeIn": "/w/azabu",
+      "tabs": [
+       {
+        "id": "tb1",
+        "name": ""
+       },
+       {
+        "id": "tb2",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "vps/sp9",
+      "machine": "vps",
+      "name": "app",
+      "folder": "/srv/app",
+      "madeIn": "/srv/app",
+      "tabs": [
+       {
+        "id": "vps/tb9",
+        "name": ""
+       }
+      ],
+      "online": true
+     }
+    ],
+    "people": [
+     {
+      "address": "t1",
+      "room": "sp1",
+      "tab": "tb1",
+      "name": "t1 title",
+      "app": "kiro-cli",
+      "state": "done",
+      "seenTurn": 0,
+      "turn": 3,
+      "since": 1003,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "t1 title",
+      "background": null,
+      "posts": 0
+     },
+     {
+      "address": "t2",
+      "room": "sp1",
+      "tab": "tb2",
+      "name": "t2 title",
+      "app": "claude-code",
+      "state": "blocked",
+      "seenTurn": 0,
+      "turn": 4,
+      "since": 1004,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "t2 title",
+      "background": null,
+      "posts": 0
+     },
+     {
+      "address": "vps/t9",
+      "room": "vps/sp9",
+      "tab": "vps/tb9",
+      "name": "vps/t9 title",
+      "app": "codex",
+      "state": "working",
+      "seenTurn": 0,
+      "turn": 5,
+      "since": 1005,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "vps/t9 title",
+      "background": null,
+      "posts": 0
+     }
+    ],
+    "shells": [],
+    "secretary": {
+     "enabled": false,
+     "app": null,
+     "spaces": {},
+     "status": "off",
+     "error": null,
+     "standup": null,
+     "person": null
+    },
+    "machines": [
+     {
+      "name": "vps",
+      "target": "u@vps",
+      "state": "connected"
+     }
+    ],
+    "inbox": [
+     {
+      "address": "t2",
+      "kind": "ask",
+      "since": 1004,
+      "question": "Bash command\n\n   git push origin v1\n   Push the branch\n\n Do you want to proceed?",
+      "askId": "Bash command\n\n   git push origin v1\n   Push the branch\n\n Do you want to proceed?\n--\n1:Yes|2:Yes, and don't ask again for: git push:*|3:No, and tell Claude what to do differently (esc)",
+      "options": [
+       {
+        "key": "1",
+        "label": "Yes",
+        "kind": "yes"
+       },
+       {
+        "key": "2",
+        "label": "Yes, and don't ask again for: git push:*",
+        "kind": "yes"
+       },
+       {
+        "key": "3",
+        "label": "No, and tell Claude what to do differently (esc)",
+        "kind": "no"
+       }
+      ],
+      "readable": true
+     },
+     {
+      "address": "t1",
+      "kind": "done",
+      "since": 1003,
+      "question": "",
+      "options": [],
+      "readable": false
+     }
+    ],
+    "forwards": {
+     "vps/sp9": {
+      "mine": [
+       {
+        "port": 43117,
+        "addr": "127.0.0.1",
+        "proc": "node",
+        "pid": 7,
+        "cwd": "/srv/app"
+       }
+      ],
+      "other": [],
+      "ok": true,
+      "scanned": true,
+      "forwards": []
+     }
+    },
+    "weather": null,
+    "usage": [],
+    "mods": [],
+    "docVersions": {
+     "vps": 1,
+     "": 1
+    }
+   }
+  ],
+  [
+   "hire",
+   {
+    "rooms": [
+     {
+      "id": "sp1",
+      "machine": null,
+      "name": "azabu",
+      "folder": "/w/deep",
+      "madeIn": "/w/azabu",
+      "tabs": [
+       {
+        "id": "tb1",
+        "name": ""
+       },
+       {
+        "id": "tb2",
+        "name": ""
+       },
+       {
+        "id": "<tb1>",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "vps/sp9",
+      "machine": "vps",
+      "name": "app",
+      "folder": "/srv/app",
+      "madeIn": "/srv/app",
+      "tabs": [
+       {
+        "id": "vps/tb9",
+        "name": ""
+       }
+      ],
+      "online": true
+     }
+    ],
+    "people": [
+     {
+      "address": "t1",
+      "room": "sp1",
+      "tab": "tb1",
+      "name": "t1 title",
+      "app": "kiro-cli",
+      "state": "done",
+      "seenTurn": 0,
+      "turn": 3,
+      "since": 1003,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "t1 title",
+      "background": null,
+      "posts": 0
+     },
+     {
+      "address": "t2",
+      "room": "sp1",
+      "tab": "tb2",
+      "name": "t2 title",
+      "app": "claude-code",
+      "state": "blocked",
+      "seenTurn": 0,
+      "turn": 4,
+      "since": 1004,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "t2 title",
+      "background": null,
+      "posts": 0
+     },
+     {
+      "address": "vps/t9",
+      "room": "vps/sp9",
+      "tab": "vps/tb9",
+      "name": "vps/t9 title",
+      "app": "codex",
+      "state": "working",
+      "seenTurn": 0,
+      "turn": 5,
+      "since": 1005,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "vps/t9 title",
+      "background": null,
+      "posts": 0
+     }
+    ],
+    "shells": [
+     {
+      "address": "new4",
+      "room": "sp1",
+      "tab": "<tb1>",
+      "title": "",
+      "embedded": true
+     }
+    ],
+    "secretary": {
+     "enabled": false,
+     "app": null,
+     "spaces": {},
+     "status": "off",
+     "error": null,
+     "standup": null,
+     "person": null
+    },
+    "machines": [
+     {
+      "name": "vps",
+      "target": "u@vps",
+      "state": "connected"
+     }
+    ],
+    "inbox": [
+     {
+      "address": "t2",
+      "kind": "ask",
+      "since": 1004,
+      "question": "Bash command\n\n   git push origin v1\n   Push the branch\n\n Do you want to proceed?",
+      "askId": "Bash command\n\n   git push origin v1\n   Push the branch\n\n Do you want to proceed?\n--\n1:Yes|2:Yes, and don't ask again for: git push:*|3:No, and tell Claude what to do differently (esc)",
+      "options": [
+       {
+        "key": "1",
+        "label": "Yes",
+        "kind": "yes"
+       },
+       {
+        "key": "2",
+        "label": "Yes, and don't ask again for: git push:*",
+        "kind": "yes"
+       },
+       {
+        "key": "3",
+        "label": "No, and tell Claude what to do differently (esc)",
+        "kind": "no"
+       }
+      ],
+      "readable": true
+     },
+     {
+      "address": "t1",
+      "kind": "done",
+      "since": 1003,
+      "question": "",
+      "options": [],
+      "readable": false
+     }
+    ],
+    "forwards": {
+     "vps/sp9": {
+      "mine": [
+       {
+        "port": 43117,
+        "addr": "127.0.0.1",
+        "proc": "node",
+        "pid": 7,
+        "cwd": "/srv/app"
+       }
+      ],
+      "other": [],
+      "ok": true,
+      "scanned": true,
+      "forwards": []
+     }
+    },
+    "weather": null,
+    "usage": [],
+    "mods": [],
+    "docVersions": {
+     "vps": 1,
+     "": 2
+    }
+   }
+  ],
+  [
+   "hire remote",
+   {
+    "rooms": [
+     {
+      "id": "sp1",
+      "machine": null,
+      "name": "azabu",
+      "folder": "/w/deep",
+      "madeIn": "/w/azabu",
+      "tabs": [
+       {
+        "id": "tb1",
+        "name": ""
+       },
+       {
+        "id": "tb2",
+        "name": ""
+       },
+       {
+        "id": "<tb1>",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "vps/sp9",
+      "machine": "vps",
+      "name": "app",
+      "folder": "/srv/app",
+      "madeIn": "/srv/app",
+      "tabs": [
+       {
+        "id": "vps/tb9",
+        "name": ""
+       },
+       {
+        "id": "vps/<tb3>",
+        "name": "Bob"
+       }
+      ],
+      "online": true
+     }
+    ],
+    "people": [
+     {
+      "address": "t1",
+      "room": "sp1",
+      "tab": "tb1",
+      "name": "t1 title",
+      "app": "kiro-cli",
+      "state": "done",
+      "seenTurn": 0,
+      "turn": 3,
+      "since": 1003,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "t1 title",
+      "background": null,
+      "posts": 0
+     },
+     {
+      "address": "t2",
+      "room": "sp1",
+      "tab": "tb2",
+      "name": "t2 title",
+      "app": "claude-code",
+      "state": "blocked",
+      "seenTurn": 0,
+      "turn": 4,
+      "since": 1004,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "t2 title",
+      "background": null,
+      "posts": 0
+     },
+     {
+      "address": "vps/t9",
+      "room": "vps/sp9",
+      "tab": "vps/tb9",
+      "name": "vps/t9 title",
+      "app": "codex",
+      "state": "working",
+      "seenTurn": 0,
+      "turn": 5,
+      "since": 1005,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "vps/t9 title",
+      "background": null,
+      "posts": 0
+     }
+    ],
+    "shells": [
+     {
+      "address": "new4",
+      "room": "sp1",
+      "tab": "<tb1>",
+      "title": "",
+      "embedded": true
+     },
+     {
+      "address": "vps/new5",
+      "room": "vps/sp9",
+      "tab": "vps/<tb3>",
+      "title": "",
+      "embedded": false
+     }
+    ],
+    "secretary": {
+     "enabled": false,
+     "app": null,
+     "spaces": {},
+     "status": "off",
+     "error": null,
+     "standup": null,
+     "person": null
+    },
+    "machines": [
+     {
+      "name": "vps",
+      "target": "u@vps",
+      "state": "connected"
+     }
+    ],
+    "inbox": [
+     {
+      "address": "t2",
+      "kind": "ask",
+      "since": 1004,
+      "question": "Bash command\n\n   git push origin v1\n   Push the branch\n\n Do you want to proceed?",
+      "askId": "Bash command\n\n   git push origin v1\n   Push the branch\n\n Do you want to proceed?\n--\n1:Yes|2:Yes, and don't ask again for: git push:*|3:No, and tell Claude what to do differently (esc)",
+      "options": [
+       {
+        "key": "1",
+        "label": "Yes",
+        "kind": "yes"
+       },
+       {
+        "key": "2",
+        "label": "Yes, and don't ask again for: git push:*",
+        "kind": "yes"
+       },
+       {
+        "key": "3",
+        "label": "No, and tell Claude what to do differently (esc)",
+        "kind": "no"
+       }
+      ],
+      "readable": true
+     },
+     {
+      "address": "t1",
+      "kind": "done",
+      "since": 1003,
+      "question": "",
+      "options": [],
+      "readable": false
+     }
+    ],
+    "forwards": {
+     "vps/sp9": {
+      "mine": [
+       {
+        "port": 43117,
+        "addr": "127.0.0.1",
+        "proc": "node",
+        "pid": 7,
+        "cwd": "/srv/app"
+       }
+      ],
+      "other": [],
+      "ok": true,
+      "scanned": true,
+      "forwards": []
+     }
+    },
+    "weather": null,
+    "usage": [],
+    "mods": [],
+    "docVersions": {
+     "vps": 2,
+     "": 2
+    }
+   }
+  ],
+  [
+   "new_room",
+   {
+    "rooms": [
+     {
+      "id": "sp1",
+      "machine": null,
+      "name": "azabu",
+      "folder": "/w/deep",
+      "madeIn": "/w/azabu",
+      "tabs": [
+       {
+        "id": "tb1",
+        "name": ""
+       },
+       {
+        "id": "tb2",
+        "name": ""
+       },
+       {
+        "id": "<tb1>",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "<sp5>",
+      "machine": null,
+      "name": "new one",
+      "folder": "/w/new",
+      "madeIn": "/w/new",
+      "tabs": [
+       {
+        "id": "<tb6>",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "vps/sp9",
+      "machine": "vps",
+      "name": "app",
+      "folder": "/srv/app",
+      "madeIn": "/srv/app",
+      "tabs": [
+       {
+        "id": "vps/tb9",
+        "name": ""
+       },
+       {
+        "id": "vps/<tb3>",
+        "name": "Bob"
+       }
+      ],
+      "online": true
+     }
+    ],
+    "people": [
+     {
+      "address": "t1",
+      "room": "sp1",
+      "tab": "tb1",
+      "name": "t1 title",
+      "app": "kiro-cli",
+      "state": "done",
+      "seenTurn": 0,
+      "turn": 3,
+      "since": 1003,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "t1 title",
+      "background": null,
+      "posts": 0
+     },
+     {
+      "address": "t2",
+      "room": "sp1",
+      "tab": "tb2",
+      "name": "t2 title",
+      "app": "claude-code",
+      "state": "blocked",
+      "seenTurn": 0,
+      "turn": 4,
+      "since": 1004,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "t2 title",
+      "background": null,
+      "posts": 0
+     },
+     {
+      "address": "vps/t9",
+      "room": "vps/sp9",
+      "tab": "vps/tb9",
+      "name": "vps/t9 title",
+      "app": "codex",
+      "state": "working",
+      "seenTurn": 0,
+      "turn": 5,
+      "since": 1005,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "vps/t9 title",
+      "background": null,
+      "posts": 0
+     }
+    ],
+    "shells": [
+     {
+      "address": "new4",
+      "room": "sp1",
+      "tab": "<tb1>",
+      "title": "",
+      "embedded": true
+     },
+     {
+      "address": "vps/new5",
+      "room": "vps/sp9",
+      "tab": "vps/<tb3>",
+      "title": "",
+      "embedded": false
+     },
+     {
+      "address": "new6",
+      "room": "<sp5>",
+      "tab": "<tb6>",
+      "title": "",
+      "embedded": false
+     }
+    ],
+    "secretary": {
+     "enabled": false,
+     "app": null,
+     "spaces": {},
+     "status": "off",
+     "error": null,
+     "standup": null,
+     "person": null
+    },
+    "machines": [
+     {
+      "name": "vps",
+      "target": "u@vps",
+      "state": "connected"
+     }
+    ],
+    "inbox": [
+     {
+      "address": "t2",
+      "kind": "ask",
+      "since": 1004,
+      "question": "Bash command\n\n   git push origin v1\n   Push the branch\n\n Do you want to proceed?",
+      "askId": "Bash command\n\n   git push origin v1\n   Push the branch\n\n Do you want to proceed?\n--\n1:Yes|2:Yes, and don't ask again for: git push:*|3:No, and tell Claude what to do differently (esc)",
+      "options": [
+       {
+        "key": "1",
+        "label": "Yes",
+        "kind": "yes"
+       },
+       {
+        "key": "2",
+        "label": "Yes, and don't ask again for: git push:*",
+        "kind": "yes"
+       },
+       {
+        "key": "3",
+        "label": "No, and tell Claude what to do differently (esc)",
+        "kind": "no"
+       }
+      ],
+      "readable": true
+     },
+     {
+      "address": "t1",
+      "kind": "done",
+      "since": 1003,
+      "question": "",
+      "options": [],
+      "readable": false
+     }
+    ],
+    "forwards": {
+     "vps/sp9": {
+      "mine": [
+       {
+        "port": 43117,
+        "addr": "127.0.0.1",
+        "proc": "node",
+        "pid": 7,
+        "cwd": "/srv/app"
+       }
+      ],
+      "other": [],
+      "ok": true,
+      "scanned": true,
+      "forwards": []
+     }
+    },
+    "weather": null,
+    "usage": [],
+    "mods": [],
+    "docVersions": {
+     "vps": 2,
+     "": 3
+    }
+   }
+  ],
+  [
+   "rename",
+   {
+    "rooms": [
+     {
+      "id": "sp1",
+      "machine": null,
+      "name": "azabu",
+      "folder": "/w/deep",
+      "madeIn": "/w/azabu",
+      "tabs": [
+       {
+        "id": "tb1",
+        "name": "Ada"
+       },
+       {
+        "id": "tb2",
+        "name": ""
+       },
+       {
+        "id": "<tb1>",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "<sp5>",
+      "machine": null,
+      "name": "new one",
+      "folder": "/w/new",
+      "madeIn": "/w/new",
+      "tabs": [
+       {
+        "id": "<tb6>",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "vps/sp9",
+      "machine": "vps",
+      "name": "app",
+      "folder": "/srv/app",
+      "madeIn": "/srv/app",
+      "tabs": [
+       {
+        "id": "vps/tb9",
+        "name": ""
+       },
+       {
+        "id": "vps/<tb3>",
+        "name": "Bob"
+       }
+      ],
+      "online": true
+     }
+    ],
+    "people": [
+     {
+      "address": "t1",
+      "room": "sp1",
+      "tab": "tb1",
+      "name": "Ada",
+      "app": "kiro-cli",
+      "state": "done",
+      "seenTurn": 0,
+      "turn": 3,
+      "since": 1003,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "t1 title",
+      "background": null,
+      "posts": 0
+     },
+     {
+      "address": "t2",
+      "room": "sp1",
+      "tab": "tb2",
+      "name": "t2 title",
+      "app": "claude-code",
+      "state": "blocked",
+      "seenTurn": 0,
+      "turn": 4,
+      "since": 1004,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "t2 title",
+      "background": null,
+      "posts": 0
+     },
+     {
+      "address": "vps/t9",
+      "room": "vps/sp9",
+      "tab": "vps/tb9",
+      "name": "vps/t9 title",
+      "app": "codex",
+      "state": "working",
+      "seenTurn": 0,
+      "turn": 5,
+      "since": 1005,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "vps/t9 title",
+      "background": null,
+      "posts": 0
+     }
+    ],
+    "shells": [
+     {
+      "address": "new4",
+      "room": "sp1",
+      "tab": "<tb1>",
+      "title": "",
+      "embedded": true
+     },
+     {
+      "address": "vps/new5",
+      "room": "vps/sp9",
+      "tab": "vps/<tb3>",
+      "title": "",
+      "embedded": false
+     },
+     {
+      "address": "new6",
+      "room": "<sp5>",
+      "tab": "<tb6>",
+      "title": "",
+      "embedded": false
+     }
+    ],
+    "secretary": {
+     "enabled": false,
+     "app": null,
+     "spaces": {},
+     "status": "off",
+     "error": null,
+     "standup": null,
+     "person": null
+    },
+    "machines": [
+     {
+      "name": "vps",
+      "target": "u@vps",
+      "state": "connected"
+     }
+    ],
+    "inbox": [
+     {
+      "address": "t2",
+      "kind": "ask",
+      "since": 1004,
+      "question": "Bash command\n\n   git push origin v1\n   Push the branch\n\n Do you want to proceed?",
+      "askId": "Bash command\n\n   git push origin v1\n   Push the branch\n\n Do you want to proceed?\n--\n1:Yes|2:Yes, and don't ask again for: git push:*|3:No, and tell Claude what to do differently (esc)",
+      "options": [
+       {
+        "key": "1",
+        "label": "Yes",
+        "kind": "yes"
+       },
+       {
+        "key": "2",
+        "label": "Yes, and don't ask again for: git push:*",
+        "kind": "yes"
+       },
+       {
+        "key": "3",
+        "label": "No, and tell Claude what to do differently (esc)",
+        "kind": "no"
+       }
+      ],
+      "readable": true
+     },
+     {
+      "address": "t1",
+      "kind": "done",
+      "since": 1003,
+      "question": "",
+      "options": [],
+      "readable": false
+     }
+    ],
+    "forwards": {
+     "vps/sp9": {
+      "mine": [
+       {
+        "port": 43117,
+        "addr": "127.0.0.1",
+        "proc": "node",
+        "pid": 7,
+        "cwd": "/srv/app"
+       }
+      ],
+      "other": [],
+      "ok": true,
+      "scanned": true,
+      "forwards": []
+     }
+    },
+    "weather": null,
+    "usage": [],
+    "mods": [],
+    "docVersions": {
+     "vps": 2,
+     "": 4
+    }
+   }
+  ],
+  [
+   "send",
+   {
+    "rooms": [
+     {
+      "id": "sp1",
+      "machine": null,
+      "name": "azabu",
+      "folder": "/w/deep",
+      "madeIn": "/w/azabu",
+      "tabs": [
+       {
+        "id": "tb1",
+        "name": "Ada"
+       },
+       {
+        "id": "tb2",
+        "name": ""
+       },
+       {
+        "id": "<tb1>",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "<sp5>",
+      "machine": null,
+      "name": "new one",
+      "folder": "/w/new",
+      "madeIn": "/w/new",
+      "tabs": [
+       {
+        "id": "<tb6>",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "vps/sp9",
+      "machine": "vps",
+      "name": "app",
+      "folder": "/srv/app",
+      "madeIn": "/srv/app",
+      "tabs": [
+       {
+        "id": "vps/tb9",
+        "name": ""
+       },
+       {
+        "id": "vps/<tb3>",
+        "name": "Bob"
+       }
+      ],
+      "online": true
+     }
+    ],
+    "people": [
+     {
+      "address": "t1",
+      "room": "sp1",
+      "tab": "tb1",
+      "name": "Ada",
+      "app": "kiro-cli",
+      "state": "done",
+      "seenTurn": 0,
+      "turn": 3,
+      "since": 1003,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "t1 title",
+      "background": null,
+      "posts": 0
+     },
+     {
+      "address": "t2",
+      "room": "sp1",
+      "tab": "tb2",
+      "name": "t2 title",
+      "app": "claude-code",
+      "state": "blocked",
+      "seenTurn": 0,
+      "turn": 4,
+      "since": 1004,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "t2 title",
+      "background": null,
+      "posts": 0
+     },
+     {
+      "address": "vps/t9",
+      "room": "vps/sp9",
+      "tab": "vps/tb9",
+      "name": "vps/t9 title",
+      "app": "codex",
+      "state": "working",
+      "seenTurn": 0,
+      "turn": 5,
+      "since": 1005,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "vps/t9 title",
+      "background": null,
+      "posts": 0
+     }
+    ],
+    "shells": [
+     {
+      "address": "new4",
+      "room": "sp1",
+      "tab": "<tb1>",
+      "title": "",
+      "embedded": true
+     },
+     {
+      "address": "vps/new5",
+      "room": "vps/sp9",
+      "tab": "vps/<tb3>",
+      "title": "",
+      "embedded": false
+     },
+     {
+      "address": "new6",
+      "room": "<sp5>",
+      "tab": "<tb6>",
+      "title": "",
+      "embedded": false
+     }
+    ],
+    "secretary": {
+     "enabled": false,
+     "app": null,
+     "spaces": {},
+     "status": "off",
+     "error": null,
+     "standup": null,
+     "person": null
+    },
+    "machines": [
+     {
+      "name": "vps",
+      "target": "u@vps",
+      "state": "connected"
+     }
+    ],
+    "inbox": [
+     {
+      "address": "t2",
+      "kind": "ask",
+      "since": 1004,
+      "question": "Bash command\n\n   git push origin v1\n   Push the branch\n\n Do you want to proceed?",
+      "askId": "Bash command\n\n   git push origin v1\n   Push the branch\n\n Do you want to proceed?\n--\n1:Yes|2:Yes, and don't ask again for: git push:*|3:No, and tell Claude what to do differently (esc)",
+      "options": [
+       {
+        "key": "1",
+        "label": "Yes",
+        "kind": "yes"
+       },
+       {
+        "key": "2",
+        "label": "Yes, and don't ask again for: git push:*",
+        "kind": "yes"
+       },
+       {
+        "key": "3",
+        "label": "No, and tell Claude what to do differently (esc)",
+        "kind": "no"
+       }
+      ],
+      "readable": true
+     },
+     {
+      "address": "t1",
+      "kind": "done",
+      "since": 1003,
+      "question": "",
+      "options": [],
+      "readable": false
+     }
+    ],
+    "forwards": {
+     "vps/sp9": {
+      "mine": [
+       {
+        "port": 43117,
+        "addr": "127.0.0.1",
+        "proc": "node",
+        "pid": 7,
+        "cwd": "/srv/app"
+       }
+      ],
+      "other": [],
+      "ok": true,
+      "scanned": true,
+      "forwards": []
+     }
+    },
+    "weather": null,
+    "usage": [],
+    "mods": [],
+    "docVersions": {
+     "vps": 2,
+     "": 4
+    }
+   }
+  ],
+  [
+   "approve",
+   {
+    "rooms": [
+     {
+      "id": "sp1",
+      "machine": null,
+      "name": "azabu",
+      "folder": "/w/deep",
+      "madeIn": "/w/azabu",
+      "tabs": [
+       {
+        "id": "tb1",
+        "name": "Ada"
+       },
+       {
+        "id": "tb2",
+        "name": ""
+       },
+       {
+        "id": "<tb1>",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "<sp5>",
+      "machine": null,
+      "name": "new one",
+      "folder": "/w/new",
+      "madeIn": "/w/new",
+      "tabs": [
+       {
+        "id": "<tb6>",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "vps/sp9",
+      "machine": "vps",
+      "name": "app",
+      "folder": "/srv/app",
+      "madeIn": "/srv/app",
+      "tabs": [
+       {
+        "id": "vps/tb9",
+        "name": ""
+       },
+       {
+        "id": "vps/<tb3>",
+        "name": "Bob"
+       }
+      ],
+      "online": true
+     }
+    ],
+    "people": [
+     {
+      "address": "t1",
+      "room": "sp1",
+      "tab": "tb1",
+      "name": "Ada",
+      "app": "kiro-cli",
+      "state": "done",
+      "seenTurn": 0,
+      "turn": 3,
+      "since": 1003,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "t1 title",
+      "background": null,
+      "posts": 1
+     },
+     {
+      "address": "t2",
+      "room": "sp1",
+      "tab": "tb2",
+      "name": "t2 title",
+      "app": "claude-code",
+      "state": "working",
+      "seenTurn": 0,
+      "turn": 4,
+      "since": 2000,
+      "created": 500,
+      "parent": null,
+      "activity": "Bash(git push origin v1)",
+      "title": "t2 title",
+      "background": null,
+      "posts": 0
+     },
+     {
+      "address": "vps/t9",
+      "room": "vps/sp9",
+      "tab": "vps/tb9",
+      "name": "vps/t9 title",
+      "app": "codex",
+      "state": "working",
+      "seenTurn": 0,
+      "turn": 5,
+      "since": 1005,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "vps/t9 title",
+      "background": null,
+      "posts": 0
+     }
+    ],
+    "shells": [
+     {
+      "address": "new4",
+      "room": "sp1",
+      "tab": "<tb1>",
+      "title": "",
+      "embedded": true
+     },
+     {
+      "address": "vps/new5",
+      "room": "vps/sp9",
+      "tab": "vps/<tb3>",
+      "title": "",
+      "embedded": false
+     },
+     {
+      "address": "new6",
+      "room": "<sp5>",
+      "tab": "<tb6>",
+      "title": "",
+      "embedded": false
+     }
+    ],
+    "secretary": {
+     "enabled": false,
+     "app": null,
+     "spaces": {},
+     "status": "off",
+     "error": null,
+     "standup": null,
+     "person": null
+    },
+    "machines": [
+     {
+      "name": "vps",
+      "target": "u@vps",
+      "state": "connected"
+     }
+    ],
+    "inbox": [
+     {
+      "address": "t1",
+      "kind": "done",
+      "since": 1003,
+      "question": "",
+      "options": [],
+      "readable": false
+     }
+    ],
+    "forwards": {
+     "vps/sp9": {
+      "mine": [
+       {
+        "port": 43117,
+        "addr": "127.0.0.1",
+        "proc": "node",
+        "pid": 7,
+        "cwd": "/srv/app"
+       }
+      ],
+      "other": [],
+      "ok": true,
+      "scanned": true,
+      "forwards": []
+     }
+    },
+    "weather": null,
+    "usage": [],
+    "mods": [],
+    "docVersions": {
+     "vps": 2,
+     "": 4
+    }
+   }
+  ],
+  [
+   "mark_seen",
+   {
+    "rooms": [
+     {
+      "id": "sp1",
+      "machine": null,
+      "name": "azabu",
+      "folder": "/w/deep",
+      "madeIn": "/w/azabu",
+      "tabs": [
+       {
+        "id": "tb1",
+        "name": "Ada"
+       },
+       {
+        "id": "tb2",
+        "name": ""
+       },
+       {
+        "id": "<tb1>",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "<sp5>",
+      "machine": null,
+      "name": "new one",
+      "folder": "/w/new",
+      "madeIn": "/w/new",
+      "tabs": [
+       {
+        "id": "<tb6>",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "vps/sp9",
+      "machine": "vps",
+      "name": "app",
+      "folder": "/srv/app",
+      "madeIn": "/srv/app",
+      "tabs": [
+       {
+        "id": "vps/tb9",
+        "name": ""
+       },
+       {
+        "id": "vps/<tb3>",
+        "name": "Bob"
+       }
+      ],
+      "online": true
+     }
+    ],
+    "people": [
+     {
+      "address": "t1",
+      "room": "sp1",
+      "tab": "tb1",
+      "name": "Ada",
+      "app": "kiro-cli",
+      "state": "idle",
+      "seenTurn": 3,
+      "turn": 3,
+      "since": 1003,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "t1 title",
+      "background": null,
+      "posts": 1
+     },
+     {
+      "address": "t2",
+      "room": "sp1",
+      "tab": "tb2",
+      "name": "t2 title",
+      "app": "claude-code",
+      "state": "working",
+      "seenTurn": 0,
+      "turn": 4,
+      "since": 2000,
+      "created": 500,
+      "parent": null,
+      "activity": "Bash(git push origin v1)",
+      "title": "t2 title",
+      "background": null,
+      "posts": 0
+     },
+     {
+      "address": "vps/t9",
+      "room": "vps/sp9",
+      "tab": "vps/tb9",
+      "name": "vps/t9 title",
+      "app": "codex",
+      "state": "working",
+      "seenTurn": 0,
+      "turn": 5,
+      "since": 1005,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "vps/t9 title",
+      "background": null,
+      "posts": 0
+     }
+    ],
+    "shells": [
+     {
+      "address": "new4",
+      "room": "sp1",
+      "tab": "<tb1>",
+      "title": "",
+      "embedded": true
+     },
+     {
+      "address": "vps/new5",
+      "room": "vps/sp9",
+      "tab": "vps/<tb3>",
+      "title": "",
+      "embedded": false
+     },
+     {
+      "address": "new6",
+      "room": "<sp5>",
+      "tab": "<tb6>",
+      "title": "",
+      "embedded": false
+     }
+    ],
+    "secretary": {
+     "enabled": false,
+     "app": null,
+     "spaces": {},
+     "status": "off",
+     "error": null,
+     "standup": null,
+     "person": null
+    },
+    "machines": [
+     {
+      "name": "vps",
+      "target": "u@vps",
+      "state": "connected"
+     }
+    ],
+    "inbox": [],
+    "forwards": {
+     "vps/sp9": {
+      "mine": [
+       {
+        "port": 43117,
+        "addr": "127.0.0.1",
+        "proc": "node",
+        "pid": 7,
+        "cwd": "/srv/app"
+       }
+      ],
+      "other": [],
+      "ok": true,
+      "scanned": true,
+      "forwards": []
+     }
+    },
+    "weather": null,
+    "usage": [],
+    "mods": [],
+    "docVersions": {
+     "vps": 2,
+     "": 4
+    }
+   }
+  ],
+  [
+   "forward_start",
+   {
+    "rooms": [
+     {
+      "id": "sp1",
+      "machine": null,
+      "name": "azabu",
+      "folder": "/w/deep",
+      "madeIn": "/w/azabu",
+      "tabs": [
+       {
+        "id": "tb1",
+        "name": "Ada"
+       },
+       {
+        "id": "tb2",
+        "name": ""
+       },
+       {
+        "id": "<tb1>",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "<sp5>",
+      "machine": null,
+      "name": "new one",
+      "folder": "/w/new",
+      "madeIn": "/w/new",
+      "tabs": [
+       {
+        "id": "<tb6>",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "vps/sp9",
+      "machine": "vps",
+      "name": "app",
+      "folder": "/srv/app",
+      "madeIn": "/srv/app",
+      "tabs": [
+       {
+        "id": "vps/tb9",
+        "name": ""
+       },
+       {
+        "id": "vps/<tb3>",
+        "name": "Bob"
+       }
+      ],
+      "online": true
+     }
+    ],
+    "people": [
+     {
+      "address": "t1",
+      "room": "sp1",
+      "tab": "tb1",
+      "name": "Ada",
+      "app": "kiro-cli",
+      "state": "idle",
+      "seenTurn": 3,
+      "turn": 3,
+      "since": 1003,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "t1 title",
+      "background": null,
+      "posts": 1
+     },
+     {
+      "address": "t2",
+      "room": "sp1",
+      "tab": "tb2",
+      "name": "t2 title",
+      "app": "claude-code",
+      "state": "working",
+      "seenTurn": 0,
+      "turn": 4,
+      "since": 2000,
+      "created": 500,
+      "parent": null,
+      "activity": "Bash(git push origin v1)",
+      "title": "t2 title",
+      "background": null,
+      "posts": 0
+     },
+     {
+      "address": "vps/t9",
+      "room": "vps/sp9",
+      "tab": "vps/tb9",
+      "name": "vps/t9 title",
+      "app": "codex",
+      "state": "working",
+      "seenTurn": 0,
+      "turn": 5,
+      "since": 1005,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "vps/t9 title",
+      "background": null,
+      "posts": 0
+     }
+    ],
+    "shells": [
+     {
+      "address": "new4",
+      "room": "sp1",
+      "tab": "<tb1>",
+      "title": "",
+      "embedded": true
+     },
+     {
+      "address": "vps/new5",
+      "room": "vps/sp9",
+      "tab": "vps/<tb3>",
+      "title": "",
+      "embedded": false
+     },
+     {
+      "address": "new6",
+      "room": "<sp5>",
+      "tab": "<tb6>",
+      "title": "",
+      "embedded": false
+     }
+    ],
+    "secretary": {
+     "enabled": false,
+     "app": null,
+     "spaces": {},
+     "status": "off",
+     "error": null,
+     "standup": null,
+     "person": null
+    },
+    "machines": [
+     {
+      "name": "vps",
+      "target": "u@vps",
+      "state": "connected"
+     }
+    ],
+    "inbox": [],
+    "forwards": {
+     "vps/sp9": {
+      "mine": [
+       {
+        "port": 43117,
+        "addr": "127.0.0.1",
+        "proc": "node",
+        "pid": 7,
+        "cwd": "/srv/app"
+       }
+      ],
+      "other": [],
+      "ok": true,
+      "scanned": true,
+      "forwards": [
+       {
+        "address": "new7",
+        "port": 43117,
+        "local": "<local>"
+       }
+      ]
+     }
+    },
+    "weather": null,
+    "usage": [],
+    "mods": [],
+    "docVersions": {
+     "vps": 2,
+     "": 4
+    }
+   }
+  ],
+  [
+   "forward_stop",
+   {
+    "rooms": [
+     {
+      "id": "sp1",
+      "machine": null,
+      "name": "azabu",
+      "folder": "/w/deep",
+      "madeIn": "/w/azabu",
+      "tabs": [
+       {
+        "id": "tb1",
+        "name": "Ada"
+       },
+       {
+        "id": "tb2",
+        "name": ""
+       },
+       {
+        "id": "<tb1>",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "<sp5>",
+      "machine": null,
+      "name": "new one",
+      "folder": "/w/new",
+      "madeIn": "/w/new",
+      "tabs": [
+       {
+        "id": "<tb6>",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "vps/sp9",
+      "machine": "vps",
+      "name": "app",
+      "folder": "/srv/app",
+      "madeIn": "/srv/app",
+      "tabs": [
+       {
+        "id": "vps/tb9",
+        "name": ""
+       },
+       {
+        "id": "vps/<tb3>",
+        "name": "Bob"
+       }
+      ],
+      "online": true
+     }
+    ],
+    "people": [
+     {
+      "address": "t1",
+      "room": "sp1",
+      "tab": "tb1",
+      "name": "Ada",
+      "app": "kiro-cli",
+      "state": "idle",
+      "seenTurn": 3,
+      "turn": 3,
+      "since": 1003,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "t1 title",
+      "background": null,
+      "posts": 1
+     },
+     {
+      "address": "t2",
+      "room": "sp1",
+      "tab": "tb2",
+      "name": "t2 title",
+      "app": "claude-code",
+      "state": "working",
+      "seenTurn": 0,
+      "turn": 4,
+      "since": 2000,
+      "created": 500,
+      "parent": null,
+      "activity": "Bash(git push origin v1)",
+      "title": "t2 title",
+      "background": null,
+      "posts": 0
+     },
+     {
+      "address": "vps/t9",
+      "room": "vps/sp9",
+      "tab": "vps/tb9",
+      "name": "vps/t9 title",
+      "app": "codex",
+      "state": "working",
+      "seenTurn": 0,
+      "turn": 5,
+      "since": 1005,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "vps/t9 title",
+      "background": null,
+      "posts": 0
+     }
+    ],
+    "shells": [
+     {
+      "address": "new4",
+      "room": "sp1",
+      "tab": "<tb1>",
+      "title": "",
+      "embedded": true
+     },
+     {
+      "address": "vps/new5",
+      "room": "vps/sp9",
+      "tab": "vps/<tb3>",
+      "title": "",
+      "embedded": false
+     },
+     {
+      "address": "new6",
+      "room": "<sp5>",
+      "tab": "<tb6>",
+      "title": "",
+      "embedded": false
+     }
+    ],
+    "secretary": {
+     "enabled": false,
+     "app": null,
+     "spaces": {},
+     "status": "off",
+     "error": null,
+     "standup": null,
+     "person": null
+    },
+    "machines": [
+     {
+      "name": "vps",
+      "target": "u@vps",
+      "state": "connected"
+     }
+    ],
+    "inbox": [],
+    "forwards": {
+     "vps/sp9": {
+      "mine": [
+       {
+        "port": 43117,
+        "addr": "127.0.0.1",
+        "proc": "node",
+        "pid": 7,
+        "cwd": "/srv/app"
+       }
+      ],
+      "other": [],
+      "ok": true,
+      "scanned": true,
+      "forwards": []
+     }
+    },
+    "weather": null,
+    "usage": [],
+    "mods": [],
+    "docVersions": {
+     "vps": 2,
+     "": 4
+    }
+   }
+  ],
+  [
+   "dismiss",
+   {
+    "rooms": [
+     {
+      "id": "sp1",
+      "machine": null,
+      "name": "azabu",
+      "folder": "/w/deep",
+      "madeIn": "/w/azabu",
+      "tabs": [
+       {
+        "id": "tb1",
+        "name": "Ada"
+       },
+       {
+        "id": "tb2",
+        "name": ""
+       },
+       {
+        "id": "<tb1>",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "<sp5>",
+      "machine": null,
+      "name": "new one",
+      "folder": "/w/new",
+      "madeIn": "/w/new",
+      "tabs": [
+       {
+        "id": "<tb6>",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "vps/sp9",
+      "machine": "vps",
+      "name": "app",
+      "folder": "/srv/app",
+      "madeIn": "/srv/app",
+      "tabs": [
+       {
+        "id": "vps/tb9",
+        "name": ""
+       },
+       {
+        "id": "vps/<tb3>",
+        "name": "Bob"
+       }
+      ],
+      "online": true
+     }
+    ],
+    "people": [
+     {
+      "address": "t2",
+      "room": "sp1",
+      "tab": "tb2",
+      "name": "t2 title",
+      "app": "claude-code",
+      "state": "working",
+      "seenTurn": 0,
+      "turn": 4,
+      "since": 2000,
+      "created": 500,
+      "parent": null,
+      "activity": "Bash(git push origin v1)",
+      "title": "t2 title",
+      "background": null,
+      "posts": 0
+     },
+     {
+      "address": "vps/t9",
+      "room": "vps/sp9",
+      "tab": "vps/tb9",
+      "name": "vps/t9 title",
+      "app": "codex",
+      "state": "working",
+      "seenTurn": 0,
+      "turn": 5,
+      "since": 1005,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "vps/t9 title",
+      "background": null,
+      "posts": 0
+     }
+    ],
+    "shells": [
+     {
+      "address": "new4",
+      "room": "sp1",
+      "tab": "<tb1>",
+      "title": "",
+      "embedded": true
+     },
+     {
+      "address": "vps/new5",
+      "room": "vps/sp9",
+      "tab": "vps/<tb3>",
+      "title": "",
+      "embedded": false
+     },
+     {
+      "address": "new6",
+      "room": "<sp5>",
+      "tab": "<tb6>",
+      "title": "",
+      "embedded": false
+     }
+    ],
+    "secretary": {
+     "enabled": false,
+     "app": null,
+     "spaces": {},
+     "status": "off",
+     "error": null,
+     "standup": null,
+     "person": null
+    },
+    "machines": [
+     {
+      "name": "vps",
+      "target": "u@vps",
+      "state": "connected"
+     }
+    ],
+    "inbox": [],
+    "forwards": {
+     "vps/sp9": {
+      "mine": [
+       {
+        "port": 43117,
+        "addr": "127.0.0.1",
+        "proc": "node",
+        "pid": 7,
+        "cwd": "/srv/app"
+       }
+      ],
+      "other": [],
+      "ok": true,
+      "scanned": true,
+      "forwards": []
+     }
+    },
+    "weather": null,
+    "usage": [],
+    "mods": [],
+    "docVersions": {
+     "vps": 2,
+     "": 4
+    }
+   }
+  ],
+  [
+   "close_room",
+   {
+    "rooms": [
+     {
+      "id": "sp1",
+      "machine": null,
+      "name": "azabu",
+      "folder": "/w/deep",
+      "madeIn": "/w/azabu",
+      "tabs": [
+       {
+        "id": "tb1",
+        "name": "Ada"
+       },
+       {
+        "id": "tb2",
+        "name": ""
+       },
+       {
+        "id": "<tb1>",
+        "name": ""
+       }
+      ],
+      "online": true
+     },
+     {
+      "id": "vps/sp9",
+      "machine": "vps",
+      "name": "app",
+      "folder": "/srv/app",
+      "madeIn": "/srv/app",
+      "tabs": [
+       {
+        "id": "vps/tb9",
+        "name": ""
+       },
+       {
+        "id": "vps/<tb3>",
+        "name": "Bob"
+       }
+      ],
+      "online": true
+     }
+    ],
+    "people": [
+     {
+      "address": "t2",
+      "room": "sp1",
+      "tab": "tb2",
+      "name": "t2 title",
+      "app": "claude-code",
+      "state": "working",
+      "seenTurn": 0,
+      "turn": 4,
+      "since": 2000,
+      "created": 500,
+      "parent": null,
+      "activity": "Bash(git push origin v1)",
+      "title": "t2 title",
+      "background": null,
+      "posts": 0
+     },
+     {
+      "address": "vps/t9",
+      "room": "vps/sp9",
+      "tab": "vps/tb9",
+      "name": "vps/t9 title",
+      "app": "codex",
+      "state": "working",
+      "seenTurn": 0,
+      "turn": 5,
+      "since": 1005,
+      "created": 500,
+      "parent": null,
+      "activity": null,
+      "title": "vps/t9 title",
+      "background": null,
+      "posts": 0
+     }
+    ],
+    "shells": [
+     {
+      "address": "new4",
+      "room": "sp1",
+      "tab": "<tb1>",
+      "title": "",
+      "embedded": true
+     },
+     {
+      "address": "vps/new5",
+      "room": "vps/sp9",
+      "tab": "vps/<tb3>",
+      "title": "",
+      "embedded": false
+     }
+    ],
+    "secretary": {
+     "enabled": false,
+     "app": null,
+     "spaces": {},
+     "status": "off",
+     "error": null,
+     "standup": null,
+     "person": null
+    },
+    "machines": [
+     {
+      "name": "vps",
+      "target": "u@vps",
+      "state": "connected"
+     }
+    ],
+    "inbox": [],
+    "forwards": {
+     "vps/sp9": {
+      "mine": [
+       {
+        "port": 43117,
+        "addr": "127.0.0.1",
+        "proc": "node",
+        "pid": 7,
+        "cwd": "/srv/app"
+       }
+      ],
+      "other": [],
+      "ok": true,
+      "scanned": true,
+      "forwards": []
+     }
+    },
+    "weather": null,
+    "usage": [],
+    "mods": [],
+    "docVersions": {
+     "vps": 2,
+     "": 5
+    }
+   }
+  ]
+ ],
+ "reads": [
+  [
+   "doc.get",
+   {
+    "name": "herdr-app",
+    "on": "vps"
+   }
+  ],
+  [
+   "doc.get",
+   {
+    "name": "herdr-app"
+   }
+  ],
+  [
+   "events.subscribe",
+   {
+    "docs": [
+     "herdr-app"
+    ]
+   }
+  ],
+  [
+   "events.subscribe",
+   {}
+  ],
+  [
+   "hello",
+   {
+    "generation": 1
+   }
+  ],
+  [
+   "machine.exec",
+   {
+    "argv": [
+     "sh",
+     "-c",
+     "sha1:d9880e7658b53240a0e7fccfd5c9ce16bd64f64a"
+    ],
+    "on": "vps",
+    "timeout": 10
+   }
+  ],
+  [
+   "machine.exec",
+   {
+    "argv": [
+     "sh",
+     "-c",
+     "sha1:ff0fadd06d38128f07d40e6e902c627731a7af0e",
+     "x",
+     "104"
+    ],
+    "timeout": 5
+   }
+  ],
+  [
+   "machine.list",
+   {}
+  ],
+  [
+   "terminal.get",
+   {
+    "terminal": "new4"
+   }
+  ],
+  [
+   "terminal.list",
+   {}
+  ],
+  [
+   "terminal.read",
+   {
+    "terminal": "t2",
+    "lines": 60
+   }
+  ],
+  [
+   "terminal.read",
+   {
+    "terminal": "t2",
+    "lines": 80
+   }
+  ],
+  [
+   "terminal.read",
+   {
+    "terminal": "vps/t9",
+    "lines": 80
+   }
+  ]
+ ]
+}

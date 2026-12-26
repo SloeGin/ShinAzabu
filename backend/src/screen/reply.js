@@ -160,14 +160,35 @@ export function turnEndAt(jsonl) {
   return null;
 }
 
+// Claude Code's plan panel (/plan, or Claude on its own): Claude writes the plan to this file, the panel draws it, and
+// the reply only says that it is open.
+const PLAN_DRAFT = /[\\/]plans[\\/][0-9a-f-]{36}-drafts[\\/][^\\/]+\.md$/i;
+
+/** The whole plan as a tool result left it, when the tool wrote or edited a plan draft; null for any other line. */
+function planDraft(o) {
+  const r = o?.toolUseResult;
+  if (!r || !PLAN_DRAFT.test(String(r.filePath ?? ""))) return null;
+  if (typeof r.content === "string") return r.content.trim() || null;
+  if (typeof r.originalFile !== "string" || typeof r.newString !== "string" || !r.oldString) return null;
+  // the replacement as a function: a "$&" in the plan is text
+  return r.originalFile[r.replaceAll ? "replaceAll" : "replace"](r.oldString, () => r.newString).trim() || null;
+}
+
+/** The agent's last reply; a plan it drafted for the plan panel in the same turn follows it, under a rule. */
 export function lastReply(jsonl) {
   // A trailing notice or tool call may follow the last readable answer. A new
   // human turn or a tool result invalidates it until the assistant speaks again.
   let paragraphs = [], boundary = false;
+  // the plan and the reply each remember their turn: a later turn's reply does not carry the plan
+  let turn = 0, replyTurn = 0, plan = null, planTurn = -1;
   for (const record of String(jsonl ?? "").split("\n")) {
     let event;
     try { event = JSON.parse(record); } catch { continue; }
+    if (isTurnEnd(event)) { turn++; continue; }
     if (event?.type === "user") {
+      if (typedPrompt(event)) turn++;
+      const draft = planDraft(event);
+      if (draft) { plan = draft; planTurn = turn; }
       if (!isNotice(event)) paragraphs = [];
       boundary = true;
       continue;
@@ -180,9 +201,11 @@ export function lastReply(jsonl) {
       if (boundary) paragraphs = [];
       boundary = false;
       paragraphs.push(block.text);
+      replyTurn = turn;
     }
   }
-  return paragraphs.join("\n\n").trim();
+  const reply = paragraphs.join("\n\n").trim();
+  return reply && plan && planTurn === replyTurn ? `${reply}\n\n---\n\n${plan}` : reply;
 }
 
 /**
@@ -451,4 +474,24 @@ export const modelScript = [
   ...findTranscript,
   '[ -f "$f" ] || exit 3',
   'tail -c 600000 "$f" | grep \'"type":"assistant"\' | grep -v \'"model":"<synthetic>"\' | grep -v \'"isSidechain":true\' | tail -n 3',
+].join("\n");
+
+/**
+ * Does a plan wait for the person's go-ahead? Claude Code's plan panel keeps that in the session log, as rows of its
+ * own; the newest counts. The log alone is not enough: whether closing the panel clears it is not known.
+ */
+export function planWaiting(jsonl) {
+  for (const line of String(jsonl ?? "").split("\n").reverse()) {
+    let o; try { o = JSON.parse(line); } catch { continue; }
+    const r = o?.pluginRow;
+    if (r?.plugin === "cc-plugin-plan" && r.data?.key === "isWaiting") return r.data.value === true;
+  }
+  return false;
+}
+
+// Like transcriptScript, but prints only the newest line that says whether a plan waits, for planWaiting.
+export const planScript = [
+  ...findTranscript,
+  '[ -f "$f" ] || exit 3',
+  'tail -c 20000000 "$f" | grep -F \'"pluginRow":{"plugin":"cc-plugin-plan"\' | grep -F \'"key":"isWaiting"\' | tail -n 1',
 ].join("\n");

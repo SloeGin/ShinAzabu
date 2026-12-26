@@ -1,10 +1,11 @@
 import "./zh.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { World } from "../src/model/world.js";
-import { Files, landedPath } from "../src/services/files.js";
+import { feedRaw, newWorld, overHerdr } from "./over-herdr.js";
+import { Files } from "../src/services/files.js";
+import { landedPath } from "../src/sources/herdr/terminals.js";
 
-const world = () => { const w = new World(); w.applySnapshot([{ address: "t1", state: "live" }, { address: "vps/t5", state: "live" }]); return w; };
+const world = () => { const w = newWorld(); feedRaw(w, [{ address: "t1", state: "live" }, { address: "vps/t5", state: "live" }]); return w; };
 
 test("landedPath: JSON or the last line", () => {
   assert.equal(landedPath('{"path":"/home/u/.herdr/put/a.png"}'), "/home/u/.herdr/put/a.png");
@@ -13,8 +14,8 @@ test("landedPath: JSON or the last line", () => {
 
 test("put_files: local paths as they are; remote files copied with hc put; folders and bad paths refused", async () => {
   const calls = [];
-  const f = new Files({ hc: "/bin/hc", world: world(), stat: (p) => ({ isDirectory: () => p.endsWith("/dir") }),
-    run: async (cmd, args) => { calls.push(args); return { code: 0, stdout: JSON.stringify({ path: `/home/u/put/${args.at(-1).split("/").pop()}` }), stderr: "" }; } });
+  const f = new Files({ world: world(), stat: (p) => ({ isDirectory: () => p.endsWith("/dir") }),
+    terminals: overHerdr({}, { run: async (cmd, args) => { calls.push(args); return { code: 0, stdout: JSON.stringify({ path: `/home/u/put/${args.at(-1).split("/").pop()}` }), stderr: "" }; } }) });
   assert.deepEqual(await f.put({ address: "t1", paths: ["/Users/me/a b.png", "/Users/me/dir"] }), { paths: ["/Users/me/a b.png", "/Users/me/dir"], copied: false });
   assert.equal(calls.length, 0, "local: nothing copied");
   assert.deepEqual(await f.put({ address: "vps/t5", paths: ["/Users/me/a.png"] }), { paths: ["/home/u/put/a.png"], copied: true });

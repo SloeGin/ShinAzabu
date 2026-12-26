@@ -2,7 +2,8 @@ import "./zh.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { GRADIENT_DATA, Fader, LightRegistry, POINT_LIGHT_MAX, fireFactor, SHOP_TIMING, mulberry32 } from "../renderer/scene/style.js";
-import { PRESETS, PRESET_NAMES, pickPreset, parseTime, normalizePreset, composeWeather, overlayPreset, OVERCAST } from "../renderer/scene/weather.js";
+import { parseTime, overlayPreset, OVERCAST } from "../renderer/scene/weather.js";
+import { PRESETS, PRESET_NAMES, pickPreset, normalizePreset, composeWeather } from "./with-azabu.js";
 import { createCamera, clampTarget, portraitScale, CAMERA, ORBIT, MIN_POLAR, wheelIntent, wheelClassifier, zoomOffset, panDelta, VIEWS } from "../renderer/scene/camera.js";
 import { RENDER } from "../renderer/scene/core.js";
 import { deriveView, parseFloor, normBounds } from "../renderer/scene/bounds.js";
@@ -302,7 +303,7 @@ async function modSetup() {
     globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
   }
   const T = globalThis.THREE;
-  const { buildFloor } = await import("../renderer/scene/floor.js");
+  const { buildFloor } = await import("../renderer/themes/azabu/floor.js");
   const { createModPlots, nearestThing } = await import("../renderer/scene/modplots.js");
   const { AreaAnimator } = await import("../renderer/scene/modarea.js");
   const { toon } = await import("../renderer/scene/style.js");
@@ -341,23 +342,23 @@ test("setMods puts the model in both floors' near plot and restores plants when 
   await plots.settled();
   assert.deepEqual(loads, ["shinazabu-mod://printer/area.glb"], "loaded once for both floors");
   assert.deepEqual(results, [{ id: "printer", fits: ["near", "meeting"] }]);
-  const ga = a.areaGroup("near"), gb = b.areaGroup("near");
+  const ga = a.modSlotGroup("near"), gb = b.modSlotGroup("near");
   assert.ok(ga && gb && ga !== gb);
   assert.equal(ga.children.length, 1); assert.equal(gb.children.length, 1);
   const ma = ga.children[0].getObjectByName("Base"), mb = gb.children[0].getObjectByName("Base");
   assert.notEqual(ma, mb, "a clone per floor");
   assert.equal(ma.geometry, mb.geometry, "clones share geometry");
   assert.ok(!tall(a) && !tall(b), "plants gone");
-  assert.equal(a.areaGroup("meeting"), null);
+  assert.equal(a.modSlotGroup("meeting"), null);
   let freed = false; ma.geometry.addEventListener("dispose", () => { freed = true; });
   plots.setMods([mod({ enabled: false })]);
-  assert.equal(a.areaGroup("near"), null); assert.equal(b.areaGroup("near"), null);
+  assert.equal(a.modSlotGroup("near"), null); assert.equal(b.modSlotGroup("near"), null);
   assert.ok(tall(a) && tall(b), "plants back");
   assert.equal(freed, true, "the model is freed when no longer used");
   // a floor rebuilt later (attach) gets the area again
   plots.setMods([mod()]); await plots.settled();
   const c = floor({ x: 80, z: 0 }); plots.attach(c);
-  assert.equal(c.areaGroup("near").children.length, 1);
+  assert.equal(c.modSlotGroup("near").children.length, 1);
   assert.equal(loads.length, 2, "re-enabled: loaded again");
   plots.detach(c); c.dispose();
   plots.dispose(); a.dispose(); b.dispose();
@@ -366,12 +367,12 @@ test("setMods puts the model in both floors' near plot and restores plants when 
 test("a box-sized model fills either plot's mod box exactly; its front (+z) faces where people come from: the office (-z) on the near plot, the door (+z) in the meeting room", async () => {
   const { T, floor, plots, mod, setAnswer, clips } = await modSetup();
   const { AreaAnimator } = await import("../renderer/scene/modarea.js");
-  const { planFloor, modBox, MOD_BOX } = await import("../renderer/scene/floorplan.js");
+  const { planFloor, modBox } = await import("../renderer/themes/azabu/floorplan.js"), { MOD_BOX } = await import("../renderer/scene/modbox.js");
   const { toon } = await import("../renderer/scene/style.js");
   // a model exactly the box's size (3.8 along its x, 3.0 along its front axis z), 1.0 high, its origin at the box centre
   const big = () => {
     const root = new T.Group();
-    const m = new T.Mesh(new T.BoxGeometry(MOD_BOX.dx1 - MOD_BOX.dx0, 1, MOD_BOX.dz1 - MOD_BOX.dz0), toon(0x6c7a89)); m.position.y = 0.5; m.name = "Printer";
+    const m = new T.Mesh(new T.BoxGeometry(MOD_BOX.w, 1, MOD_BOX.d), toon(0x6c7a89)); m.position.y = 0.5; m.name = "Printer";
     root.add(m);
     return root;
   };
@@ -387,7 +388,7 @@ test("a box-sized model fills either plot's mod box exactly; its front (+z) face
   };
   for (const which of ["near", "meeting"]) {
     plots.setMods([mod({ area: which, version: `1.0.${which.length}` })]); await plots.settled();
-    const g = f.areaGroup(which), root = g.children[0];
+    const g = f.modSlotGroup(which), root = g.children[0];
     assert.ok(Math.abs(g.rotation.y - (which === "near" ? Math.PI : 0)) < 1e-9, which);
     const bb = fitsIn(root, worldBox(which));
     assert.ok(Math.abs(bb.max.x - bb.min.x - 3.8) < 1e-6 && Math.abs(bb.max.z - bb.min.z - 3.0) < 1e-6, `${which}: filled edge to edge`);
@@ -396,7 +397,7 @@ test("a box-sized model fills either plot's mod box exactly; its front (+z) face
   }
   // the unread marker sits above the entry object
   plots.setMods([mod({ area: "near", version: "1.0.4", unread: 3 })]); await plots.settled();
-  const root = f.areaGroup("near").children[0], sp = root.getObjectByProperty("isSprite", true);
+  const root = f.modSlotGroup("near").children[0], sp = root.getObjectByProperty("isSprite", true);
   root.updateWorldMatrix(true, true);
   const eb = new T.Box3().setFromObject(root.getObjectByName("Printer")), sw = sp.getWorldPosition(new T.Vector3());
   assert.ok(sw.y > eb.max.y && Math.abs(sw.x - (eb.min.x + eb.max.x) / 2) < 1e-6 && Math.abs(sw.z - (eb.min.z + eb.max.z) / 2) < 1e-6, "marker centred above the entry");
@@ -409,14 +410,14 @@ test("a model that does not fit near is not placed there and reports fits", asyn
   setAnswer((url, area) => { const root = model(); return { root, animator: new AreaAnimator(root, clips, area), fits: ["meeting"] }; });
   const f = floor({ x: 0, z: 0 }); plots.attach(f);
   plots.setMods([mod()]); await plots.settled();
-  assert.equal(f.areaGroup("near"), null, "too tall for near");
+  assert.equal(f.modSlotGroup("near"), null, "too tall for near");
   assert.ok(tall(f));
   assert.deepEqual(results, [{ id: "printer", fits: ["meeting"] }]);
   plots.setMods([mod({ area: "meeting", glass: false })]); await plots.settled();
-  assert.equal(f.areaGroup("meeting").children.length, 1, "fits the meeting room");
+  assert.equal(f.modSlotGroup("meeting").children.length, 1, "fits the meeting room");
   assert.equal(results.length, 1, "same version: not reloaded");
   plots.setMods([mod({ area: "meeting", status: "invalid" })]);
-  assert.equal(f.areaGroup("meeting"), null, "an invalid mod is never placed");
+  assert.equal(f.modSlotGroup("meeting"), null, "an invalid mod is never placed");
   plots.dispose(); f.dispose();
 });
 
@@ -425,7 +426,7 @@ test("a load error leaves the default content and reports the error", async () =
   setAnswer(() => ({ error: "model is taller than 2.6 m" }));
   const f = floor({ x: 0, z: 0 }); plots.attach(f);
   plots.setMods([mod()]); await plots.settled();
-  assert.equal(f.areaGroup("near"), null);
+  assert.equal(f.modSlotGroup("near"), null);
   assert.ok(tall(f));
   assert.deepEqual(results, [{ id: "printer", error: "model is taller than 2.6 m" }]);
   setAnswer(() => { throw new Error("boom"); });
@@ -439,7 +440,7 @@ test("unread marker appears at 1, shows 99+ over 99, hides at 0; state, events a
   const f = floor({ x: 0, z: 0 }); plots.attach(f);
   plots.setMods([mod()]); await plots.settled();
   assert.equal(plots.marker(f, "near"), null, "no marker at 0");
-  const root = f.areaGroup("near").children[0];
+  const root = f.modSlotGroup("near").children[0];
   const shown = () => ["Paper1", "Paper2"].map((n) => root.getObjectByName(n).visible);
   assert.deepEqual(shown(), [false, false], "a fresh placement at 0 unread hides the binding nodes (authored visible)");
   plots.setMods([mod({ unread: 1 })]);
@@ -466,7 +467,7 @@ test("unread marker appears at 1, shows 99+ over 99, hides at 0; state, events a
   // a fresh placement (another floor attached) at 2 unread shows exactly two sheets
   plots.setMods([mod({ unread: 2 })]);
   const g = floor({ x: 40, z: 0 }); plots.attach(g);
-  const r2 = g.areaGroup("near").children[0];
+  const r2 = g.modSlotGroup("near").children[0];
   assert.deepEqual(["Paper1", "Paper2"].map((n) => r2.getObjectByName(n).visible), [true, true]);
   assert.deepEqual(plots.marker(g, "near"), { visible: true, text: "2" });
   plots.detach(g); g.dispose();
@@ -478,7 +479,7 @@ test("the entry object is picked by ray and lit on hover; nearestThing picks the
   const { T, floor, plots, mod, nearestThing } = await modSetup();
   const f = floor({ x: 0, z: 0 }); plots.attach(f);
   plots.setMods([mod()]); await plots.settled();
-  const root = f.areaGroup("near").children[0];
+  const root = f.modSlotGroup("near").children[0];
   root.updateWorldMatrix(true, true);
   const body = root.getObjectByName("Printer").children[0], base = root.getObjectByName("Base");
   const at = (o) => new T.Box3().setFromObject(o).getCenter(new T.Vector3());
@@ -501,4 +502,54 @@ test("the entry object is picked by ray and lit on hover; nearestThing picks the
   assert.deepEqual(nearestThing(null, { thing: "a", distance: 3 }, { thing: "b", distance: 2 }), { thing: "b", distance: 2 });
   assert.equal(nearestThing(null, null), null);
   plots.dispose(); f.dispose();
+});
+
+test("the reception computer says which enabled mods without an area have unread, most first, on every floor", async () => {
+  const { T, floor, plots, mod } = await modSetup();
+  const a = floor({ x: 0, z: 0 }), b = floor({ x: 40, z: 0 });
+  plots.attach(a); plots.attach(b);
+  const bare = (id, unread, o = {}) => mod({ id, area: null, unread, ...o });
+  assert.equal(plots.receptionMarker(a), null, "nothing unread: none is made");
+  plots.setMods([bare("chat", 2), bare("mail", 3), bare("off", 7, { enabled: false }), bare("bad", 7, { status: "invalid" }), mod({ unread: 9 })]);
+  await plots.settled();
+  for (const f of [a, b]) assert.deepEqual(plots.receptionMarker(f), { visible: true, text: "mail 3 · chat 2" });
+  assert.deepEqual(plots.marker(a, "near"), { visible: true, text: "9" }, "a mod with an area keeps its own");
+  const pick = b.group.getObjectByName("reception-pick"), sprite = b.group.getObjectByName("reception-unread");
+  sprite.updateWorldMatrix(true, false); pick.updateWorldMatrix(true, false);
+  const box = new T.Box3().setFromObject(pick), at = sprite.getWorldPosition(new T.Vector3());
+  assert.ok(at.y > box.max.y && Math.abs(at.x - (box.min.x + box.max.x) / 2) < 1e-6 && Math.abs(at.z - (box.min.z + box.max.z) / 2) < 1e-6, "centred above the computer");
+  plots.setMods([bare("chat", 120)]);
+  assert.deepEqual(plots.receptionMarker(a), { visible: true, text: "chat 99+" });
+  plots.setMods([bare("a", 1), bare("b", 2), bare("c", 3), bare("d", 4)]);
+  assert.deepEqual(plots.receptionMarker(a), { visible: true, text: "d 4 · c 3 · b 2 · …" }, "three at most, then …");
+  plots.setMods([bare("chat", 0)]);
+  assert.equal(plots.receptionMarker(a).visible, false);
+  plots.setMods([bare("chat", 4)]);
+  plots.detach(b); b.dispose();
+  const c = floor({ x: 80, z: 0 }); plots.attach(c);         // a floor rebuilt later
+  assert.deepEqual(plots.receptionMarker(c), { visible: true, text: "chat 4" });
+  plots.setMods([mod({ id: "chat", area: "near", unread: 4 })]);
+  assert.equal(plots.receptionMarker(a).visible, false, "given an area: it counts there");
+  plots.dispose(); a.dispose(); c.dispose();
+});
+
+test("the reception bubble loads each mod's icon once and draws it when it comes; without one, the name's first letter", async () => {
+  const { floor, mod } = await modSetup();
+  const { createModPlots } = await import("../renderer/scene/modplots.js");
+  const asked = [], g = globalThis.document.createElement("canvas").getContext("2d");
+  const drawn = [], letters = [], before = { drawImage: g.drawImage, fillText: g.fillText };
+  g.drawImage = (img) => drawn.push(img.name); g.fillText = (t) => letters.push(t);
+  try {
+    const plots = createModPlots({ load: async () => ({ error: "none" }), loadIcon: async (url) => { asked.push(url); return url.includes("mail") ? null : { name: "chat-icon" }; } });
+    const f = floor({ x: 0, z: 0 });
+    plots.attach(f);
+    const list = (n) => [mod({ id: "chat", name: "Chat", icon: "icon.svg", area: null, unread: n }), mod({ id: "mail", name: "Mail", icon: "m.png", area: null, unread: 1 }), mod({ id: "quiet", icon: "q.svg", area: null, unread: 0 })];
+    plots.setMods(list(2)); await plots.settled();
+    assert.deepEqual(asked, ["shinazabu-mod://chat/icon.svg", "shinazabu-mod://mail/m.png"], "only those with something unread");
+    assert.ok(drawn.includes("chat-icon"));
+    assert.ok(letters.includes("M"));
+    plots.setMods(list(3)); await plots.settled();
+    assert.equal(asked.length, 2);
+    plots.dispose(); f.dispose();
+  } finally { Object.assign(g, before); }
 });

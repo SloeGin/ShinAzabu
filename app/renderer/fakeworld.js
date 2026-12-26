@@ -1,5 +1,9 @@
-// Fake worlds for screenshots and perf runs (--world demo | busy | welcome). Same shape as the backend world
-// (app/test/fixtures/world.json): rooms, people, shells, machines, inbox, forwards. Deterministic.
+// Fake worlds for screenshots and perf runs (--world demo | busy | welcome | sizes:…). Same shape as the backend world
+// (app/test/fixtures/world.json): rooms, people, shells, machines, inbox, forwards, secretary. Deterministic.
+
+import { t } from "./i18n.js";
+import { agentsOf, secretaryPerson } from "./secretary.js";
+import { sizesOf } from "./worldname.js";
 
 const REMOTE = "10.0.0.20";
 const room = (id, name, { machine = null, online = true, folder } = {}) => ({
@@ -37,7 +41,7 @@ export function demoWorld() {
   people.push(person(data, "working", "backfill"), person(data, "blocked", "schema migration"), person(data, "working", "dbt models", { app: "codex" }));
   remote(people, rooms);
   // docs-site has a free desk: the terminal takes it; the hello-fax sample holds the near plot
-  return { ...world(rooms, people, [officeShell(docs)]), mods: fakeMods() };
+  return { ...world(rooms, people, [officeShell(docs)]), mods: fakeMods(), secretary: fakeSecretary(rooms) };
 }
 
 /** 15 agents across 8 local spaces (the perf / busy screenshot world), plus the remote floor. */
@@ -58,7 +62,7 @@ export function busyWorld() {
     }
   });
   remote(people, rooms);
-  return world(rooms, people, [officeShell(rooms[4])]);   // mobile-app (one agent): the terminal takes its free desk
+  return { ...world(rooms, people, [officeShell(rooms[4])]), secretary: fakeSecretary(rooms) };   // mobile-app (one agent): the terminal takes its free desk
 }
 
 function world(rooms, people, shells = [], machines = [{ name: REMOTE, host: "devbox", state: "connected", temporary: false, target: REMOTE }]) {
@@ -78,7 +82,27 @@ export function welcomeWorld() {
   return world([blog, api], people, shells, []);
 }
 
-export function fakeWorld(name) { return name === "busy" ? busyWorld() : name === "demo" ? demoWorld() : name === "welcome" ? welcomeWorld() : null; }
+/** --world sizes:8,2,2: local spaces with that many people (how a theme looks with few and with many). */
+export function sizedWorld(sizes) {
+  n = 0;
+  const names = ["shinazabu", "sketchbook", "api-gateway", "data-pipeline", "mobile-app", "infra-terraform", "docs-site", "ml-eval"], states = ["working", "idle", "blocked", "working", "idle", "done", "idle"];
+  const rooms = sizes.map((_, i) => room(`sp-${i}`, i < names.length ? names[i] : `${names[i % names.length]}-${Math.floor(i / names.length) + 1}`));
+  let k = 0; const people = rooms.flatMap((r, i) => Array.from({ length: sizes[i] }, (_, c) => person(r, states[k++ % states.length], `task ${c + 1}`)));
+  return { ...world(rooms, people, [officeShell(rooms[rooms.length - 1])], []), secretary: { ...fakeSecretary([]), standup: { ...IDLE_STANDUP } } };
+}
+
+export function fakeWorld(name) {
+  const sizes = sizesOf(name);
+  return sizes ? sizedWorld(sizes) : name === "busy" ? busyWorld() : name === "demo" ? demoWorld() : name === "welcome" ? welcomeWorld() : null;
+}
+
+/** --usage: made-up subscriptions, as the backend's state.usage has them. */
+export function fakeUsage(name) {
+  const e = (app, label, code, windows) => ({ app, name: label, code, icon: app, at: 0, stale: name === "stale", windows: Object.entries(windows).map(([span, [left, timeLeft]]) => ({ span, left, timeLeft, resetsAt: null })) });
+  if (name === "low") return [e("claude", "Claude", "CLDE", { "5H": [8, 55], WK: [41, 30] }), e("kiro", "Kiro", "KIRO", { MO: [12, 20] }), e("codex", "Codex", "CODX", { "5H": [55, 70], WK: [23, 50] })];
+  const all = [e("claude", "Claude", "CLDE", { "5H": [72, 40], WK: [38, 64] }), e("codex", "Codex", "CODX", { "5H": [93, 80], WK: [61, 45] }), e("kiro", "Kiro", "KIRO", { MO: [98, 20] })];
+  return name === "0" ? [] : name === "1" ? all.slice(0, 1) : all;
+}
 
 /** F5 shots: the same world plus one new person in a local room with a free desk (a walk-in from the elevator). */
 export function withWalkIn(world) {
@@ -88,6 +112,58 @@ export function withWalkIn(world) {
   const p = { address: "t-walkin", room: r.id, tab: r.tabs[0].id, name: "new arrival", app: "claude-code", state: "working", parent: null, activity: null, title: "new arrival", since: 1796400000000 };
   return { ...world, people: [...world.people, p] };
 }
+
+// ---- the secretary: demo and busy have one, waiting at a sample standup list (the welcome world has none) ----
+const NOW = 1796400000000 + 3600_000, HOUR = 3600_000;
+const APP_ID = { akemi: "akemi-code", claude: "claude-code", codex: "codex", antigravity: "antigravity", kiro: "kiro-cli", opencode: "opencode" };
+// [space name, status, title, detail]; both worlds have these four spaces
+const FAKE_ITEMS = [
+  ["shinazabu", "done", "Desk pods fit their zones", "Layout tests cover every pod size."],
+  ["shinazabu", "open", "Review the shader changes", "Waiting for a permission to run the build."],
+  ["sketchbook", "done", "Release notes drafted", ""],
+  ["api-gateway", "done", "Rate limiter returns Retry-After", "The load test passes at 500 requests a second."],
+  ["data-pipeline", "open", "Schema migration to v2", "Dry run first, then the real database."],
+  ["data-pipeline", "open", "Backfill the March partitions", ""],
+];
+const FAKE_LEFT_OUT = [["shinazabu", "notes", "Tidied the notes file and removed two stale links."], ["api-gateway", "load test", ""]];
+const spacesByName = (rooms) => new Map(rooms.filter((r) => !r.machine).map((r) => [r.name, r]));
+/** The sample list from the allowed spaces (`allowed`: id → allowedAt): as in the real one, only what is from after that. */
+function fakeList(rooms, allowed) {
+  const byName = spacesByName(rooms), of = (name, at) => { const r = byName.get(name); return r && Object.hasOwn(allowed, r.id) && at >= allowed[r.id] ? r : null; };
+  return {
+    items: FAKE_ITEMS.flatMap(([name, status, title, detail], i) => {
+      const r = of(name, NOW - (i + 1) * HOUR);
+      return r ? [{ id: `i${i + 1}`, status, room: r.id, space: name, title, detail, refs: [`r${i + 1}`] }] : [];
+    }),
+    leftOut: FAKE_LEFT_OUT.flatMap(([space, name, line], i) => {
+      const at = NOW - (i + 2) * HOUR;
+      return of(space, at) ? [{ id: `l${i + 1}`, space, name, at, line }] : [];
+    }),
+  };
+}
+/** report.md from the ticked items: what was finished, then what continues. */
+export function fakeReport(items) {
+  const part = (title, status) => {
+    const lines = items.filter((x) => x.status === status).map((x) => `- **${x.space}**: ${x.title}${x.detail ? `. ${x.detail}` : ""}`);
+    return lines.length ? [`## ${title}`, "", ...lines, ""] : [];
+  };
+  return [...part("Finished", "done"), ...part("Today", "open")].join("\n").trimEnd();
+}
+const IDLE_STANDUP = { id: null, phase: "idle", from: null, to: null, items: [], leftOut: [], report: null, madeAt: null, error: null, empty: null, unseen: false };
+const fakeSecretaryPerson = (app) => ({ address: "tsec", room: null, tab: null, kind: "secretary", name: t("秘书"), app: APP_ID[app], state: "idle",
+  turn: 2, seenTurn: 2, since: NOW, parent: null, activity: null, posts: 1, title: "" });
+function fakeSecretary(rooms) {
+  const byName = spacesByName(rooms);
+  const spaces = Object.fromEntries([...new Set(FAKE_ITEMS.map(([name]) => name))].filter((name) => byName.has(name)).map((name) => [byName.get(name).id, NOW - 48 * HOUR]));
+  return { enabled: true, app: "claude", spaces, status: "ready", error: null, person: fakeSecretaryPerson("claude"),
+    standup: { ...IDLE_STANDUP, id: "20261201-demo", phase: "picking", from: NOW - 24 * HOUR, to: NOW, ...fakeList(rooms, spaces), unseen: true } };
+}
+const FAKE_SECRETARY_POSTS = (address, at) => [
+  { id: `${address}#2`, at: at - 3 * 60e3, kind: "done", markdown: "The list is ready: **three finished**, three still open. Pick what goes into the report.", source: "transcript" },
+  { id: `${address}#p2`, at: at - 4 * 60e3, kind: "prompt", markdown: "Make the standup list.", source: "office" },
+  { id: `${address}#1`, at: at - 40 * 60e3, kind: "done", markdown: "Yesterday you finished the rate limiter work. The schema migration is **still open**.", source: "transcript" },
+  { id: `${address}#p1`, at: at - 41 * 60e3, kind: "prompt", markdown: "What did I finish yesterday?", source: "office" },
+];
 
 // ---- F6: inbox and backend ops for the fake worlds (shots must never act on a live terminal) ----
 const ASK_Q = "Bash command\n  npm run migrate -- --dry-run --schema=v2\n  Dry-run the schema migration on the test database\nDo you want to proceed?";
@@ -230,7 +306,7 @@ export function fakeMods(opts) {
       return { id: `msg-${n - i}`, title, line, at: 1796400000000 + (n - i) * 5 * 60000 };
     });
     return [{
-      id: opts.id, name: opts.id, version: "0.0.0", icon: "icon.svg", panel: null, area: "near", glass: true,
+      id: opts.id, name: opts.id, version: "0.0.0", icon: "icon.svg", panel: null, area: opts.slot === "meeting" ? "meeting" : "near", glass: true,
       manifestArea: null, enabled: true, consented: true, status: "running", reason: null, log: [],
       unread: n, state: opts.state || "idle", entries,
     }];
@@ -272,7 +348,7 @@ export function fakeOps(getWorld, log = (...a) => console.log("[fake]", ...a), {
       return { w: { ...w, shells: [...(w.shells ?? []), sh] }, address };
     }
     const address = `${room.machine ? room.machine + "/" : ""}tf${++seq}`;
-    const appId = app === "akemi" ? "akemi-code" : app === "codex" ? "codex" : app === "antigravity" ? "antigravity" : app === "kiro" ? "kiro-cli" : "claude-code";
+    const appId = APP_ID[app] ?? "claude-code";
     const p = { address, room: room.id, tab: room.tabs?.[0]?.id ?? null, name: name || (app === "claude" ? "claude" : app), app: appId,
       state: "working", parent: null, activity: null, title: name || app, since: Date.now() };
     return { w: { ...w, people: [...w.people, p] }, address };
@@ -294,10 +370,138 @@ export function fakeOps(getWorld, log = (...a) => console.log("[fake]", ...a), {
     postFaxes(id);
     if (m.entries.length > 0) modEvent?.(id, "newMessage", entries.length);   // from idle, the unread state's enter plays it
   };
+  // the secretary's ops, refusing what backend/src/secretary refuses; starting and the standup's steps take a moment
+  let run = 0, boot = 0;            // a later one gives up what is still on its way
+  let kept = null, folder = false;  // while off: the standup to come back to, and whether there were files
+  let last = null;                  // the last report: { id, from, to, madeAt, report }
+  const replaces = () => !!last && Date.now() - last.madeAt <= 30 * 60e3;   // as the backend: a new one starts from the same point
+  const idle = () => ({ ...IDLE_STANDUP, from: last && (replaces() ? last.from : last.to), madeAt: last?.madeAt ?? null });
+  const dropped = new Set();
+  const nothing = (window) => (last ? { ...IDLE_STANDUP, ...last, phase: "ready", empty: "nothing" } : { ...IDLE_STANDUP, ...window, empty: "nothing" });
+  const secretaryNow = () => {
+    const s = getWorld().secretary;
+    if (!s) throw new Error(t("这个办公室没有秘书"));
+    return s;
+  };
+  const mark = () => Math.max(Date.now(), NOW + 1);   // after every sample item, whatever this machine's clock says
+  const patchSec = (patch) => { const now = getWorld(); setWorld?.({ ...now, secretary: { ...now.secretary, ...patch } }); };
+  const patchStandup = (patch) => patchSec({ standup: { ...secretaryNow().standup, ...patch } });
+  const personState = (state) => { const p = secretaryNow().person; if (p) patchSec({ person: { ...p, state } }); };
+  const later = (ms, live, fn) => setTimeout(() => { if (live()) fn(); }, ms);
+  const startAgent = () => {
+    const mine = ++boot;
+    patchSec({ status: "starting", error: null, person: null });
+    later(600, () => mine === boot, () => patchSec({ status: "ready", person: fakeSecretaryPerson(secretaryNow().app) }));
+  };
+  const needOn = () => { if (!secretaryNow().enabled) throw new Error(t("秘书没有打开")); };
+  const needFolder = () => { if (!secretaryNow().enabled && !folder) throw new Error(t("还没有秘书的文件夹")); };
+  const giveUp = () => {
+    const u = secretaryNow().standup;
+    if (!u || u.phase === "idle" || u.phase === "ready") return;
+    run++;
+    patchSec({ standup: idle() });
+    personState("idle");
+  };
+  const secretaryOps = {
+    secretary_set({ enabled, app }) {
+      const was = secretaryNow(), type = app === undefined ? was.app : app, on = enabled === undefined ? was.enabled : enabled;
+      if (app !== undefined && !Object.hasOwn(APP_ID, app)) throw new Error(t("不支持的 agent 类型：{app}", { app: String(app) }));
+      if (typeof on !== "boolean") throw new Error("enabled must be true or false");
+      if (on && !type) throw new Error(t("先选择 agent 类型"));
+      if (!on) {
+        if (was.enabled) { giveUp(); kept = secretaryNow().standup; folder = true; }
+        boot++;
+        patchSec({ enabled: false, app: type, status: "off", error: null, person: null, standup: null });
+        return;
+      }
+      const restart = !was.enabled || type !== was.app;
+      patchSec({ enabled: true, app: type, standup: was.standup ?? kept ?? idle() });
+      if (restart) startAgent();
+    },
+    secretary_space({ roomId, allowed }) {
+      needOn();
+      if (typeof allowed !== "boolean") throw new Error("allowed must be true or false");
+      const { spaces } = secretaryNow(), has = Object.hasOwn(spaces, roomId);
+      if (!(has && !allowed) && !getWorld().rooms.some((r) => r.id === roomId)) throw new Error(t("未知房间 {id}", { id: String(roomId) }));
+      if (has === allowed) return;
+      if (allowed) { patchSec({ spaces: { ...spaces, [roomId]: mark() } }); return; }
+      patchSec({ spaces: Object.fromEntries(Object.entries(spaces).filter(([id]) => id !== roomId)) });
+      giveUp();
+      startAgent();
+    },
+    secretary_clear({ what }) {
+      if (!["soul", "memory", "records"].includes(what)) throw new Error("what must be soul, memory or records");
+      needFolder();
+      if (what === "records") {
+        run++; dropped.clear(); kept = last = null;
+        // as the backend does: every allowed space counts from now, so nothing from before is listed again
+        const since = mark();
+        patchSec({ spaces: Object.fromEntries(Object.keys(secretaryNow().spaces).map((id) => [id, since])) });
+        if (secretaryNow().enabled) { patchSec({ standup: IDLE_STANDUP }); personState("idle"); }
+      }
+      if (secretaryNow().enabled) startAgent();
+    },
+    secretary_open({ what }) {
+      if (what !== "folder" && what !== "soul") throw new Error("what must be folder or soul");
+      needFolder();
+    },
+    secretary_watch({ on }) { if (typeof on !== "boolean") throw new Error("on must be true or false"); },   // no notifications here
+    secretary_standup({ do: what, ids, itemId }) {
+      needOn();
+      const u = secretaryNow().standup;
+      const picking = () => { if (u.phase !== "picking") throw new Error(t("现在没有等待选择的列表")); };
+      switch (what) {
+        case "prepare": {
+          if (["collecting", "listing", "reporting"].includes(u.phase)) return;
+          const mine = ++run, live = () => mine === run, to = Date.now(), { spaces } = secretaryNow();
+          const window = { from: idle().from ?? to - 24 * HOUR, to, madeAt: last?.madeAt ?? null };
+          const list = fakeList(getWorld().rooms, spaces), items = list.items.filter((x) => !dropped.has(x.id));
+          const empty = !Object.keys(spaces).length ? "no-spaces" : !items.length && !list.leftOut.length ? "nothing" : null;
+          if (empty) { patchSec({ standup: empty === "nothing" ? nothing(window) : { ...IDLE_STANDUP, ...window, empty } }); return; }
+          patchSec({ standup: { ...IDLE_STANDUP, ...window, id: `fake-${mine}`, phase: "collecting" } });
+          later(300, live, () => { patchStandup({ phase: "listing" }); personState("working"); });
+          later(1200, live, () => { patchStandup({ phase: "picking", items, leftOut: list.leftOut, unseen: true }); personState("idle"); });
+          return;
+        }
+        case "report": {
+          picking();
+          if (!Array.isArray(ids) || !ids.length) throw new Error(t("至少选一个条目"));
+          if (!ids.every((id) => u.items.some((x) => x.id === id))) throw new Error(t("列表里没有这个条目"));
+          const mine = ++run, report = fakeReport(u.items.filter((x) => ids.includes(x.id)));
+          patchStandup({ phase: "reporting", unseen: false });
+          personState("working");
+          later(900, () => mine === run, () => { last = { id: u.id, from: u.from, to: u.to, madeAt: Date.now(), report }; patchStandup({ phase: "ready", report, madeAt: last.madeAt, unseen: true }); personState("idle"); });
+          return;
+        }
+        case "drop": {
+          picking();
+          const item = u.items.find((x) => x.id === itemId);
+          if (!item) throw new Error(t("列表里没有这个条目"));
+          if (item.status !== "open") throw new Error(t("只能去掉没做完的条目"));
+          dropped.add(itemId);
+          const items = u.items.filter((x) => x !== item);
+          if (items.length || u.leftOut.length) patchStandup({ items });
+          else patchSec({ standup: nothing({ from: u.from, to: u.to, madeAt: u.madeAt }) });
+          return;
+        }
+        case "retry":   // nothing here ever fails
+          if (u.phase !== "failed") throw new Error(t("没有失败的步骤可以重试"));
+          return;
+        case "seen": if (u.unseen) patchStandup({ unseen: false }); return;
+        default: throw new Error("do must be prepare, report, drop, retry or seen");
+      }
+    },
+  };
   const timer = modEvery > 0 ? setInterval(() => faxArrives("hello-fax"), modEvery) : null;
   const request = async (op, args = {}) => {
     const w = getWorld();
     const p = (w.people ?? []).find((x) => x.address === args.address);
+    const agent = agentsOf(w).find((x) => x.address === args.address);   // the secretary too: only to read by address
+    if (Object.hasOwn(secretaryOps, op)) {
+      log(op, JSON.stringify(args));
+      secretaryOps[op](args);
+      return null;
+    }
     switch (op) {
       case "list_dirs": await wait(60); return fakeListDirs(w, args);
       case "list_sessions": {
@@ -366,7 +570,8 @@ export function fakeOps(getWorld, log = (...a) => console.log("[fake]", ...a), {
       case "settings_get": await wait(80); return { ...settings };
       case "settings_set": { await wait(200); settings = { ...settings, ...(args.settings ?? args) }; log(op, JSON.stringify(args)); return { ...settings }; }
       case "reply":
-        if (!p) throw new Error("unknown person");
+        if (!agent) throw new Error("unknown person");
+        if (agent === secretaryPerson(w)) return { markdown: FAKE_SECRETARY_POSTS(agent.address, Date.now())[0].markdown, source: "transcript" };
         return p.state === "done" ? { markdown: FAKE_REPLY, source: "transcript" }
           : { markdown: `OK, I'll read the code around **${p.name}** first and then report back.`, source: "screen" };
       case "put_files": await wait(300); return { paths: String(args.address).includes("/") ? args.paths.map((x) => `/home/demo/.herdr/put/${x.split("/").pop()}`) : args.paths, copied: String(args.address).includes("/") };
@@ -389,8 +594,9 @@ export function fakeOps(getWorld, log = (...a) => console.log("[fake]", ...a), {
         return { closed: 1 };
       }
       case "posts": {
-        if (!p) throw new Error("unknown person");
+        if (!agent) throw new Error("unknown person");
         const at = Date.now();
+        if (agent === secretaryPerson(w)) return FAKE_SECRETARY_POSTS(agent.address, at);
         const older = [
           { id: `${p.address}#p2`, at: at - 1.5 * 60e3, kind: "prompt", markdown: "Go on and finish the rest", source: "office" },
           { id: `${p.address}#2`, at: at - 25 * 60e3, kind: "done", markdown: `Added the tests for **${p.name}**; \`npm test\` passes.`, source: "transcript" },

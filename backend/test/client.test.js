@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CoreClient } from "../src/core/client.js";
+import { CoreClient } from "../src/sources/herdr/client.js";
 
 const fake = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-hc.js");
 const mk = (scenario = "basic") => new CoreClient({ command: process.execPath, args: [fake, scenario] });

@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { overHerdr } from "./over-herdr.js";
+import { ScreenAgents } from "../src/services/screen-agents.js";
 import { Leftovers, CONFIRM_MS } from "../src/services/leftover.js";
 
 // a fake core: terminal.list returns `listed`, terminal.label is recorded
@@ -11,7 +13,7 @@ function harness(listed = []) {
     call: async (method, params) => { calls.push([method, params]); return method === "terminal.list" ? { terminals: core.listed } : {}; },
   };
   const timers = { setTimeout: (fn) => { const k = ++id; q.set(k, fn); return k; }, clearTimeout: (k) => q.delete(k) };
-  const l = new Leftovers({ core, timers });
+  const l = new Leftovers({ terminals: overHerdr(core), agents: new ScreenAgents({ terminals: null }), timers });
   const fire = async () => { for (const [k, fn] of [...q]) { q.delete(k); fn(); } await l.idle(); };
   return { core, calls, l, fire, pending: () => q.size };
 }
@@ -70,4 +72,14 @@ test("one confirm per shell while it waits; a failed call is logged and does not
   await h.fire();
   assert.match(logs[0], /t1.*nope/);
   assert.ok(CONFIRM_MS >= 5000, "longer than the world's status grace");
+});
+
+test("the secretary's shell never becomes an office terminal", async () => {
+  const t = term("t1");
+  t.labels["shinazabu.secretary"] = "k1";
+  const h = harness([t]);
+  h.l.observe(st([agent("t1")], []));
+  h.l.observe(st([], [shell("t1")]));
+  await h.fire();
+  assert.equal(labels(h.calls).length, 0);
 });

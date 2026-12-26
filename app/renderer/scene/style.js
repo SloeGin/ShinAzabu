@@ -374,7 +374,7 @@ export class LightRegistry {
    * Registry-wide daylight factor (0..1]: multiplies every lamp's point intensity and sprite / pool opacity
    * (not glows or emissives), now and for lamps added later. Registered values are the night values. While a
    * lamp is lit the scaled values never drop below Prompt v4 §7's floors (point ≥ 0.5, pool ≥ 0.15) when the
-   * registered value was within range. office.js sets it from the weather preset (DAYLIGHT_SCALE).
+   * registered value was within range. office.js sets it from the weather preset (the look's `daylight`).
    */
   setDaylight(k) {
     this.daylight = clamp(k, 0.05, 1);

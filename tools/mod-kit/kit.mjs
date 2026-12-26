@@ -11,7 +11,9 @@
 // Every mesh is plain (no instancing, no outline shell) with a `pal:<key>` material: the office redraws each mesh in
 // its cel-shaded look and adds the outline itself, taking the colour from the key.
 
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { fileURLToPath } from "node:url";
 
 const repo = new URL("../../", import.meta.url);
 const vendor = new URL("app/renderer/vendor/three/", repo);
@@ -32,7 +34,7 @@ export async function loadThree() {
   if (!T.GLTFExporter) new Function("THREE", "window", await readFile(new URL("GLTFExporter.js", vendor), "utf8"))(T, { TextEncoder, FileReader });
   if (!T.GLTFLoader) new Function("THREE", await readFile(new URL("GLTFLoader.js", vendor), "utf8"))(T);
   const style = await import(new URL("app/renderer/scene/style.js", repo).href);
-  const plants = await import(new URL("app/renderer/scene/plants.js", repo).href);
+  const plants = await import(new URL("app/renderer/themes/shared/plants.js", repo).href);
   const { MOD_PALETTE } = await import(new URL("app/renderer/scene/modarea.js", repo).href);
   three = { T, style, plants, MOD_PALETTE };
   return T;
@@ -75,7 +77,7 @@ function rng(seed) {
 /** A group at (x, y, z) turned ry about y: props build in their own frame, front +z. */
 function at(p, name, x, y, z, ry = 0) { const g = group(p, name, x, y, z); g.rotation.y = ry; return g; }
 
-// Small props at the office's sizes (app/renderer/scene/props.js). y is the surface the prop stands on. Each returns
+// Small props at the office's sizes (app/renderer/themes/azabu/props.js). y is the surface the prop stands on. Each returns
 // its group, which may be moved, turned or scaled.
 export const props = {
   /** A mug, 0.1 tall: one cylinder, as the office draws it. */
@@ -170,13 +172,14 @@ export const props = {
     return g;
   },
 };
-/** Write scene (and its clips) to outPath as a binary glTF; → its byte size and the scene's size in metres. */
+/** Write scene (and its clips) to outPath as a binary glTF, whole or not at all: someone may be reading the old one; → its byte size and the scene's size in metres. */
 export async function exportGlb(scene, clips, outPath) {
   const { T } = need();
   const glb = await new Promise((done, fail) => {
     try { new T.GLTFExporter().parse(scene, done, { binary: true, animations: clips ?? [] }); } catch (e) { fail(e); }
   });
-  await writeFile(outPath, Buffer.from(glb));
+  const out = outPath instanceof URL ? fileURLToPath(outPath) : outPath, part = `${out}.${randomBytes(4).toString("hex")}.tmp`;
+  try { await writeFile(part, Buffer.from(glb)); await rename(part, out); } catch (e) { await rm(part, { force: true }); throw e; }
   const size = new T.Box3().setFromObject(scene).getSize(new T.Vector3());
   return { bytes: glb.byteLength, size: [size.x, size.y, size.z] };
 }

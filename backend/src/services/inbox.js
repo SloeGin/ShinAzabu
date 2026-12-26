@@ -1,65 +1,33 @@
-import { approvalPlan, planIsAsk, pickKey, needsApprovalRead, answeredPlan, readSeenNext, unreadableGap, rereadDue, ANSWERED_SHOW_MS } from "../screen/approve.js";
+// @ts-check
+import { agentsIn } from "../model/world.js";
+import { planIsAsk, pickKey, needsApprovalRead, answeredPlan, readSeenNext, unreadableGap, rereadDue, ANSWERED_SHOW_MS } from "../screen/approve.js";
 
-const RULE = /^\s*[─━╌┄┈╭┌╔│]/;
 const sig = (plan) => (plan?.options ?? []).map((o) => `${o.n}:${o.label}`).join("|");
 // What the person is shown: the question text and the option lines. An answer is only pressed for this exact id.
 const askIdOf = (plan) => `${plan.question}\n--\n${sig(plan)}`;
-
-// Codex has no top rule. Keep the entire dialog, including wrapped reasons and shell indentation.
-const CODEX_HEADER = /^\s*Would you like\b/i;
-const CODEX_NO = /tell Codex what to do differently/i;
-const OPTION_WINDOW = 60;
-const CODEX_WINDOW = 400;
-function questionOf(lines, codex, command) {
-  let first = -1;
-  for (let i = lines.length - 1; i >= 0; i--) if (/^\s*(?:[❯>›»▶▸→*]\s*)?1[.)]\s+\S/.test(lines[i])) { first = i; break; }
-  if (first < 0) return "";
-  if (codex || command) {
-    for (let i = first - 1; i >= 0; i--) {
-      // Match the opening words so a wrapped heading stays intact.
-      if (CODEX_HEADER.test(lines[i])) return lines.slice(i, first).join("\n").trim();
-      if (/^\s*(?:›\s*)?\d+[.)]\s+No, and tell Codex/i.test(lines[i])) break;
-    }
-    if (command) return ""; // the top of this request was cut off
-  }
-  let start = first;
-  while (start > Math.max(0, lines.length - OPTION_WINDOW) && !RULE.test(lines[start - 1]) && !/^\s*[●⏺•]/.test(lines[start - 1])) start--;
-  return lines.slice(start, first).join("\n").trim();
-}
 
 /**
  * Pending asks and finished work, for the UI. Episode key (as approve.js: id|since) = `${address}|${person.since}`;
  * ask identity includes both the question and the numbered options. Unreadable or changed ask -> no keys are sent.
  */
 export class Inbox {
-  constructor({ core, world, conversations, now = Date.now }) {
-    this.core = core; this.world = world; this.conversations = conversations; this.now = now;
+  /** @param {{ agents: import("../contracts/agents.d.ts").Agents, world: import("../model/world.js").World, conversations: { markSeen(address: string): Promise<unknown> }, now?: () => number }} deps */
+  constructor({ agents, world, conversations, now = Date.now }) {
+    this.agents = agents; this.world = world; this.conversations = conversations; this.now = now;
     this.entries = new Map();   // address -> { key, at, plan, screen, tries, answered, answeredAt, busy }
     this.readSeen = new Map();  // address -> { key, at }
     this.running = false; this.last = "";
   }
 
-  async #read(address) {
-    const codex = this.world.get().people.some((p) => p.address === address && p.app === "codex");
-    const r = await this.core.call("terminal.read", { terminal: address, lines: codex ? CODEX_WINDOW : OPTION_WINDOW });
-    const screen = String(r?.text ?? "");
-    // The longer history is for the command only. Never pick options from an older dialog.
-    const lines = screen.split(/\r?\n/);
-    const plan = approvalPlan(lines.slice(-OPTION_WINDOW).join("\n"));
-    if (planIsAsk(plan)) {
-      const command = plan.options.some((o) => CODEX_NO.test(o.label + " " + (o.cont ?? "")));
-      plan.question = questionOf(lines, codex, command);
-      if (command && !plan.question) plan.readable = false;
-    }
-    return { screen, plan };
-  }
+  /** @param {string} address */
+  #read(address) { return this.agents.readAsk(address, { app: agentsIn(this.world.get()).find((p) => p.address === address)?.app ?? null }); }
 
   async tick() {
     if (this.running) return;
     this.running = true;
     try {
-      const people = this.world.get().people;
-      const blocked = people.filter((p) => p.state === "blocked");
+      const people = agentsIn(this.world.get());
+      const blocked = people.filter((p) => p.state === "blocked" && !p.plan);   // a plan's numbered lines are no options
       const live = new Set(blocked.map((p) => p.address));
       for (const a of [...this.entries.keys()]) if (!live.has(a)) { this.entries.delete(a); this.readSeen.delete(a); }
       await Promise.all(blocked.map((p) => this.#refresh(p)));
@@ -95,7 +63,9 @@ export class Inbox {
   #publish(people) {
     const now = this.now(), asks = [], dones = [];
     for (const p of people) {
-      if (p.state === "blocked") {
+      if (p.plan) {   // answered in the chat or the terminal: no keys
+        asks.push({ address: p.address, kind: "ask", plan: true, since: p.since, question: "", askId: null, options: [], readable: false });
+      } else if (p.state === "blocked") {
         const e = this.entries.get(p.address);
         if (!e) continue;
         if (e.answeredAt != null && now - e.answeredAt < ANSWERED_SHOW_MS) continue; // we answered it: wait for the state to catch up
@@ -104,7 +74,7 @@ export class Inbox {
         asks.push({ address: p.address, kind: "ask", since: p.since, question: ok ? e.plan.question : "",
           askId: ok ? e.askId : null,
           options: ok ? e.plan.options.map((o) => ({ key: String(o.n), label: o.label, kind: o.kind })) : [], readable: ok });
-      } else if (p.state === "done") {
+      } else if (p.state === "done" && p.kind !== "secretary") {   // its finished turns are no news
         dones.push({ address: p.address, kind: "done", since: p.since, question: "", options: [], readable: false });
       }
     }
@@ -129,15 +99,15 @@ export class Inbox {
       if (id !== askId) {
         const cur = this.entries.get(address);
         if (cur) Object.assign(cur, { plan, screen, askId: id, at: this.now() });
-        this.#publish(this.world.get().people);
+        this.#publish(agentsIn(this.world.get()));
         return { ok: false, reason: "changed" };
       }
       const key = want === "yes" || want === "no" ? pickKey(plan.options, want) : (plan.options.find((o) => String(o.n) === String(want))?.n ?? null);
       if (key == null) return { ok: false, reason: "no-option" };
-      await this.core.call("terminal.keys", { terminal: address, keys: [String(key)] });
+      await this.agents.answer(address, String(key));
       const cur = this.entries.get(address);
       if (cur) { cur.answeredAt = this.now(); cur.answeredAskId = id; }
-      this.#publish(this.world.get().people);
+      this.#publish(agentsIn(this.world.get()));
       return { ok: true, key: String(key) };
     } finally { e.busy = false; }
   }

@@ -20,15 +20,16 @@ test("isExternalHttp", () => {
 });
 
 // ---- launch mode (I2): single instance, passive tools, no backend for fake worlds ----
-import { launchMode, backendEnv, backendArgs, FAKE_WORLDS, hostMessage } from "../mode.js";
+import { launchMode, backendEnv, backendArgs, hostMessage } from "../mode.js";
+import { WORLD_NAMES } from "../renderer/worldname.js";
 import { fakeWorld } from "../renderer/fakeworld.js";
 
 test("launchMode: normal run is the single instance; --shot/--perf are passive; --world spawns no backend", () => {
   assert.deepEqual(launchMode({}), { backend: true, passive: false, singleInstance: true });
   assert.deepEqual(launchMode({ shot: "x.png" }), { backend: true, passive: true, singleInstance: false });
   assert.deepEqual(launchMode({ perf: 10 }), { backend: true, passive: true, singleInstance: false });
-  assert.ok(FAKE_WORLDS.includes("welcome"));
-  for (const w of FAKE_WORLDS) {
+  assert.ok(WORLD_NAMES.includes("welcome"));
+  for (const w of WORLD_NAMES) {
     assert.ok(fakeWorld(w), `${w} is a renderer fake world`);
     assert.deepEqual(launchMode({ world: w, shot: "x.png" }), { backend: false, passive: false, singleInstance: false });
     assert.deepEqual(launchMode({ world: w }), { backend: false, passive: false, singleInstance: false });

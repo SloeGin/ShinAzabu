@@ -1,11 +1,12 @@
 // F6 · Conversation panel: one person's last few posts (Markdown; a post per ask / finished turn, as Hakoniwa's office
 // conversation keeps them), a live "working" line on top while they work, their permission ask, and
-// a box for the next message. A drawer on the right edge: the rest of the scene stays free to orbit and click.
+// a box for the next message (ChatView, also the Chat tab of the secretary's panel). A drawer at the right edge: the rest of the scene stays free to orbit and click.
 // Agent text is untrusted: Markdown goes through ui/markdown.js (marked + DOMPurify), everything else is textContent.
 // Links never navigate the window: a click asks the backend to open the URL in the system browser (open_url).
 
 import { describe } from "./inbox.js";
-import { askFor, approvalView, approveRequest, reasonText, transportText } from "./approval.js";
+import { unreadOf } from "../secretary.js";
+import { ApprovalBox } from "./approval-box.js";
 import { keyAction } from "./keys.js";
 import { safeHref } from "./markdown.js";
 import { linkPaths, linkOpens } from "./paths.js";
@@ -14,7 +15,7 @@ import { t } from "../i18n.js";
 import { agentBadge } from "./nametags.js";
 import { terminalIcon } from "./icons.js";
 
-const PATH_HINT = () => t(/Mac/i.test(globalThis.navigator?.platform ?? "") ? "⌘ 单击用系统软件打开" : "Ctrl 单击用系统软件打开");
+export const PATH_HINT = () => t(/Mac/i.test(globalThis.navigator?.platform ?? "") ? "⌘ 单击用系统软件打开" : "Ctrl 单击用系统软件打开");
 
 /** Longest agent name (the backend's rename op checks the same). */
 export const MAX_NAME = 60;
@@ -44,64 +45,69 @@ const STATE_TEXT = () => ({ working: t("工作中"), blocked: t("等你批准"),
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const btn = (cls, text, title) => { const b = mk("button", cls, text); b.type = "button"; if (title) b.title = title; return b; };
 
-export class ConversationPanel {
-  /**
-   * host: element the drawer is added to; getState(): the world; request(op, args): Promise (backend or fake);
-   * connected(): bool; markdown: createMarkdown(window); onClose(address): after the panel closes;
-   * onSwitch(address, "terminal"): show this agent's terminal in this drawer's place.
-   */
-  /** drafts: optional { get(address), set(address, text) } (kept per person across close / reopen); onFocus(panel): it was used;
-   *  localLabel: the local machine's name in the header (else t("本机")). */
-  constructor({ host, getState, request, connected = () => true, markdown, onClose, drafts = null, onFocus = null, onSwitch = null, localLabel = null }) {
-    Object.assign(this, { getState, request, connected, markdown, onClose, drafts, onFocus, onSwitch, localLabel });
+/** Clicks in agents' Markdown (el): never navigate the app window. address(): whose words they are; fail(text): it did not open. */
+export function followLinks(el, { request, address, fail }) {
+  // file paths (local agents): a Cmd / Ctrl click opens one with the system's app (relative: the space's folder)
+  el.addEventListener("click", (e) => {
+    const p = e.target?.closest?.(".md-path");
+    if (!p || !el.contains(p) || !linkOpens(e)) return;
+    e.preventDefault();
+    request("open_path", { path: p.dataset.path, address: address() }).catch((err) => fail(t("打不开：{m}", { m: err.message })));
+  });
+  // links: open http(s) in the system browser through the backend
+  const onLink = (e) => {
+    const a = e.target?.closest?.("a");
+    if (!a || !el.contains(a)) return;
+    e.preventDefault();
+    if (e.type !== "click") return;
+    const url = safeHref(a.getAttribute("href"));
+    if (url) request("open_url", { url }).catch((err) => fail(t("打不开链接：{m}", { m: err.message })));
+  };
+  el.addEventListener("click", onLink);
+  el.addEventListener("auxclick", onLink);
+  el.addEventListener("dragstart", (e) => { if (e.target?.closest?.("a")) e.preventDefault(); });
+}
+
+/**
+ * The inside of a chat, in an element of its owner: the posts, the ask and the message box. An agent's drawer is one with
+ * a header (ConversationPanel); the secretary's panel has one in its Chat tab.
+ */
+export class ChatView {
+  /** approval: the owner's ApprovalBox, when it shows it in other places too; draftKey: what the draft is kept under when the
+   *  address changes but the person stays the same (the secretary's: new with each session); the rest as ConversationPanel's. */
+  constructor({ getState, request, connected = () => true, markdown, drafts = null, draftKey = null, onFocus = null, onSwitch = null, approval = null }) {
+    Object.assign(this, { getState, request, connected, markdown, drafts, draftKey, onFocus, onSwitch, approval });
+    this.sending = new Set();   // addresses a message is on its way to
+    this.holdMs = 5000;         // herdr itself waits for ~3 s of quiet
     this.address = null;
-    this._build(host);
+    this.place = null;   // where the posts are scrolled to: { top, end: at the newest }
   }
   get isOpen() { return this.address != null; }
+  /** The drawer this chat is in (its own root, for an agent's). */
+  get frame() { return this.root.closest(".convo") ?? this.root; }
+  /** Not behind another tab and not in a strip. */
+  get shown() { return !this.root.hidden && !this.frame.hidden && !this.frame.classList.contains("folded"); }
+  get renaming() { return false; }
+  /** Folded or unfolded: an unfolded one reads its reply now. */
+  layoutChanged() {
+    const folded = this.frame.classList.contains("folded"), unfolded = this.wasFolded && !folded;
+    this.wasFolded = folded;
+    if (!this.isOpen) return;
+    this._maybeSeen();
+    if (unfolded && this.shown) this._toBottom();
+  }
 
-  _build(host) {
-    const root = this.root = mk("aside", "convo");
-    root.hidden = true;
-    // the focus arriving: the finish glow goes and a waiting reply is read
-    root.addEventListener("focusin", () => { root.classList.remove("finished"); this._maybeSeen(); });
-    root.setAttribute("role", "dialog");
-    const head = mk("header", "convo-head");
-    // the agent's type (Herdr's icon on its tile), with its state as a dot on the corner
-    this.agentEl = mk("span", "convo-agent");
-    this.dot = mk("span", "convo-dot");
-    this.agentEl.append(this.dot);
-    const who = mk("div", "convo-who");
-    this.nameEl = mk("div", "convo-name"); this.subEl = mk("span", "convo-context");
-    // click the name to rename the agent (an input in its place; Enter or leaving it saves, Esc cancels)
-    this.nameEl.setAttribute("role", "button"); this.nameEl.tabIndex = 0;
-    this.nameInput = mk("input", "convo-name-input");
-    Object.assign(this.nameInput, { type: "text", spellcheck: false, autocomplete: "off", maxLength: MAX_NAME, hidden: true });
-    this.nameInput.setAttribute("aria-label", t("名字"));
-    const identity = mk("div", "convo-sub convo-identity");
-    this.modelEl = mk("span", "convo-model");
-    this.modelText = mk("span", "convo-model-text");
-    this.modelEl.append(this.modelText);
-    this.modelEl.hidden = true;
-    identity.append(this.subEl, this.modelEl);
-    who.append(this.nameEl, this.nameInput, identity);
-    this.stateEl = mk("span", "convo-state");
-    // this agent's terminal in this drawer's place (a window with a prompt)
-    this.switchBtn = btn("btn ghost convo-switch", null, t("切换到终端"));
-    this.switchBtn.setAttribute("aria-label", t("切换到终端"));
-    this.switchBtn.append(terminalIcon());
-    this.closeBtn = btn("convo-x", "×", t("关闭"));
-    this.closeBtn.setAttribute("aria-label", t("关闭"));
-    this.unreadEl = mk("span", "convo-unread");   // shown on a folded drawer's strip only
-    head.append(this.agentEl, who, this.unreadEl, this.stateEl, this.switchBtn, this.closeBtn);
-
+  /** The chat's elements at the end of root, and what is clicked, typed and dropped there. */
+  _buildChat(root) {
+    this.root = root;
     this.activityEl = mk("div", "convo-activity");
     this.body = mk("div", "convo-body");
     this.metaEl = mk("div", "convo-meta");
     this.mdEl = mk("div", "convo-posts");
     this.body.append(this.metaEl, this.mdEl);
 
-    this.approvalEl = mk("section", "convo-approval");
-    this.approvalEl.hidden = true;
+    this.approval ??= new ApprovalBox({ getState: this.getState, request: this.request, connected: this.connected, onTerminal: () => this._toTerminal(), redraw: () => this.update() });
+    this.approvalEl = this.approval.el;
 
     const foot = mk("footer", "convo-input");
     this.input = mk("textarea", "convo-text");
@@ -112,22 +118,9 @@ export class ConversationPanel {
     this.noteEl = mk("div", "convo-note");
     foot.append(row, this.noteEl, mk("div", "convo-hint", t("Enter 发送 · Shift+Enter 换行 · {key} 收起", { key: /Mac/i.test(globalThis.navigator?.platform ?? "") ? "Cmd+↓" : "Alt+↓" })));
 
-    root.append(head, this.activityEl, this.body, this.approvalEl, foot);
-    host.append(root);
+    root.append(this.activityEl, this.body, this.approvalEl, foot);
 
-    this.closeBtn.addEventListener("click", () => this.close());
-    this.nameEl.addEventListener("click", () => this.startRename());
-    this.nameEl.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); this.startRename(); } });
-    let nameComposing = false;
-    this.nameInput.addEventListener("compositionstart", () => { nameComposing = true; });
-    this.nameInput.addEventListener("compositionend", () => { nameComposing = false; });
-    this.nameInput.addEventListener("keydown", (e) => {
-      if (nameComposing || e.isComposing || e.keyCode === 229) return;
-      if (e.key === "Enter") { e.preventDefault(); this.commitRename(); }
-      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.cancelRename(); }   // Esc here never closes the drawer
-    });
-    this.nameInput.addEventListener("blur", () => { if (this.renaming) this.commitRename(); });
-    this.switchBtn.addEventListener("click", () => this._toTerminal());
+    this.body.addEventListener("scroll", () => { const b = this.body; if (this.shown) this.place = { top: b.scrollTop, end: b.scrollHeight - b.scrollTop - b.clientHeight < 48 }; });
     this.sendBtn.addEventListener("click", () => this._send());
     this.composing = false;
     this.input.addEventListener("compositionstart", () => { this.composing = true; });
@@ -135,7 +128,7 @@ export class ConversationPanel {
     this.input.addEventListener("keydown", (e) => {
       if (keyAction(e, this.composing) === "send") { e.preventDefault(); this._send(); }
     });
-    this.input.addEventListener("input", () => { if (this.address) this.drafts?.set(this.address, this.input.value); });
+    this.input.addEventListener("input", () => { if (this.address) this.drafts?.set(this.draftKey ?? this.address, this.input.value); });
     root.addEventListener("pointerdown", () => this.onFocus?.(this));
     // a click anywhere else in the drawer is a click in the message box: not on a control (button, link, the name, a
     // path, a field) and not the end of a text selection (copying from a reply)
@@ -158,49 +151,29 @@ export class ConversationPanel {
       this.dropFiles(droppedFiles(e.dataTransfer, globalThis.window?.shinazabu?.pathForFile));
     });
     root.addEventListener("focusin", () => this.onFocus?.(this));
-    // file paths in the reply (local agents): a Cmd / Ctrl click opens one with the system's app (relative: the space's folder)
-    this.mdEl.addEventListener("click", (e) => {
-      const el = e.target?.closest?.(".md-path");
-      if (!el || !this.mdEl.contains(el) || !linkOpens(e)) return;
-      e.preventDefault();
-      this.request("open_path", { path: el.dataset.path, address: this.address }).catch((err) => this._note(t("打不开：{m}", { m: err.message }), "err"));
-    });
-    // links in the reply: never navigate the app window; open http(s) in the system browser through the backend
-    const onLink = (e) => {
-      const a = e.target?.closest?.("a");
-      if (!a || !this.mdEl.contains(a)) return;
-      e.preventDefault();
-      if (e.type !== "click") return;
-      const url = safeHref(a.getAttribute("href"));
-      if (url) this.request("open_url", { url }).catch((err) => this._note(t("打不开链接：{m}", { m: err.message }), "err"));
-    };
-    this.mdEl.addEventListener("click", onLink);
-    this.mdEl.addEventListener("auxclick", onLink);
-    this.mdEl.addEventListener("dragstart", (e) => { if (e.target?.closest?.("a")) e.preventDefault(); });
+    followLinks(this.mdEl, { request: this.request, address: () => this.address, fail: (text) => this._note(text, "err") });
   }
 
-  // ---- open / close ----
-  /** check: coming from the agent's terminal, where another session may have been resumed (see the posts op). */
-  open(address, { check = false } = {}) {
-    if (!address) return;
-    const same = address === this.address;
+  /** Another agent's chat from now on (see ConversationPanel.open). */
+  _enter(address, check = false) {
     this.address = address;
-    this.root.dataset.address = address;   // for the welcome tour's coach marks
-    this.root.hidden = false;
-    if (!same) {
-      this.wasHere = false;
-      this.feed = { status: "loading", list: [] };
-      this.fetchedKey = undefined; this.seenKey = null; this.feedSig = null;
-      this.turn = null; this.root.classList.remove("finished");   // a drawer opened on a finished agent does not glow
-      this.approval = { busy: false, answeredAskId: null, note: null, entryKey: null };
-      this.approvalSig = null; this.input.value = this.drafts?.get(address) ?? ""; this._note("");
-      this.pendingName = null; this.renameToken = null; this.nameInput.hidden = true; this.nameEl.hidden = false;
-      this.mdEl.replaceChildren(); this.stickBottom = true;
-      this._fetchReply(true, check);
-    }
-    this.update();
-    this.input.focus({ preventScroll: true });
+    this.feed = { status: "loading", list: [] };
+    this.fetchedKey = undefined; this.seenKey = null; this.feedSig = null; this.place = null;
+    this.turn = null;
+    if (this.approval.address !== address) this.approval.open(address);
+    this._loadDraft();
+    if (!this.unsent || !this.input.value) this._note("");   // that the text in the box was not sent holds for the next session too
+    this.mdEl.replaceChildren(); this.stickBottom = true;
+    this._fetchReply(true, check);
   }
+
+  /** With a draftKey the box keeps its text once it is there. */
+  _loadDraft() {
+    if (this.draftKey && this.draftLoaded) return;
+    this.draftLoaded = true;
+    this.input.value = this.drafts?.get(this.draftKey ?? this.address) ?? "";
+  }
+
   /**
    * A turn that ends (done, or working → idle for an agent that never reports done) while the drawer does not have the
    * focus lights it with a green inner glow until it gets the focus (focusin). The first look after opening only notes
@@ -211,14 +184,7 @@ export class ConversationPanel {
     this.turn = now;
     if (!now || !was) return;
     const ended = (now.state === "done" && (was.state !== "done" || was.since !== now.since)) || (was.state === "working" && now.state === "idle");
-    if (ended && !this.focused) this.root.classList.add("finished");
-  }
-  /** Conversations folded or unfolded the drawer: an unfolded one reads its reply now. */
-  layoutChanged() {
-    const folded = this.root.classList.contains("folded"), unfolded = this.wasFolded && !folded;
-    this.wasFolded = folded;
-    this._nameTitle(this._who().person); this._maybeSeen();
-    if (unfolded) this._toBottom();
+    if (ended && !this.focused && !this.root.hidden && !this.frame.hidden) this.frame.classList.add("finished");
   }
   /**
    * The newest posts in view: a strip hides the body, which loses its scroll (back at the top, the oldest), so an
@@ -228,72 +194,25 @@ export class ConversationPanel {
     const b = this.body;
     this.stickBottom = true;
     b.scrollTop = b.scrollHeight;
-    const again = (e) => { if (e.target !== this.root || e.propertyName !== "width") return; this.root.removeEventListener("transitionend", again); b.scrollTop = b.scrollHeight; };
-    this.root.addEventListener("transitionend", again);
+    const frame = this.frame, again = (e) => { if (e.target !== frame || e.propertyName !== "width") return; frame.removeEventListener("transitionend", again); b.scrollTop = b.scrollHeight; };
+    frame.addEventListener("transitionend", again);
   }
-  /** The name's tooltip: "click to rename", except on a strip (a click there opens the drawer). */
-  _nameTitle(p) {
-    const folded = this.root.classList.contains("folded");
-    this.nameEl.title = p && !folded ? t("{name} · 点击改名", { name: this.nameEl.textContent }) : this.nameEl.textContent;
+  /** Nobody to talk to (the secretary's terminal is not there): text says why; what was typed stays. */
+  absent(text, error = false) {
+    this.address = null; this.replyToken = null; this.turn = null;
+    if (this.draftKey) this._loadDraft();   // opened while they are away
+    this.feed = { status: "loading", list: [] }; this.feedSig = null; this.place = null;
+    this.metaEl.textContent = text; this.metaEl.hidden = false; this.metaEl.className = `convo-meta ${error ? "error" : ""}`;
+    this.mdEl.replaceChildren(); this.activityEl.hidden = true;
+    this.input.placeholder = t("TA 在的时候才能发消息"); this.input.disabled = true; this.sendBtn.disabled = true;
+  }
+  /** Back from behind another tab or the panel's other side: a hidden element loses its scroll. */
+  restorePlace() {
+    if (this.place && !this.place.end) this.body.scrollTop = this.place.top;
+    else this.body.scrollTop = this.body.scrollHeight;
   }
   /** Focus the composer (Cmd+← / → between drawers). */
   focusMain() { this.input.focus({ preventScroll: true }); }
-  // ---- rename ----
-  get renaming() { return !this.nameInput.hidden; }
-  startRename() {
-    const p = this._who().person;
-    if (!p || this.renaming || this.root.classList.contains("folded")) return false;
-    this.nameInput.value = this.pendingName ?? p.name ?? "";
-    this.nameEl.hidden = true; this.nameInput.hidden = false;
-    this.nameInput.focus(); this.nameInput.select();
-    return true;
-  }
-  cancelRename() {
-    if (!this.renaming) return;
-    this.nameInput.hidden = true; this.nameEl.hidden = false;
-    this.nameEl.focus?.({ preventScroll: true });
-  }
-  /** Save the typed name (rename op). Shown at once; the world brings the real one. Empty = the name it reports itself. */
-  async commitRename() {
-    if (!this.renaming) return false;
-    const address = this.address, p = this._who().person;
-    const name = this.nameInput.value.replace(/\s+/g, " ").trim();
-    this.nameInput.hidden = true; this.nameEl.hidden = false;
-    if (!p || name === (this.pendingName ?? p.name)) return false;
-    if (!this.connected()) { this._note(t("后台未连接，名字没有改。"), "err"); return false; }
-    const token = this.renameToken = {};
-    if (name) this.pendingName = name;
-    this.update();
-    try {
-      await this.request("rename", { address, name });
-      return true;
-    } catch (err) {
-      if (this.address === address) this._note(t("没改成名字：{m}", { m: err.message }), "err");
-      return false;
-    } finally {
-      // the world carries the new name by now (or it failed): stop overriding it
-      if (this.renameToken === token) { this.pendingName = null; if (this.address === address) this.update(); }
-    }
-  }
-
-  /** Remove the drawer from the page (a closed panel of the multi-panel set is not reused). */
-  destroy() { this.close(); this.root.remove(); }
-  close() {
-    if (!this.isOpen) return;
-    const a = this.address;
-    this.address = null; this.wasHere = false; this.root.hidden = true; this.replyToken = null;
-    this.input.blur();
-    this.onClose?.(a);
-  }
-  /** The backend came back (restart / reconnect): fetch the reply again; asks come from the new world (stale ones drop). */
-  reconnected() {
-    if (!this.isOpen) return;
-    this.approval.busy = false; this.approval.answeredAskId = null; // a "connection lost" note stays: the person still has to check
-    this.approvalSig = null;
-    this._fetchReply(true);
-    this.update();
-  }
-
   /** Read the posts again now (the chat history setting changed). */
   refreshPosts() { if (this.isOpen) { this._fetchReply(true); this.update(); } }
 
@@ -322,7 +241,7 @@ export class ConversationPanel {
     });
   }
   /** Whether the keyboard focus is in this drawer. */
-  get focused() { const a = globalThis.document?.activeElement; return !!a && this.root.contains(a); }
+  get focused() { const a = globalThis.document?.activeElement; return !!a && this.frame.contains(a); }
   /**
    * A done reply was shown: tell the core it was seen (once per waiting episode). Only once the drawer has the focus
    * (and so never while it is folded into a strip): until then the reply is unread, the inbox keeps counting it and the
@@ -331,7 +250,7 @@ export class ConversationPanel {
   _maybeSeen() {
     const p = this._who().person;
     if (!p || p.state !== "done" || this.feed.status !== "ok" || !this.feed.list.length) return;
-    if (this.root.classList.contains("folded") || !this.focused) return;
+    if (!this.shown || !this.focused) return;
     const key = `${p.address}|${p.since ?? ""}`;
     if (this.seenKey === key || !this.connected()) return;
     this.seenKey = key;
@@ -339,52 +258,18 @@ export class ConversationPanel {
   }
 
   // ---- drawing ----
-  /** Call on every world change (and after local state changes). Only changed parts are redrawn. */
-  update() {
-    if (!this.isOpen) return;
-    const st = this.getState();
-    const { person: p, roomName, machine } = describe(st, this.address);
-    if (p) this.wasHere = true;
-    else if (this.wasHere && Array.isArray(st?.people)) { this.close(); return; }
-    const state = p ? p.state : "gone";
-    this.root.dataset.state = state;
-    this._finishGlow(p);
-    this.nameEl.textContent = (p && this.pendingName) || (p?.name ?? this.lastName ?? this.address);
-    if (p) this.lastName = p.name;
-    this._nameTitle(p);
-    this.nameEl.classList.toggle("editable", !!p);
-    this.subEl.textContent = [machine ?? this.localLabel ?? t("本机"), roomName || null, p?.app || null].filter(Boolean).join(" · ");
-    this.modelText.textContent = p?.model ? [p.model, p.effort].filter(Boolean).join(" · ") : "";
-    this.modelEl.title = this.modelText.textContent;
-    this.modelEl.hidden = !p?.model;
-    this.dot.className = `convo-dot ${state}`;
-    const app = p?.app ?? this.lastApp ?? null;
-    if (p) this.lastApp = p.app ?? null;
-    if (this.agentApp !== app || !this.agentEl.firstChild || this.agentEl.firstChild === this.dot) {
-      this.agentApp = app;
-      const badge = agentBadge(app);
-      if (this.agentEl.firstChild !== this.dot) this.agentEl.firstChild.replaceWith(badge); else this.agentEl.prepend(badge);
-    }
-    // the strip of a folded drawer marks an unread reply or a waiting ask (styles.css shows it only when folded)
-    const entry = (st.inbox ?? []).find((e) => e?.address === this.address && (e.kind === "ask" || e.kind === "done"));
-    this.root.dataset.unread = entry?.kind ?? "";
-    this.unreadEl.title = entry?.kind === "ask" ? t("请求权限") : entry ? t("完成了，有新回复") : "";
-    this.stateEl.className = `convo-state ${state}`;
-    // a turn that ended while a background shell or subagent it started still runs (the backend's call): say what still runs
-    const bg = (state === "done" || state === "idle") && p?.background ? ` · ${p.background}` : "";
-    this.stateEl.textContent = (STATE_TEXT()[state] ?? state) + bg;
-    this.root.setAttribute("aria-label", t("{name} 的会话", { name: this.nameEl.textContent }));
-    this.switchBtn.disabled = !p;
+  update() { if (this.isOpen) { const p = this._who().person; this._finishGlow(p); this._updateChat(p); } }
+  _updateChat(p) {
     // while working the body shows what it is doing now: the previous reply is pushed out, not kept underneath
     this.activityEl.hidden = true;
     this._fetchReply(false);
     this._drawFeed(p);
     // approval
-    this._drawApproval(askFor(st.inbox, this.address));
+    this.approval.update();
     // input
     this.input.placeholder = p ? t("给 {name} 发消息…", { name: p.name }) : t("这个人已经离开了");
     this.input.disabled = !p;
-    this.sendBtn.disabled = !p || this.sending || !this.connected();
+    this.sendBtn.disabled = !p || this.sending.has(this.address) || !this.connected();
     this._maybeSeen();
   }
   /** Oldest at the top, newest at the bottom, and while working a live line (what it is doing now) last. Only redrawn
@@ -431,72 +316,7 @@ export class ConversationPanel {
     this.mdEl.replaceChildren(frag);
     if (atBottom) { b.scrollTop = b.scrollHeight; this.stickBottom = f.status !== "ok"; }
   }
-  _drawApproval(entry) {
-    const a = this.approval;
-    const ek = entry ? `${entry.since}|${entry.askId ?? "?"}` : null;
-    if (ek !== a.entryKey) { this.approvalEl.scrollTop = 0; a.entryKey = ek; if (a.note && !a.keepNote && !a.unsure) a.note = null; a.keepNote = false; } // an "unsure" note stays until the next answer or reopen
-    const v = approvalView(entry, a);
-    // connected() is part of the signature: buttons drawn disabled while offline come back after a reconnect
-    const sig = JSON.stringify([v.mode, v.askId, v.question, v.buttons, v.busy, v.note, !!a.unsure, !!this.connected()]);
-    if (sig === this.approvalSig) return;
-    this.approvalSig = sig;
-    const el = this.approvalEl;
-    el.hidden = v.mode === "none" && !v.note;
-    el.className = `convo-approval ${v.mode}`;
-    const frag = document.createDocumentFragment();
-    if (v.mode === "ask" || v.mode === "answered") {
-      frag.append(mk("div", "ap-title", t("请求权限")));
-      if (v.question) frag.append(mk("pre", "ap-question", v.question));
-      if (v.mode === "answered") frag.append(mk("div", "ap-wait", t("已回答，等它继续…")));
-      else {
-        const row = mk("div", "ap-buttons");
-        for (const b of v.buttons) {
-          const el2 = btn(`btn ap-btn ${b.kind}`, `${b.want}. ${b.label}`);
-          el2.disabled = v.busy || !this.connected();
-          const shown = v.askId; // the exact id this button was drawn with
-          el2.addEventListener("click", () => this._answer(b.want, shown));
-          row.append(el2);
-        }
-        frag.append(row);
-      }
-    } else if (v.mode === "unreadable") {
-      frag.append(mk("div", "ap-title", t("无法读取")));
-      frag.append(mk("div", "ap-hint", t("读不准这个请求的选项，为了不按错，这里不提供按钮。请在终端里处理。")));
-      if (v.question) frag.append(mk("pre", "ap-question", v.question));
-      const open = btn("btn primary ap-to-term", t("切到终端"));
-      open.addEventListener("click", () => this._toTerminal());
-      frag.append(open);
-    }
-    if (v.note) frag.append(mk("div", "ap-note", v.note));
-    if (v.note && a.unsure && v.mode !== "unreadable") { // the key may have been pressed: offer the terminal to check
-      const open = btn("btn primary ap-check", t("切到终端"));
-      open.addEventListener("click", () => this._toTerminal());
-      frag.append(open);
-    }
-    el.replaceChildren(frag);
-  }
-
   // ---- actions ----
-  async _answer(want, shownAskId) {
-    const a = this.approval, address = this.address;
-    if (a.busy) return;
-    const current = askFor(this.getState().inbox, address);
-    const req = approveRequest(address, want, shownAskId, current);
-    if (req.refuse) { a.note = reasonText(req.refuse); a.unsure = false; a.keepNote = true; this.approvalSig = null; this.update(); return; }
-    a.busy = true; a.note = null; a.unsure = false; this.approvalSig = null; this.update();
-    try {
-      const r = await this.request("approve", req.args);
-      if (this.address !== address) return;
-      if (r && r.ok) a.answeredAskId = shownAskId;
-      else { a.note = reasonText(r?.reason); a.keepNote = true; }
-    } catch (e) {
-      if (this.address !== address) return;
-      // transport failure (closed / timeout): the request may have reached the backend and pressed the key
-      a.note = transportText(e); a.unsure = true; a.keepNote = true;
-    } finally {
-      if (this.address === address) { a.busy = false; this.approvalSig = null; this.update(); }
-    }
-  }
   /** Put dropped files' paths into the message at the caret: an agent on another machine gets them copied there first. */
   async dropFiles(list) {
     const address = this.address, p = this._who().person;
@@ -515,7 +335,7 @@ export class ConversationPanel {
       el.value = before + sep + words + " " + el.value.slice(end);
       const caret = (before + sep + words + " ").length;
       el.setSelectionRange?.(caret, caret);
-      this.drafts?.set(address, el.value);
+      this.drafts?.set(this.draftKey ?? address, el.value);
       el.focus({ preventScroll: true });
       this._note(r?.copied ? t("已传到 {name} 那台机器，路径已放进消息里", { name: p?.name ?? address }) : t("路径已放进消息里"), "ok");
       return true;
@@ -525,30 +345,46 @@ export class ConversationPanel {
     }
   }
   async _send() {
-    const text = this.input.value.replace(/\s+$/, "");
-    const address = this.address;
-    if (!text.trim() || this.sending || !address) return;
+    const typed = this.input.value, text = typed.replace(/\s+$/, "");
+    const address = this.address, key = this.draftKey, draft = key ? this.drafts?.get(key) : null;
+    if (!text.trim() || this.sending.has(address) || !address) return;
     if (!this.connected()) { this._note(t("后台未连接，消息没有发出。"), "err"); return; }
-    this.sending = true; this.update();
+    this.sending.add(address); this.update();
+    const held = setTimeout(() => {
+      if (this.address === address) this._note(t("还没送出：那个终端里可能有没发完的草稿。草稿发出或清空后就会送出，最多等一分钟左右。"), "", { label: t("切到终端"), run: () => this._toTerminal() });
+    }, this.holdMs);
     try {
       const r = await this.request("send", { address, text });
-      if (this.address !== address) return;
-      if (r && r.ok === false) this._note(t("没有发出：{m}", { m: r.error ?? r.reason ?? t("后台拒绝") }), "err");
-      else { this.input.value = ""; this.drafts?.set(address, ""); this._note(t("已发送"), "ok"); }
+      const refused = r && r.ok === false;
+      if (this.address !== address && !key) { if (!refused && this.drafts?.get(address) === typed) this.drafts.set(address, ""); return; }
+      if (refused) this._notSent(t("没有发出：{m}", { m: r.error ?? r.reason ?? t("后台拒绝") }));
+      else if (key) {
+        // what was typed since stays; the draft can be another panel's by now (this one closed)
+        if (this.input.value === typed) this.input.value = "";
+        if (this.drafts?.get(key) === draft) this.drafts?.set(key, "");
+        this._note(t("已发送"), "ok");
+      } else {
+        if (this.input.value === typed) { this.input.value = ""; this.drafts?.set(address, ""); }   // what was typed since stays
+        this._note(t("已发送"), "ok");
+      }
     } catch (e) {
-      if (this.address !== address) return;
+      if (this.address !== address && !key) return;
       // closed / timeout: the request may have reached the backend and the text may already be pasted.
       // "not connected" never left this window: that one really was not sent.
       if (isTransport(e) && !/^not connected/.test(String(e?.message ?? ""))) {
-        this._note(t("连接中断，不确定是否已发出，请在终端里确认"), "err", { label: t("切到终端"), run: () => this._toTerminal() });
-      } else this._note(t("没有发出：{m}", { m: e.message }), "err");
-    } finally { this.sending = false; this.update(); }
+        if (this.address !== address) this._notSent(t("连接中断，不确定之前的会话有没有收到"));   // its terminal is not there to look at
+        else this._notSent(/ timed out$/.test(e.message) ? t("没有等到回应，不确定是否已发出，请在终端里确认") : t("连接中断，不确定是否已发出，请在终端里确认"), { label: t("切到终端"), run: () => this._toTerminal() });
+      } else this._notSent(t("没有发出：{m}", { m: e.message }));
+    } finally { clearTimeout(held); this.sending.delete(address); this.update(); }
   }
+  /** About the text still in the box. */
+  _notSent(text, action = null) { this._note(text, "err", action); this.unsent = !!this.draftKey; }
   /** Show this agent's terminal in this drawer's place. */
   _toTerminal() { if (this.address) this.onSwitch?.(this.address, "terminal"); }
   /** action: optional { label, run } drawn as a button after the text (e.g. "Switch to terminal"). */
   _note(text, kind = "", action = null) {
     clearTimeout(this.noteTimer);
+    this.unsent = false;
     this.noteEl.textContent = text; this.noteEl.className = `convo-note ${kind}`;
     if (action) {
       const b = btn("btn primary convo-note-act", action.label);
@@ -556,5 +392,194 @@ export class ConversationPanel {
       this.noteEl.append(" ", b);
     }
     if (text && kind === "ok") this.noteTimer = setTimeout(() => { this.noteEl.textContent = ""; }, 2500);
+  }
+}
+
+export class ConversationPanel extends ChatView {
+  /**
+   * host: element the drawer is added to; getState(): the world; request(op, args): Promise (backend or fake);
+   * connected(): bool; markdown: createMarkdown(window); onClose(address): after the panel closes;
+   * onSwitch(address, "terminal"): show this agent's terminal in this drawer's place.
+   */
+  /** drafts: optional { get(address), set(address, text) } (kept per person across close / reopen); onFocus(panel): it was used;
+   *  localLabel: the local machine's name in the header (else t("本机")). */
+  constructor({ host, getState, request, connected = () => true, markdown, onClose, drafts = null, onFocus = null, onSwitch = null, localLabel = null }) {
+    super({ getState, request, connected, markdown, drafts, onFocus, onSwitch });
+    Object.assign(this, { onClose, localLabel });
+    this._build(host);
+  }
+  _build(host) {
+    const root = mk("aside", "convo");
+    root.hidden = true;
+    // the focus arriving: the finish glow goes and a waiting reply is read
+    root.addEventListener("focusin", () => { root.classList.remove("finished"); this._maybeSeen(); });
+    root.setAttribute("role", "dialog");
+    const head = mk("header", "convo-head");
+    // the agent's type (Herdr's icon on its tile), with its state as a dot on the corner
+    this.agentEl = mk("span", "convo-agent");
+    this.dot = mk("span", "convo-dot");
+    this.agentEl.append(this.dot);
+    const who = mk("div", "convo-who");
+    this.nameEl = mk("div", "convo-name"); this.subEl = mk("span", "convo-context");
+    // click the name to rename the agent (an input in its place; Enter or leaving it saves, Esc cancels)
+    this.nameEl.setAttribute("role", "button"); this.nameEl.tabIndex = 0;
+    this.nameInput = mk("input", "convo-name-input");
+    Object.assign(this.nameInput, { type: "text", spellcheck: false, autocomplete: "off", maxLength: MAX_NAME, hidden: true });
+    this.nameInput.setAttribute("aria-label", t("名字"));
+    const identity = mk("div", "convo-sub convo-identity");
+    this.modelEl = mk("span", "convo-model");
+    this.modelText = mk("span", "convo-model-text");
+    this.modelEl.append(this.modelText);
+    this.modelEl.hidden = true;
+    identity.append(this.subEl, this.modelEl);
+    who.append(this.nameEl, this.nameInput, identity);
+    this.stateEl = mk("span", "convo-state");
+    // this agent's terminal in this drawer's place (a window with a prompt)
+    this.switchBtn = btn("btn ghost convo-switch", null, t("切换到终端"));
+    this.switchBtn.setAttribute("aria-label", t("切换到终端"));
+    this.switchBtn.append(terminalIcon());
+    this.closeBtn = btn("convo-x", "×", t("关闭"));
+    this.closeBtn.setAttribute("aria-label", t("关闭"));
+    this.unreadEl = mk("span", "convo-unread");   // shown on a folded drawer's strip only
+    head.append(this.agentEl, who, this.unreadEl, this.stateEl, this.switchBtn, this.closeBtn);
+    root.append(head);
+    this._buildChat(root);
+    host.append(root);
+
+    this.closeBtn.addEventListener("click", () => this.close());
+    this.nameEl.addEventListener("click", () => this.startRename());
+    this.nameEl.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); this.startRename(); } });
+    let nameComposing = false;
+    this.nameInput.addEventListener("compositionstart", () => { nameComposing = true; });
+    this.nameInput.addEventListener("compositionend", () => { nameComposing = false; });
+    this.nameInput.addEventListener("keydown", (e) => {
+      if (nameComposing || e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Enter") { e.preventDefault(); this.commitRename(); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.cancelRename(); }   // Esc here never closes the drawer
+    });
+    this.nameInput.addEventListener("blur", () => { if (this.renaming) this.commitRename(); });
+    this.switchBtn.addEventListener("click", () => this._toTerminal());
+  }
+
+  // ---- open / close ----
+  /** check: coming from the agent's terminal, where another session may have been resumed (see the posts op). */
+  open(address, { check = false } = {}) {
+    if (!address) return;
+    const same = address === this.address;
+    this.address = address;
+    this.root.dataset.address = address;   // for the welcome tour's coach marks
+    this.root.hidden = false;
+    if (!same) {
+      this.wasHere = false;
+      this.root.classList.remove("finished");   // a drawer opened on a finished agent does not glow
+      this.pendingName = null; this.renameToken = null; this.nameInput.hidden = true; this.nameEl.hidden = false;
+      this._enter(address, check);
+    }
+    this.update();
+    this.input.focus({ preventScroll: true });
+  }
+  /** Conversations folded or unfolded the drawer: an unfolded one reads its reply now. */
+  layoutChanged() {
+    this._nameTitle(this._who().person);
+    super.layoutChanged();
+  }
+  /** The name's tooltip: "click to rename", except on a strip (a click there opens the drawer). */
+  _nameTitle(p) {
+    const folded = this.root.classList.contains("folded");
+    this.nameEl.title = p && !folded ? t("{name} · 点击改名", { name: this.nameEl.textContent }) : this.nameEl.textContent;
+  }
+  // ---- rename ----
+  get renaming() { return !this.nameInput.hidden; }
+  startRename() {
+    const p = this._who().person;
+    if (!p || this.renaming || this.root.classList.contains("folded")) return false;
+    this.nameInput.value = this.pendingName ?? p.name ?? "";
+    this.nameEl.hidden = true; this.nameInput.hidden = false;
+    this.nameInput.focus(); this.nameInput.select();
+    return true;
+  }
+  cancelRename() {
+    if (!this.renaming) return;
+    this.nameInput.hidden = true; this.nameEl.hidden = false;
+    this.nameEl.focus?.({ preventScroll: true });
+  }
+  /** Save the typed name (rename op). Shown at once; the world brings the real one. Empty = the name it reports itself. */
+  async commitRename() {
+    if (!this.renaming) return false;
+    const address = this.address, p = this._who().person;
+    const name = this.nameInput.value.replace(/\s+/g, " ").trim();
+    this.nameInput.hidden = true; this.nameEl.hidden = false;
+    if (!p || name === (this.pendingName ?? p.name)) return false;
+    if (!this.connected()) { this._note(t("后台未连接，名字没有改。"), "err"); return false; }
+    const token = this.renameToken = {};
+    if (name) this.pendingName = name;
+    this.update();
+    try {
+      await this.request("rename", { address, name });
+      return true;
+    } catch (err) {
+      if (this.address === address) this._note(t("没改成名字：{m}", { m: err.message }), "err");
+      return false;
+    } finally {
+      // the world carries the new name by now (or it failed): stop overriding it
+      if (this.renameToken === token) { this.pendingName = null; if (this.address === address) this.update(); }
+    }
+  }
+
+  /** Remove the drawer from the page (a closed panel of the multi-panel set is not reused). */
+  destroy() { this.close(); this.root.remove(); }
+  close() {
+    if (!this.isOpen) return;
+    const a = this.address;
+    this.address = null; this.wasHere = false; this.root.hidden = true; this.replyToken = null; this.approval.open(null);
+    this.input.blur();
+    this.onClose?.(a);
+  }
+  /** The backend came back (restart / reconnect): fetch the reply again; asks come from the new world (stale ones drop). */
+  reconnected() {
+    if (!this.isOpen) return;
+    this.approval.reconnected();
+    this._fetchReply(true);
+    this.update();
+  }
+
+  // ---- drawing ----
+  /** Call on every world change (and after local state changes). Only changed parts are redrawn. */
+  update() {
+    if (!this.isOpen) return;
+    const st = this.getState();
+    const { person: p, roomName, machine } = describe(st, this.address);
+    if (p) this.wasHere = true;
+    else if (this.wasHere && Array.isArray(st?.people)) { this.close(); return; }
+    const state = p ? p.state : "gone";
+    this.root.dataset.state = state;
+    this._finishGlow(p);
+    this.nameEl.textContent = (p && this.pendingName) || (p?.name ?? this.lastName ?? this.address);
+    if (p) this.lastName = p.name;
+    this._nameTitle(p);
+    this.nameEl.classList.toggle("editable", !!p);
+    this.subEl.textContent = [machine ?? this.localLabel ?? t("本机"), roomName || null, p?.app || null].filter(Boolean).join(" · ");
+    this.modelText.textContent = p?.model ? [p.model, p.effort].filter(Boolean).join(" · ") : "";
+    this.modelEl.title = this.modelText.textContent;
+    this.modelEl.hidden = !p?.model;
+    this.dot.className = `convo-dot ${state}`;
+    const app = p?.app ?? this.lastApp ?? null;
+    if (p) this.lastApp = p.app ?? null;
+    if (this.agentApp !== app || !this.agentEl.firstChild || this.agentEl.firstChild === this.dot) {
+      this.agentApp = app;
+      const badge = agentBadge(app);
+      if (this.agentEl.firstChild !== this.dot) this.agentEl.firstChild.replaceWith(badge); else this.agentEl.prepend(badge);
+    }
+    // the strip of a folded drawer marks an unread reply or a waiting ask (styles.css shows it only when folded)
+    const unread = unreadOf(st, this.address);
+    this.root.dataset.unread = unread.kind;
+    this.unreadEl.title = unread.title;
+    this.stateEl.className = `convo-state ${state}`;
+    // a turn that ended while a background shell or subagent it started still runs (the backend's call): say what still runs
+    const bg = (state === "done" || state === "idle") && p?.background ? ` · ${p.background}` : "";
+    this.stateEl.textContent = (STATE_TEXT()[state] ?? state) + bg;
+    this.root.setAttribute("aria-label", t("{name} 的会话", { name: this.nameEl.textContent }));
+    this.switchBtn.disabled = !p;
+    this._updateChat(p);
   }
 }

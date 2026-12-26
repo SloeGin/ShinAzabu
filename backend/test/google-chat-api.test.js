@@ -287,3 +287,26 @@ test("media: an upload is known by its bytes, whatever type the answer claims; w
   assert.deepEqual(why, ["not a picture: text/html", "redirected to evil.example"]);
   await assert.rejects(api(fetch).media("a//b", 1000), (e) => e instanceof TypeError && e.code === "BAD_NAME");
 });
+
+test("send: with a quote and attachments; no empty text", async () => {
+  const fetch = fakeFetch(() => json({}));
+  const attachments = [{ attachmentDataRef: { attachmentUploadToken: "T" } }];
+  await api(fetch).send("spaces/A", "", undefined, { attachments, quote: { name: "spaces/A/messages/1", lastUpdateTime: "2026-12-20T10:00:00Z" } });
+  assert.deepEqual(JSON.parse(fetch.calls[0].init.body), { attachment: attachments,
+    quotedMessageMetadata: { name: "spaces/A/messages/1", lastUpdateTime: "2026-12-20T10:00:00Z" } });
+});
+
+test("upload: one multipart request, the name as JSON and the bytes as they are; a 401 is tried again", async () => {
+  const fetch = fakeFetch((u, init, n) => (n === 1 ? json({}, 401) : json({ attachmentDataRef: { attachmentUploadToken: "T" } })));
+  const bytes = Buffer.from([0, 255, 13, 10, 45, 45]);
+  const r = await api(fetch).upload("spaces/A", { name: 'a"\r\n.png', mime: "image/png", bytes });
+  assert.deepEqual(r, { attachmentDataRef: { attachmentUploadToken: "T" } });
+  const { url, init } = fetch.calls[1];
+  assert.equal(url.origin + url.pathname, "https://chat.googleapis.com/upload/v1/spaces/A/attachments:upload");
+  assert.equal(url.searchParams.get("uploadType"), "multipart");
+  const boundary = /^multipart\/related; boundary=(\S+)$/.exec(init.headers["content-type"])[1];
+  const body = Buffer.from(init.body);
+  const head = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ filename: 'a"\r\n.png' })}\r\n--${boundary}\r\nContent-Type: image/png\r\n\r\n`;
+  assert.deepEqual(body, Buffer.concat([Buffer.from(head), bytes, Buffer.from(`\r\n--${boundary}--\r\n`)]));
+  await assert.rejects(api(fetch).upload("spaces/../x", { name: "a", mime: "image/png", bytes }), TypeError);
+});

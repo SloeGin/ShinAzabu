@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { KIND, encodeFrame, FrameReader } from "../src/core/frames.js";
+import { KIND, encodeFrame, FrameReader } from "../src/sources/herdr/frames.js";
 
 test("frames: header is channel u32 LE, kind u8, len u32 LE", () => {
   assert.deepEqual([...encodeFrame(7, KIND.DATA, Buffer.from("hi"))], [7, 0, 0, 0, 0, 2, 0, 0, 0, 0x68, 0x69]);

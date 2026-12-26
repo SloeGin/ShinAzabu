@@ -46,6 +46,8 @@ export function responseHeaders(kind, file, id) {
 
 const modId = (url) => (typeof url === "string" ? /^shinazabu-mod:\/\/([a-z0-9][a-z0-9-]{0,39})\//.exec(url)?.[1] ?? null : null);
 const blank = (url) => url === "" || url === "about:blank";
+/** An imported theme's page (renderer/frame/scene.html): entered once from a blank frame, never left. */
+const SCENE_PAGE = /^shinazabu-scene:\/\/[0-9a-f]{64}\/scene\.html$/;
 
 /**
  * May a subframe go from fromUrl (its current URL) to toUrl? A fresh frame ("" or about:blank) may load about:blank or
@@ -54,7 +56,7 @@ const blank = (url) => url === "" || url === "about:blank";
  */
 export function allowFrameNav(fromUrl, toUrl) {
   if (typeof fromUrl !== "string" || typeof toUrl !== "string") return false;
-  if (blank(fromUrl)) return toUrl === "about:blank" || modId(toUrl) !== null;
+  if (blank(fromUrl)) return toUrl === "about:blank" || modId(toUrl) !== null || SCENE_PAGE.test(toUrl);
   const from = modId(fromUrl);
   return from !== null && modId(toUrl) === from;
 }

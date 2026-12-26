@@ -2,7 +2,7 @@
 // scenarios: basic | missing | oversize | malformed (attach reply without a result) | silent (never answers the attach)
 //            | old (hello reply without framed: true, attach ignored) | closeexit (exits on CLOSE without the empty CLOSE reply)
 import fs from "node:fs";
-import { encodeFrame, FrameReader, KIND } from "../src/core/frames.js";
+import { encodeFrame, FrameReader, KIND } from "../src/sources/herdr/frames.js";
 
 const scenario = process.argv[2] || "basic";
 const log = process.env.FAKE_HC_LOG;
@@ -30,8 +30,9 @@ function onFrame(f) {
     if (scenario === "missing") {
       return rpc({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "not_found", data: { kind: "not_found" } } });
     }
-    rpc({ jsonrpc: "2.0", id: msg.id, result: { channel: CH, terminal: { address: msg.params.terminal }, resize_notifications: false, automatic_input: false } });
-    out(encodeFrame(CH, KIND.DATA, "$ "));
+    // in one chunk, as it can happen: a listener added only after the answer would miss the first paint
+    const answer = { jsonrpc: "2.0", id: msg.id, result: { channel: CH, terminal: { address: msg.params.terminal }, resize_notifications: false, automatic_input: false } };
+    out(Buffer.concat([encodeFrame(0, KIND.DATA, JSON.stringify(answer)), encodeFrame(CH, KIND.DATA, "$ ")]));
   } else if (f.channel === CH && f.kind === KIND.DATA) {
     if (f.payload.toString("utf8") === "exit\r") {
       out(encodeFrame(CH, KIND.CLOSE, JSON.stringify({ reason: "exited", exit_code: 0, signal: null })));

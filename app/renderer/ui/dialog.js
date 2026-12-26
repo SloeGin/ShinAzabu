@@ -10,8 +10,8 @@ import { t } from "../i18n.js";
 export const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 export const btn = (cls, text, title) => { const b = mk("button", cls, text); b.type = "button"; if (title) b.title = title; return b; };
 
-/** A rejected request (connection closed, timeout) may still have reached the backend: never claim it did nothing. */
-export const isTransport = (err) => /^(closed|connection closed|not connected|timeout: )/.test(String(err?.message ?? err ?? ""));
+/** A rejected request (connection closed, timeout, also between the backend and herdr) may still have reached the backend: never claim it did nothing. */
+export const isTransport = (err) => /^(closed|connection closed|core connection lost|not connected|timeout: |(?:terminal|machine|doc)\.\w+ timed out)/.test(String(err?.message ?? err ?? ""));
 
 /** A labelled field row: { row, label }. */
 export function field(labelText, control, hint) {

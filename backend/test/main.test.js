@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
+import { secretaryKey } from "../src/secretary/agent.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const main = path.join(here, "..", "src", "main.js");
@@ -281,4 +282,202 @@ test("mods: world lists the mods folder; mod ops are wired; passive refuses them
     assert.equal(r.ok, false, op); assert.match(r.error, /Read-only/, op);
   }
   assert.equal(await passive.close(), 0);
+});
+
+// ---- the secretary ----
+
+// the backend over a core whose terminals and document are in a file (fake-hc.js, "office:"); terminals: a list, or a
+// function of the secretary's home/ (its label is made from that)
+async function office(t, { config = { language: "en" }, terminals = [], env = {} } = {}) {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "office-core-")), "core.json");
+  const core = () => JSON.parse(fs.readFileSync(file, "utf8"));
+  const edit = (fn) => { const s = core(); fn(s); fs.writeFileSync(`${file}.t`, JSON.stringify(s)); fs.renameSync(`${file}.t`, file); };
+  const doc = { spaces: [{ id: "sp1", name: "azabu", folder: "/w/azabu", tabs: [] }] };
+  const prep = (dir) => fs.writeFileSync(file, JSON.stringify({ terminals: typeof terminals === "function" ? terminals(path.join(dir, "cfg", "secretary", "home")) : terminals, doc }));
+  const run = setup(`office:${file}`, { SHINAZABU_RECONCILE_MS: "100", SHINAZABU_READY_MS: "1000", SHINAZABU_HOST: "electron", ...env }, config, prep);
+  t.after(() => { try { run.child.kill("SIGKILL"); } catch {} });
+  let stdout = ""; run.child.stdout.on("data", (d) => { stdout += d; });
+  const line = JSON.parse(await run.first), msgs = [];
+  const ws = new WebSocket(`ws://127.0.0.1:${line.port}`);
+  t.after(() => ws.close());
+  const { applyPatch } = await import("../src/ws/diff.js");
+  let state = null, id = 0;
+  ws.on("message", (d) => { const m = JSON.parse(d.toString()); msgs.push(m); if (m.type === "world") state = m.state; else if (m.type === "patch" && state) applyPatch(state, m.ops); });
+  await new Promise((r) => ws.on("open", r));
+  ws.send(JSON.stringify({ type: "auth", token: line.token }));
+  assert.ok(await until(() => state?.rooms?.length, 8000), "world arrives");
+  const o = {
+    edit, core, msgs, cfg: path.join(run.dir, "cfg"), state: () => state, sec: () => state.secretary, stdout: () => stdout,
+    config: () => JSON.parse(fs.readFileSync(path.join(run.dir, "cfg", "config.json"), "utf8")),
+    calls: (m) => fs.readFileSync(run.log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((c) => c.method === m).map((c) => c.params),
+    req: async (op, args) => {
+      const n = ++id;
+      ws.send(JSON.stringify({ type: "req", id: n, op, args }));
+      assert.ok(await until(() => msgs.some((m) => m.type === "result" && m.id === n), 8000), op);
+      return msgs.find((m) => m.type === "result" && m.id === n);
+    },
+    ok: async (op, args) => { const r = await o.req(op, args); assert.equal(r.ok, true, `${op}: ${r.error}`); return r; },
+    wait: async (f, what) => assert.ok(await until(f, 8000), what),
+    agent: (st, turn = 0) => edit((s) => { Object.assign(s.terminals.find((x) => x.labels["shinazabu.secretary"] && x.state === "live"), { status: { app: "claude-code", state: st }, status_ms: Date.now(), turn }); }),
+    // another window's connection
+    second: async () => {
+      const w = new WebSocket(`ws://127.0.0.1:${line.port}`), got = []; let n = 0;
+      t.after(() => w.close());
+      w.on("message", (d) => got.push(JSON.parse(d.toString())));
+      await new Promise((r) => w.on("open", r));
+      w.send(JSON.stringify({ type: "auth", token: line.token }));
+      return { ws: w, ok: async (op, args) => { const id = ++n; w.send(JSON.stringify({ type: "req", id, op, args })); assert.ok(await until(() => got.some((m) => m.type === "result" && m.id === id && m.ok), 8000), op); } };
+    },
+    close: async () => { ws.close(); run.child.stdin.end(); return run.exited; },
+  };
+  return o;
+}
+const ada = (st, turn) => ({ address: "t1", state: "live", labels: { "herdr.space": "sp1", "herdr.display": "Ada" }, status: { app: "kiro-cli", state: st }, status_ms: Date.now(), turn, parent: null, foreground: { pid: 9 }, created_ms: 1 });
+
+test("secretary: a whole standup, from the switch to the report, through the real backend", async (t) => {
+  const o = await office(t, { terminals: [ada("idle", 1)], config: { language: "en", sound: true } });
+  assert.equal((await o.req("secretary_set", { enabled: true })).ok, false);
+  await o.ok("secretary_set", { enabled: true, app: "claude" });
+  await o.ok("secretary_space", { roomId: "sp1", allowed: true });
+  // neither op touches the other's settings, also when the form sends back an old copy
+  await o.ok("settings_set", { settings: { sound: false, secretary: { enabled: false } } });
+  assert.deepEqual([o.config().sound, o.config().secretary.enabled, Object.keys(o.config().secretary.spaces)], [false, true, ["sp1"]]);
+  await o.ok("secretary_set", { app: "claude" });
+  assert.equal(o.config().sound, false);
+  assert.deepEqual(fs.readdirSync(o.cfg).filter((f) => f.includes("tmp")), []);
+  o.agent("idle");
+  await o.wait(() => o.sec().person && o.sec().status === "ready", "the secretary is there");
+  assert.deepEqual(o.state().people.map((p) => p.address), ["t1"]);
+  // an agent finishes
+  o.edit((s) => { s.screen = "All tests pass"; s.terminals[0] = ada("working", 1); });
+  await o.wait(() => o.state().people[0].state === "working", "working");
+  o.edit((s) => { s.terminals[0] = ada("done", 2); });
+  const records = path.join(o.cfg, "secretary", "records");
+  const read = () => fs.readdirSync(records).flatMap((f) => fs.readFileSync(path.join(records, f), "utf8").trim().split("\n").map((l) => JSON.parse(l)));
+  await o.wait(() => fs.existsSync(records) && fs.readdirSync(records).length, "recorded");
+  const [r] = read();
+  assert.deepEqual([r.kind, r.room, r.name], ["done", "sp1", "Ada"]);
+  await o.ok("secretary_standup", { do: "prepare" });
+  await o.wait(() => o.sec().standup.phase === "listing" && o.calls("terminal.send").length === 1, "asked for the list");
+  const folder = path.join(o.cfg, "secretary", "home", "standup", o.sec().standup.id);
+  fs.writeFileSync(path.join(folder, "items.json"), JSON.stringify({ items: [{ id: "i1", status: "done", room: "sp1", title: "Tests", refs: [r.id] }] }));
+  o.agent("done", 1);
+  await o.wait(() => o.sec().standup.phase === "picking", "the list");
+  await o.ok("secretary_standup", { do: "report", ids: ["i1"] });
+  await o.wait(() => o.calls("terminal.send").length === 2, "asked for the report");
+  fs.writeFileSync(path.join(folder, "report.md"), "# Standup");
+  o.agent("done", 2);
+  await o.wait(() => o.sec().standup.phase === "ready" && o.sec().standup.report === "# Standup", "the report");
+  const notes = o.stdout().split("\n").filter((l) => l.includes('"notify"')).map((l) => JSON.parse(l).notify.title);
+  assert.deepEqual(notes.filter((x) => /Standup|Report|Secretary/.test(x)), ["Standup list ready", "Report ready"]);
+  // quitting leaves the agent running
+  assert.equal(await o.close(), 0);
+  assert.deepEqual(o.calls("terminal.kill"), []);
+});
+
+test("secretary: the office's handlers find it by its address", async (t) => {
+  const o = await office(t);
+  await o.ok("secretary_set", { enabled: true, app: "claude" });
+  o.agent("idle", 3);
+  await o.wait(() => o.sec().person, "the secretary is there");
+  const { address } = o.sec().person;
+  await o.ok("send", { address, text: "hello" });
+  assert.deepEqual(o.calls("terminal.send").at(-1), { terminal: address, text: "hello" });
+  assert.ok((await o.ok("posts", { address })).value?.some((p) => p.kind === "prompt" && p.text === "hello"));
+  await o.ok("interrupt", { address });
+  assert.deepEqual(o.calls("terminal.interrupt"), [{ terminal: address }]);
+  await o.ok("mark_seen", { address });
+  assert.deepEqual(o.calls("terminal.label"), [{ terminal: address, labels: { "herdr.seen": "3" } }]);
+  const { session } = (await o.ok("term_attach", { address, cols: 80, rows: 24 })).value;
+  await o.wait(() => o.msgs.some((m) => m.type === "term" && m.session === session), "the terminal's screen");
+  await o.ok("term_detach", { session });
+  // an ask
+  o.edit((s) => { s.screen = "Do you want to run ls?\n❯ 1. Yes\n  2. No\n"; });
+  o.agent("blocked", 3);
+  const ask = () => o.state().inbox.find((e) => e.address === address && e.readable);
+  await o.wait(ask, "in the inbox");
+  const r = await o.ok("approve", { address, want: "yes", askId: ask().askId });
+  assert.equal(r.value.ok, true);
+  assert.deepEqual(o.calls("terminal.keys"), [{ terminal: address, keys: ["1"] }]);
+  // a relative path is its folder's: it is found there (and refused, as it would run)
+  const home = path.join(o.cfg, "secretary", "home");
+  fs.writeFileSync(path.join(home, "x.sh"), "");
+  assert.match((await o.req("open_path", { address, path: "x.sh" })).error, /home\/x\.sh/);
+  assert.match((await o.req("open_path", { address, path: "none.md" })).error, /Not found: .*home\/none\.md/);
+  assert.equal(await o.close(), 0);
+});
+
+const leftBehind = (home) => ({ address: "a1", state: "live", labels: { "shinazabu.secretary": secretaryKey(home) }, status: { app: "claude-code", state: "idle" }, turn: 0, foreground: { pid: 3 } });
+
+test("secretary, passive: every op is refused, no folder is made, no call is for it; the world shows it", async (t) => {
+  const config = { language: "en", secretary: { enabled: true, app: "claude", enabledAt: 1, spaces: { sp1: { allowedAt: 5 } } } };
+  const o = await office(t, { config, env: { SHINAZABU_PASSIVE: "1" }, terminals: (home) => [ada("idle", 1), leftBehind(home)] });
+  await o.wait(() => o.sec().person?.address === "a1", "the person");
+  assert.deepEqual([o.sec().enabled, o.sec().app, o.sec().spaces], [true, "claude", { sp1: 5 }]);
+  for (const op of ["set", "space", "clear", "open", "standup"]) assert.match((await o.req(`secretary_${op}`, { enabled: false })).error, /Read-only/, op);
+  assert.equal(await o.close(), 0);
+  assert.equal(fs.existsSync(path.join(o.cfg, "secretary")), false);
+  for (const m of ["terminal.run", "terminal.kill", "terminal.rm", "terminal.send"]) assert.deepEqual(o.calls(m), [], m);
+  assert.ok(o.calls("terminal.list").every((p) => !p.all));
+});
+
+test("secretary: turned off, a terminal left behind is nobody and is ended; no folder is made", async (t) => {
+  const config = { language: "en", secretary: { enabled: false, app: "claude", enabledAt: 1, spaces: {} } };
+  const o = await office(t, { config, terminals: (home) => [ada("idle", 1), leftBehind(home)] });
+  await o.wait(() => !o.core().terminals.some((x) => x.address === "a1"), "ended");
+  const seen = o.msgs.filter((m) => m.type === "world").flatMap((m) => m.state.people.map((p) => p.address));
+  assert.deepEqual([seen.includes("a1"), o.state().people.map((p) => p.address), o.sec().enabled], [false, ["t1"], false]);
+  assert.equal(await o.close(), 0);
+  assert.equal(fs.existsSync(path.join(o.cfg, "secretary")), false);
+});
+
+test("secretary: a watched Standup view gets no notification; one whose connection closed does not count", async (t) => {
+  const o = await office(t, { terminals: [ada("idle", 1)], config: { language: "en", sound: false } });
+  await o.ok("secretary_set", { enabled: true, app: "claude" });
+  await o.ok("secretary_space", { roomId: "sp1", allowed: true });
+  o.agent("idle"); await o.wait(() => o.sec().person && o.sec().status === "ready", "there");
+  o.edit((s) => { s.screen = "Done it"; s.terminals[0] = ada("working", 1); });
+  await o.wait(() => o.state().people[0].state === "working", "working");
+  o.edit((s) => { s.terminals[0] = ada("done", 2); });
+  const records = path.join(o.cfg, "secretary", "records");
+  await o.wait(() => fs.existsSync(records) && fs.readdirSync(records).length, "recorded");
+  const [r] = fs.readdirSync(records).flatMap((f) => fs.readFileSync(path.join(records, f), "utf8").trim().split("\n").map((l) => JSON.parse(l)));
+  const notes = () => o.stdout().split("\n").filter((l) => l.includes('"notify"')).map((l) => JSON.parse(l).notify.title).filter((x) => /Standup|Report/.test(x));
+  let sends = 0;
+  const list = async (turn) => {
+    await o.ok("secretary_standup", { do: "prepare" });
+    sends++; await o.wait(() => o.sec().standup.phase === "listing" && o.calls("terminal.send").length === sends, "asked");
+    fs.writeFileSync(path.join(o.cfg, "secretary", "home", "standup", o.sec().standup.id, "items.json"), JSON.stringify({ items: [{ id: "i1", status: "done", room: "sp1", title: "T", refs: [r.id] }] }));
+    o.agent("done", turn); await o.wait(() => o.sec().standup.phase === "picking", "the list");
+  };
+  const other = await o.second();
+  await other.ok("secretary_watch", { on: true });
+  await list(1);
+  await new Promise((r) => setTimeout(r, 100)); assert.deepEqual(notes(), []);
+  other.ws.close(); await new Promise((r) => other.ws.on("close", r));
+  await list(2);
+  await o.wait(() => notes().length === 1, "told"); assert.deepEqual(notes(), ["Standup list ready"]);
+});
+
+test("the subscriptions' usage is asked once the core answers, on this machine, and reaches the world; passive asks nothing", async (t) => {
+  const answer = JSON.stringify({ type: "control_response", response: { subtype: "success", response: { rate_limits: { five_hour: { utilization: 28 } } } } });
+  const run = async (extraEnv) => {
+    const o = setup("basic", {}, null), file = path.join(o.dir, "core.json"); o.child.kill(); await o.exited;
+    fs.writeFileSync(file, JSON.stringify({ terminals: [], doc: null, exec: answer }));
+    const { child, first, log } = setup(`office:${file}`, extraEnv, { language: "en", realWeather: false });
+    t.after(() => { try { child.kill("SIGKILL"); } catch {} });
+    const line = JSON.parse(await first), ws = new WebSocket(`ws://127.0.0.1:${line.port}`); t.after(() => ws.close());
+    const { applyPatch } = await import("../src/ws/diff.js"); let state = null, start = null;
+    ws.on("message", (d) => { const m = JSON.parse(d.toString()); if (m.type === "world") { state = m.state; start ??= structuredClone(state.usage); } else if (m.type === "patch" && state) applyPatch(state, m.ops); });
+    await new Promise((r) => ws.on("open", r)); ws.send(JSON.stringify({ type: "auth", token: line.token }));
+    assert.ok(await until(() => state, 8000));
+    const came = await until(() => state.usage.length, 8000);
+    const asked = fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((c) => c.method === "machine.exec" && c.params.argv[3] === "shinazabu-usage").map((c) => [c.params.argv[4], c.params.on ?? null]);
+    return { start, came: !!came, usage: state.usage, asked };
+  };
+  // SHINAZABU_NO_NET is what keeps the other tests from asking; realWeather: false keeps this one off the network
+  const [live, passive] = await Promise.all([run({ SHINAZABU_NO_NET: "" }), run({ SHINAZABU_NO_NET: "", SHINAZABU_PASSIVE: "1" })]);
+  assert.deepEqual([live.start, live.came, live.usage[0]?.code, live.usage[0]?.windows], [[], true, "CLDE", [{ span: "5H", left: 72, resetsAt: null, timeLeft: null }]]);
+  assert.deepEqual(live.asked[0], ["claude", null]);
+  assert.deepEqual([passive.start, passive.came, passive.asked], [[], false, []]);
 });

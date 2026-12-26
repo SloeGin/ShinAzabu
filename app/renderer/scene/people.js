@@ -9,7 +9,7 @@
    F5-1. Prompt v4 has no character spec → characters are 2D stickers (Y-axis billboard, stop-motion, paper-flip turns, elliptical shadow at the feet). Reason: the person
          specified the paper-Mario style (2026-12-04).
    F5-2. §7 "all lit objects use MeshToonMaterial" → stickers use an unlit ShaderMaterial: base RGB × mask recolor × a brightness factor per weather preset
-         (STICKER_LIGHT, night .70 warm, day .78), white paper edge brightness ≤ .78 = Bloom threshold. Reason: stickers are flat illustrations with shading already painted in,
+         (the look's `sticker`, night .70 warm, day .78), white paper edge brightness ≤ .78 = Bloom threshold. Reason: stickers are flat illustrations with shading already painted in,
          and toon lighting on top would flatten the whole figure into a single tone step; the factor dims stickers with day and night while the paper edge does not bloom (§4 no overexposure).
    F5-3. §7 inverted-shell outline → stickers get no shell. Reason: the artwork already has a dark line drawing + white paper edge (paper-characters-brief §2); a shell on a flat figure would just
          become a black frame.
@@ -40,6 +40,9 @@
    [Office terminals] members of kind "terminal" (office terminal, layout.terminalMembers): use the paper_robot body (when the art exists), drawn not at all otherwise
    (no sticker, no shadow, its monitor is still clickable); stands at the chair position (foot anchor, the chair is hidden by zones) facing the desk; within 2 s after setActive(address)
    it types, otherwise idle; no wandering, no bubbles, no wave or cheer, no elevator (appears / disappears directly). paper_robot is not part of agents' random bodies.
+   [Secretary] setSecretary({ state, attention }) puts one more figure at reception (reception.js) on whatever floor is shown, kept apart from
+   the agents' records: no count, list, walk, wandering or cheer. working → sit_type, else sit_idle; blocked → stands and waves + "!"; attention (a list or report
+   not looked at yet) → stands and waves without it. Body SECRETARY_BODY, never an agent's; until its art is packed SECRETARY_STAND_IN in fixed colours.
    [Light budget] 0 new PointLights. [Sound] none.
    ===================================================================== */
 
@@ -47,9 +50,10 @@ import { standHeight } from "./stands.js";
 import {
   normalizeCharacter, frameKey, FACINGS, resolvePose, frameAt, poseDuration, facingFor, flipWidth, FLIP_S, lookFor, hexRgb,
 } from "../characters.js";
-import { walkGrid, findPath, elevatorDoors, waitingSpots, idleSpots } from "../walk.js";
-import { layoutKey, hash32 } from "../layout.js";
-import { SEAT_Y } from "./zones.js";
+import { walkGrid, findPath, waitingSpots, idleSpots } from "../walk.js";
+import { layoutKey } from "../layout.js";
+import { hash32 } from "../hash.js";
+import { SECRETARY } from "../secretary.js";
 import { ctex, mulberry32 } from "./style.js";
 
 const R = () => globalThis.THREE;
@@ -58,7 +62,6 @@ export const PERSON = Object.freeze({
   height: 1.95,            // world height of the 768 px canvas
   walkSpeed: 1.35,         // world units / s
   footY: 0.02,
-  standSide: 0.52, standBack: 0.08,   // wave / cheer: beside the chair, toward the open end of the chair lane
   thinkEvery: [9, 18], thinkFor: 3.2,
   cheerHold: 5,            // done with the panel open: at least this many cheer plays before sitting back down (F5-7)
   leaveGrace: 1.5,         // a person missing from the world for this long walks out (a brief gap changes nothing)
@@ -71,14 +74,18 @@ export const PERSON = Object.freeze({
   // trip: how many spots one outing visits (1–3, picked when leaving the desk); summonHold: a summoned agent stays put this long
   wander: { firstDelay: [15, 75], deskStay: [30, 110], spotStay: [14, 40], trip: [1, 3], summonHold: 120 },
 });
-/** Sticker brightness per weather preset (F5-2): the paper edge stays ≤ the bloom threshold .78. */
-export const STICKER_LIGHT = Object.freeze({
-  day: [0.78, 0.77, 0.74], mist: [0.73, 0.74, 0.77], dusk: [0.78, 0.7, 0.63],
-  night: [0.72, 0.68, 0.65], rainNight: [0.68, 0.66, 0.67], snowNight: [0.72, 0.71, 0.73],
-});
+/** The light on stickers when the look has none for the preset. */
+const STICKER_LIGHT = Object.freeze([0.72, 0.68, 0.65]);
 const POSES = ["idle", "walk", "sit_type", "sit_idle", "sit_think", "wave", "cheer", "type"];
 /** The office terminal's body (a standing paper robot, poses idle / type); never drawn for agents. */
 export const ROBOT_BODY = "paper_robot";
+/** The secretary's own body (fixed colours, no recolouring); never drawn for agents. */
+export const SECRETARY_BODY = "secretary";
+/** Until that art is packed: this body, in colours no agent's palette has. */
+const SECRETARY_STAND_IN = "suit_ponytail", STAND_IN_LOOK = Object.freeze({ hair: "#3d2f3a", clothes: "#8fd0c6", bottom: null });
+const OWN_LOOK = Object.freeze({ hair: null, clothes: null, bottom: null });
+/** The bodies agents pick from: not the terminal's, not the secretary's (leaving either in would change who looks how). */
+const agentBodiesOf = (bodies) => bodies.filter((b) => b.id !== ROBOT_BODY && b.id !== SECRETARY_BODY);
 /** A terminal shows "type" this long after its last output (people.setActive). */
 export const TERMINAL_ACTIVE_S = 2;
 /**
@@ -95,11 +102,13 @@ export function terminalLean(upWorld, horiz, vert) {
 
 /**
  * Which loaded body a desk member uses → index into bodies, or −1 (not drawn). An office terminal (kind "terminal")
- * uses the robot when it is loaded, else −1; agents pick by address among the other bodies (never the robot).
+ * uses the robot when it is loaded, else −1; the secretary (kind "secretary") their own body, else the stand-in; agents
+ * pick by address among the other bodies (never the robot or the secretary's).
  */
 export function bodyIndexFor(member, bodies) {
   if (member?.kind === "terminal") return (bodies ?? []).findIndex((b) => b.id === ROBOT_BODY);
-  const agentBodies = (bodies ?? []).filter((b) => b.id !== ROBOT_BODY);
+  if (member?.kind === "secretary") for (const id of [SECRETARY_BODY, SECRETARY_STAND_IN]) { const i = (bodies ?? []).findIndex((b) => b.id === id); if (i >= 0) return i; }
+  const agentBodies = agentBodiesOf(bodies ?? []);
   const look = lookFor(member?.address, (agentBodies.length ? agentBodies : bodies ?? []).map((b) => b.ch));
   return Math.max(0, (bodies ?? []).findIndex((b) => b.id === look?.body));
 }
@@ -300,7 +309,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
   // shared uniforms (one object, referenced by every material of the layer)
   const U = {
     uRight: { value: new T.Vector3(1, 0, 0) }, uUp: { value: new T.Vector3(0, 1, 0) }, uK: { value: k },
-    uLight: { value: new T.Vector3(...STICKER_LIGHT.night) },
+    uLight: { value: new T.Vector3(...STICKER_LIGHT) },
   };
   const fogU = () => ({ fogColor: { value: new T.Color() }, fogNear: { value: 1 }, fogFar: { value: 2000 }, fogDensity: { value: 0.00025 } });
   const layers = bodies.map((b) => {
@@ -350,18 +359,21 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
   const all = [...layers, shadow, bubble];
   let plan = null, planKey = null, grid = null, doors = [], idlePts = [], first = true, clock = 0, replaceUntil = -1;
   const taken = new Map();         // idle spot id → address of whoever is there or on the way
-  const holds = [0, 0], doorOpen = [false, false];
+  const holds = [], doorOpen = [];      // per door of the plan (its i): how many people need it, whether it is open
   let lastFloor = null, selected = null, opened = new Set(), hovered = null, pickAt = null, cursor = "";
+  let sec = null;                  // the secretary's record: not in recs / list, so no count, list or walk knows them
+  const secSpot = { kind: "secretary", pos: [0, 0], facing: 0, stand: [0, 0] };
+  const known = (address) => (address === SECRETARY ? sec : recs.get(address)) ?? null;
   const face = { facing: "front", mirror: false };
   const v = { right: new T.Vector3(), toCam: { x: 0, z: 1 }, camR: { x: 1, z: 0 }, hd: { x: 0, z: 1 } };
   const ray = new T.Raycaster(), ndc = new T.Vector2();
   const activeAt = new Map();      // office terminal address → clock of its last output (setActive)
 
   function makeRec(address, p) {
-    const kind = p?.kind === "terminal" ? "terminal" : "agent";
-    const agentBodies = bodies.filter((b) => b.id !== ROBOT_BODY);
-    const look = lookFor(address, (agentBodies.length ? agentBodies : bodies).map((b) => b.ch));
+    const kind = p?.kind === "terminal" || p?.kind === "secretary" ? p.kind : "agent";
+    const agentBodies = agentBodiesOf(bodies);
     const bi = bodyIndexFor({ address, kind }, bodies);
+    const look = kind === "secretary" ? (bodies[bi].id === SECRETARY_BODY ? OWN_LOOK : STAND_IN_LOOK) : lookFor(address, (agentBodies.length ? agentBodies : bodies).map((b) => b.ch));
     const rnd = mulberry32(hash32("person:" + address));
     return {
       address, name: p?.name ?? null, bi, look, kind,
@@ -376,7 +388,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
       px: 0, py: 0, pz: 0, l0: 0, l1: 0, b0: 0, b1: 0, rx: 1, rz: 0, drawn: false,
     };
   }
-  const hold = (rec, i) => { if (rec.door < 0 && i >= 0 && i < holds.length) { rec.door = i; holds[i]++; } };
+  const hold = (rec, i) => { if (rec.door < 0 && i >= 0) { rec.door = i; holds[i] = (holds[i] ?? 0) + 1; } };
   const release = (rec) => { if (rec.door >= 0) { holds[rec.door] = Math.max(0, holds[rec.door] - 1); rec.door = -1; } };
   const span = (rec, [a, b]) => a + rec.rnd() * (b - a);
   const freeSpot = (rec) => { if (rec.spot && taken.get(rec.spot.id) === rec.address) taken.delete(rec.spot.id); rec.spot = null; };
@@ -427,8 +439,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     const d = doors[hash32("door:" + rec.address) % Math.max(1, doors.length)];
     if (rec.mode === "here" && rec.target?.kind === "seat") {
       // stand up beside the chair (the same spot as for waving), then go
-      const dx = Math.sin(rec.target.facing), dz = Math.cos(rec.target.facing);
-      rec.x += rec.target.ax * PERSON.standSide - dx * PERSON.standBack; rec.z += rec.target.az * PERSON.standSide - dz * PERSON.standBack;
+      [rec.x, rec.z] = rec.target.stand;
     }
     const path = d && grid ? pathTo(rec, { pos: d.outside }) : null;
     freeSpot(rec);
@@ -447,7 +458,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     const floorChanged = !!plan && (p.floor.w !== plan.floor.w || p.floor.d !== plan.floor.d || p.center.x !== plan.center.x || p.center.z !== plan.center.z);
     const key = layoutKey(p);
     if (key !== planKey || !grid) {
-      grid = walkGrid(p); doors = elevatorDoors(p); planKey = key;
+      grid = walkGrid(p); doors = p.doors; planKey = key;
       idlePts = idleSpots(p, grid);
       // a new layout moves the spots: whoever was out wandering heads home from where they are
       for (const r of recs.values()) if (r.spot) { freeSpot(r); r.recall = true; }
@@ -455,6 +466,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     }
     if (reset || pageChanged) for (const r of [...recs.values()]) remove(r);
     const instant = reset || pageChanged || first || clock < replaceUntil;
+    if (floorChanged || !plan) spotSecretary(p);
     plan = p;
     const ovIx = new Map((p.overflow ?? []).map((a, i) => [String(a), i]));
     const spots = ovIx.size ? waitingSpots(p, ovIx.size, grid) : [];
@@ -463,7 +475,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
       if (!person || person.address == null) continue;
       const a = String(person.address), s = p.seats?.[a];
       let target = null;
-      if (s) { const zr = p.zones?.[s.zone]?.ry ?? 0; target = { kind: "seat", zone: s.zone, pos: s.pos, facing: s.facing, ax: -Math.cos(zr), az: Math.sin(zr) }; }
+      if (s) target = { kind: "seat", zone: s.zone, pos: s.pos, facing: s.facing, seatY: s.seatY, stand: s.stand };
       else if (ovIx.has(a) && spots[ovIx.get(a)]) { const sp = spots[ovIx.get(a)]; target = { kind: "wait", pos: sp.pos, facing: sp.facing }; }
       let rec = recs.get(a);
       if (!target) { if (rec) remove(rec); continue; }      // on another page of this floor: not shown
@@ -504,6 +516,30 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
       else if (!r.leaving && r.missingT < 0) r.missingT = 0;
     }
     first = false;
+  }
+
+  // ---------------------------------------------------------------- the secretary
+  /** Their place on this plan's floor: they are there at once. */
+  function spotSecretary(p) { Object.assign(secSpot, p.secretary); if (sec) settleSecretary(); }
+  /** { state, attention: something of theirs waits for the person } | null: gone at once. */
+  function setSecretary(spec) {
+    if (!spec) { sec = null; if (selected === SECRETARY) selected = null; if (hovered === SECRETARY) hovered = null; return; }
+    if (!sec) { sec = makeRec(SECRETARY, { kind: "secretary" }); sec.target = secSpot; }
+    sec.state = spec.state ?? null; sec.attention = spec.attention === true;
+    settleSecretary();
+  }
+  const secretaryStands = () => sec.state === "blocked" || sec.attention;
+  function settleSecretary() {
+    const stand = secretaryStands(), at = stand ? secSpot.stand : secSpot.pos;
+    sec.px = sec.x = at[0]; sec.pz = sec.z = at[1]; sec.py = stand ? PERSON.footY : secSpot.seatY;
+  }
+  function drawSecretary(dt) {
+    sec.drawn = false; sec.poseT += dt; sec.flipT += dt;
+    const stand = secretaryStands(), dx = Math.sin(secSpot.facing), dz = Math.cos(secSpot.facing);
+    setPose(sec, stand ? "wave" : sec.state === "working" ? "sit_type" : "sit_idle");
+    // waving: to the viewer, as agents do
+    if (stand) drawSticker(sec, sec.x, PERSON.footY, sec.z, v.toCam.x + dx * 0.35, v.toCam.z + dz * 0.35, false, sec.state === "blocked" ? 1 : 0, PERSON.shadowStand[0], PERSON.shadowStand[1]);
+    else drawSticker(sec, sec.x, secSpot.seatY, sec.z, dx, dz, true, 0, PERSON.shadowSeat[0], PERSON.shadowSeat[1]);
   }
 
   // ---------------------------------------------------------------- per frame
@@ -580,9 +616,9 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
       } else { pose = atSeat || sitSpot ? "sit_idle" : "idle"; stand = !(atSeat || sitSpot); }
       setPose(rec, pose);
       const dx = Math.sin(tg.facing), dz = Math.cos(tg.facing);
-      if ((atSeat || sitSpot) && !stand) { seat = true; y = sitSpot ? tg.seatY ?? SEAT_Y : SEAT_Y; hx = dx; hz = dz; sx = PERSON.shadowSeat[0]; sz = PERSON.shadowSeat[1]; }
+      if ((atSeat || sitSpot) && !stand) { seat = true; y = tg.seatY; hx = dx; hz = dz; sx = PERSON.shadowSeat[0]; sz = PERSON.shadowSeat[1]; }
       else {
-        if (atSeat) { x += tg.ax * PERSON.standSide - dx * PERSON.standBack; z += tg.az * PERSON.standSide - dz * PERSON.standBack; }
+        if (atSeat) [x, z] = tg.stand;
         if (pose === "wave" || pose === "cheer") { hx = v.toCam.x + dx * 0.35; hz = v.toCam.z + dz * 0.35; }   // to the viewer, leaning to the desk side
         else { hx = dx; hz = dz; }
       }
@@ -643,16 +679,17 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     v.toCam.x = fx / fl; v.toCam.z = fz / fl;
     U.uRight.value.set(v.camR.x, 0, v.camR.z);
     U.uUp.value.set(e[4], e[5], e[6]);
-    const li = STICKER_LIGHT[ctx.weather?.name] ?? STICKER_LIGHT.night;
+    const li = ctx.look?.sticker[ctx.weather?.name] ?? STICKER_LIGHT;
     U.uLight.value.set(li[0], li[1], li[2]);
 
     for (const L of layers) L.n = 0;
     shadow.n = 0; bubble.n = 0;
     // capacity: everyone can be in one body, plus their shadows and bubbles
-    const n = recs.size;
+    const n = recs.size + (sec ? 1 : 0);
     for (const L of layers) ensure(L, n, ATTRS);
     ensure(shadow, n, { iPos: 3, iShadow: 4 }); ensure(bubble, n, { iPos: 3, iCell: 2 });
     for (let j = list.length - 1; j >= 0; j--) { const rec = list[j]; rec.drawn = false; step(rec, dt); if (!rec.removed) draw(rec); }
+    if (sec && plan) drawSecretary(dt);
     for (const L of all) {
       L.geometry.instanceCount = L.n;
       for (const key in L.attrs) L.attrs[key].needsUpdate = true;
@@ -662,7 +699,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     if (fl2 !== lastFloor) { lastFloor = fl2; doorOpen.fill(false); }
     for (let i = 0; i < holds.length; i++) {
       const open = holds[i] > 0;
-      if (open !== doorOpen[i]) { doorOpen[i] = open; fl2?.setElevatorOpen?.(i, open); }
+      if (open !== !!doorOpen[i]) { doorOpen[i] = open; fl2?.setDoorOpen?.(i, open); }
     }
     if (pickAt) {
       const h = target(pickAt[0], pickAt[1]);
@@ -677,32 +714,34 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
   const hitOf = (v, key) => (v == null ? null : typeof v === "object" ? (v[key] != null ? { [key]: v[key], distance: v.distance ?? Infinity } : null) : { [key]: v, distance: Infinity });
   /** What a click at (nx, ny) lands on: the nearest to the camera of a sticker, someone's computer (pickExtra), a
    *  space's sign (pickSign) and a thing (pickThing: a mod's entry object, the reception computer)
-   *  → { address } | { room } | { thing } | null. */
+   *  → { address } | { room } | { thing } | null. The reception computer comes before the secretary, who may be in front of it. */
   function target(nx, ny) {
-    const p = pickHit(nx, ny);
-    let best = p ? { address: p.address, distance: p.t } : null;
-    for (const h of [hitOf(pickExtra?.(ray), "address"), hitOf(pickSign?.(ray), "room"), hitOf(pickThing?.(ray), "thing")]) if (h && (!best || h.distance < best.distance)) best = h;
+    const p = pickHit(nx, ny), thing = hitOf(pickThing?.(ray), "thing");
+    let best = p && !(p.address === SECRETARY && thing?.thing === "reception") ? { address: p.address, distance: p.t } : null;
+    for (const h of [hitOf(pickExtra?.(ray), "address"), hitOf(pickSign?.(ray), "room"), thing]) if (h && (!best || h.distance < best.distance)) best = h;
     return best;
   }
   /** { address, t } of the nearest sticker under (nx, ny) (t: distance along the ray), or null; leaves `ray` set. */
   function pickHit(nx, ny) {
     ndc.set(nx, ny);
     ray.setFromCamera(ndc, camera);
-    const o = ray.ray.origin, d = ray.ray.direction;
     let best = null, bt = Infinity;
-    for (const r of recs.values()) {
-      if (!r.drawn) continue;
-      // the billboard plane: through the anchor, normal = toward the camera on the ground plane
-      const den = d.x * v.toCam.x + d.z * v.toCam.z;
-      if (Math.abs(den) < 1e-6) continue;
-      const t = ((r.px - o.x) * v.toCam.x + (r.pz - o.z) * v.toCam.z) / den;
-      if (t <= 0 || t >= bt) continue;
-      const hx = o.x + d.x * t - r.px, hy = o.y + d.y * t - r.py, hz = o.z + d.z * t - r.pz;
-      const lat = hx * v.camR.x + hz * v.camR.z, inset = (r.l1 - r.l0) * 0.12;
-      if (lat < r.l0 + inset || lat > r.l1 - inset || hy < r.b0 || hy > r.b1) continue;
-      best = r.address; bt = t;
-    }
+    for (const r of recs.values()) { const t = rayAt(r); if (t < bt) { best = r.address; bt = t; } }
+    if (sec) { const t = rayAt(sec); if (t < bt) { best = SECRETARY; bt = t; } }
     return best ? { address: best, t: bt } : null;
+  }
+  /** How far along `ray` this person's sticker (as last drawn) is hit; Infinity: missed. */
+  function rayAt(r) {
+    if (!r.drawn) return Infinity;
+    const o = ray.ray.origin, d = ray.ray.direction;
+    // the billboard plane: through the anchor, normal = toward the camera on the ground plane
+    const den = d.x * v.toCam.x + d.z * v.toCam.z;
+    if (Math.abs(den) < 1e-6) return Infinity;
+    const t = ((r.px - o.x) * v.toCam.x + (r.pz - o.z) * v.toCam.z) / den;
+    if (t <= 0) return Infinity;
+    const hx = o.x + d.x * t - r.px, hy = o.y + d.y * t - r.py, hz = o.z + d.z * t - r.pz;
+    const lat = hx * v.camR.x + hz * v.camR.z, inset = (r.l1 - r.l0) * 0.12;
+    return lat < r.l0 + inset || lat > r.l1 - inset || hy < r.b0 || hy > r.b1 ? Infinity : t;
   }
   let hoverThing = null;
   function setHover(a, sign = false, thing = null) {
@@ -740,7 +779,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     get plan() { return plan; },
     get grid() { return grid; },
     get selected() { return selected; },
-    sync, update, pick, target,
+    sync, update, pick, target, setSecretary,
     /** Next full world (a reconnect / backend restart): people arriving within PERSON.replaceGrace sit down at once. */
     expectReplace() { replaceUntil = clock + PERSON.replaceGrace; },
     /** An office terminal printed output just now: its robot types for TERMINAL_ACTIVE_S (no robot art: nothing shows). */
@@ -757,7 +796,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
         if (!was.has(a) && r?.home && !r.leaving && r.target?.kind === "spot") routeTo(r, r.home);
       }
     },
-    select(address) { selected = address != null && recs.has(String(address)) ? String(address) : null; return selected; },
+    select(address) { selected = address != null && known(String(address)) ? String(address) : null; return selected; },
     /** Call a (wandering) agent back to their desk; they stay there for PERSON.wander.summonHold s. → false if unknown. */
     summon(address) {
       const r = recs.get(String(address));
@@ -765,6 +804,14 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
       r.holdUntil = clock + PERSON.wander.summonHold;
       if (r.home && !r.leaving && r.target !== r.home) routeTo(r, r.home);
       return true;
+    },
+    /** Idle people at the idle spots at once, seats first (pictures of a theme: --idle spots); they stay there. */
+    placeAtSpots() {
+      const free = idlePts.filter((sp) => !taken.has(sp.id)).sort((a, b) => Number(b.sit) - Number(a.sit));
+      for (const r of list) if (free.length && canWander(r) && r.target?.kind === "seat") {
+        const sp = free.shift(), target = { kind: "spot", id: sp.id, what: sp.kind, pos: sp.pos, facing: sp.facing, sit: sp.sit, seatY: sp.seatY, approach: sp.approach, via: sp.via };
+        taken.set(sp.id, r.address); r.spot = target; place(r, target); r.nextWander = Infinity;
+      }
     },
     /** People on this floor whose desk is in a zone (walking out included): a closed space waits for this to be 0. */
     inZone(zoneId) { let n = 0; for (const r of recs.values()) if (!r.removed && r.home?.zone === zoneId) n++; return n; },
@@ -777,12 +824,14 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
       for (const r of recs.values()) if (r.drawn && !r.removed) out.push({ address: r.address, x: r.px, y: r.py + r.b1, z: r.pz });
       return out;
     },
-    /** World position of a person's anchor (feet, or the seat while sitting), for F6 panels; kind: "agent" | "terminal". */
-    where(address) { const r = recs.get(String(address)); return r ? { x: r.px, y: r.py, z: r.pz, mode: r.mode, target: r.target, kind: r.kind } : null; },
+    /** The secretary's, as in heads(), which leaves them out: { address: SECRETARY, x, y, z } | null (not drawn). */
+    secretaryHead() { return sec?.drawn ? { address: SECRETARY, x: sec.px, y: sec.py + sec.b1, z: sec.pz } : null; },
+    /** World position of a person's anchor (feet, or the seat while sitting), for F6 panels; kind: "agent" | "terminal" | "secretary". */
+    where(address) { const r = plan && known(String(address)); return r ? { x: r.px, y: r.py, z: r.pz, mode: r.mode, target: r.target, kind: r.kind, pose: r.pose } : null; },
     /** The four world corners of a person's sticker as last drawn (its frame's alpha bounds in the billboard plane), for
      *  the tour's outline box; a terminal's reach down over its stand to the floor. null when not drawn. */
     outline(address) {
-      const r = recs.get(String(address));
+      const r = known(String(address));
       if (!r?.drawn) return null;
       const lo = r.kind === "terminal" ? Math.min(r.b0, -r.py) : r.b0, out = [];
       for (const l of [r.l0, r.l1]) for (const b of [lo, r.b1]) out.push({ x: r.px + r.rx * l, y: r.py + b, z: r.pz + r.rz * l });
@@ -802,7 +851,8 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
         if (cursor) canvas.style.cursor = "";
       }
       for (const r of [...recs.values()]) remove(r);
-      for (let i = 0; i < holds.length; i++) if (doorOpen[i]) lastFloor?.setElevatorOpen?.(i, false);
+      setSecretary(null);
+      for (let i = 0; i < holds.length; i++) if (doorOpen[i]) lastFloor?.setDoorOpen?.(i, false);
       ctx.scene.remove(group);
       for (const L of all) { L.geometry.dispose(); L.material.dispose(); }
       bubbleTex.dispose();

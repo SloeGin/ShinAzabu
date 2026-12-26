@@ -1,6 +1,9 @@
 // WebSocket client for the Node backend. No DOM; WebSocket is injectable for tests.
 const BACKOFF_MIN = 1000, BACKOFF_MAX = 10000;
 
+/** How many times the usual limit: herdr holds a message back while the person has a draft in that terminal (the backend gives up after 90 s). */
+const SLOW = { send: 4 };
+
 export class Backend {
   constructor({ WebSocketImpl, getBackend, timeoutMs = 30000 } = {}) {
     this.WS = WebSocketImpl ?? globalThis.WebSocket;
@@ -80,7 +83,7 @@ export class Backend {
     if (!ws || ws.readyState !== 1 || this.status !== "connected") return Promise.reject(new Error("not connected"));
     const id = this._nextId++;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this._pending.delete(id); reject(new Error(`timeout: ${op}`)); }, this.timeoutMs);
+      const timer = setTimeout(() => { this._pending.delete(id); reject(new Error(`timeout: ${op}`)); }, this.timeoutMs * (SLOW[op] ?? 1));
       timer?.unref?.();
       this._pending.set(id, { resolve, reject, timer });
       ws.send(JSON.stringify({ type: "req", id, op, args }));

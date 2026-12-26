@@ -2,29 +2,38 @@
   "name": "shinazabu-app",
   "productName": "Shin Azabu",
   "description": "A miniature 3D office for your AI agents, powered by herdr-core.",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "license": "MIT",
+  "homepage": "https://github.com/SloeGin/ShinAzabu",
+  "desktopName": "shinazabu.desktop",
   "type": "module",
   "main": "main.js",
   "scripts": {
+    "prestart": "node scripts/name-dev-app.mjs",
     "start": "electron .",
     "postinstall": "npm --prefix ../backend install --no-audit --no-fund",
     "test": "node --test test/*.test.js",
+    "test:window": "node --test --test-concurrency=1 test-window/*.mjs",
+    "typecheck": "tsc -p ../backend/tsconfig.json && tsc -p tsconfig.json",
     "sync-characters": "node scripts/sync-characters.mjs",
     "build-web": "node scripts/build-web.mjs",
-    "dist": "electron-builder --mac --arm64"
+    "dist": "electron-builder --mac --arm64",
+    "dist:linux": "electron-builder --linux --x64"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
     "dompurify": "3.5.0",
     "electron": "^45.6.1",
     "electron-builder": "26.18.1",
     "jsdom": "31.0.1",
-    "marked": "18.2.0"
+    "marked": "18.2.0",
+    "typescript": "^7.1.2"
   },
   "build": {
     "appId": "io.github.sloegin.shinazabu",
     "productName": "Shin Azabu",
+    "artifactName": "ShinAzabu-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "dist",
       "buildResources": "icons"
@@ -33,11 +42,15 @@
       "main.js",
       "mode.js",
       "modproto.js",
+      "theme-package.js",
+      "theme-library.js",
+      "themeproto.js",
       "nav.js",
       "window-state.js",
       "preload.cjs",
       "package.json",
       "renderer/**",
+      "!renderer/contracts/**",
       "icons/icon.png"
     ],
     "extraResources": [
@@ -56,6 +69,10 @@
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "../skills",
+        "to": "skills"
       }
     ],
     "mac": {
@@ -71,6 +88,38 @@
     },
     "dmg": {
       "title": "Shin Azabu"
+    },
+    "linux": {
+      "icon": "icons/icon.png",
+      "category": "Development",
+      "executableName": "shinazabu",
+      "syncDesktopName": true,
+      "maintainer": "SloeGin <SloeGin@users.noreply.github.com>",
+      "synopsis": "A miniature 3D office for your AI agents",
+      "target": [
+        "deb",
+        "tar.gz"
+      ]
+    },
+    "deb": {
+      "packageName": "shinazabu",
+      "recommends": [
+        "fonts-noto-cjk",
+        "fonts-symbola"
+      ],
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "libgbm1",
+        "libasound2 | libasound2t64"
+      ]
     }
   },
   "overrides": {

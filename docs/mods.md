@@ -74,6 +74,10 @@ Every floor, local or ssh, has the same two areas and shows the same mod models.
 | Where | the plot at the near right corner of the floor, 4.2 m (x) by 3.4 m (z) | the meeting room's plot, 6.0 m (x) by 3.4 m (z) |
 | Model height | up to 1.2 m | up to 2.6 m |
 
+The names `near` and `meeting` mean "the low place" and "the tall place"; where they are depends on the theme. The table is for
+the Azabu office. On the spaceship `near` replaces the plants and `meeting` the sleeping pods, both without glass (`glass` has
+no effect there), with the same box and height limits, so a model needs no change. `pal:` colours follow the theme.
+
 Both plots have the same box for the model, 3.8 m (x) by 3.0 m (z). In the meeting room it is placed 0.6 m in from
 the plot's left edge and 0.2 m from its back edge, inside the glass, clear of the corner column and the meeting room's
 door swing and lane. The near plot is just the box with 0.2 m to spare on every side.
@@ -125,8 +129,7 @@ The `pal:` keys are: `wood`, `woodDark`, `woodLight`, `white`, `offWhite`, `wall
 `chair`, `teal`, `mustard`, `terracotta`, `sage`, `navy`, `rose`, `accent0`, `accent1`, `accent2`, `candy0`, `candy1`,
 `candy2`, `candy3`, `candy4`, `candy5`, `candy6`, `candy7`.
 
-They are `MOD_PALETTE` in `app/renderer/scene/modarea.js`: the office furniture's colours (`COLORS` in
-`app/renderer/scene/props.js`), then the accents and the candy pastels of `PALETTE` in `style.js`, by index. Colours
+They are `MOD_PALETTE` in `app/renderer/scene/modarea.js`: the office furniture's colours, then the accents and the candy pastels of `PALETTE` in `style.js`, by index. Colours
 close to one of these map to it, so author in the office's colours when you can.
 
 ## Animation
@@ -159,8 +162,10 @@ office.trigger("newMessage");  // plays arrive<n> (arrive5 for n over 5)
 
 - The entry node is clickable and lights up on hover; clicking opens the mod's panel.
 - A teal bubble with the unread count (99+ above 99) floats above the entry node while the count is above 0.
+- For mods that have no area, one bubble floats above the reception computer: the icon and unread count of each mod that
+  has something unread, most first (three at most, then "…").
 - The reception computer (on the floor's reception) opens a ring of the enabled mods that have no area, plus Manage
-  (opens Settings → Mods). Click one to open its panel. So a mod with only a panel and no area is still reachable.
+  (opens Settings → Mods). Mods with something unread come first, with their count. Click one to open its panel. So a mod with only a panel and no area is still reachable.
 - The inbox lists the mod's entries after the agents' (by mod, newest first). Clicking one opens the panel with that
   entry.
 - A notification from `office.notify` opens the mod's panel when clicked; with an `entryId`, on that entry, as picking it in the inbox would.
@@ -217,7 +222,7 @@ dropped, with a line in the mod's log.
 | Call | What it does |
 |---|---|
 | `office.inbox.set(entries)` | Replaces the mod's inbox list. Each entry `{ id, title, line, at }`: `id` a string (up to 200 characters) or a number; `title` a string, cut to 120 characters; `line` an optional string, cut to 300; `at` a number (a timestamp in ms, used for sorting). At most 200 entries are kept; bad ones are dropped. |
-| `office.unread(n)` | The unread count, 0 to 9 999. Drives the bindings and the marker over the entry node. |
+| `office.unread(n)` | The unread count, 0 to 9 999. Drives the bindings and the marker over the entry node; without an area it counts in the marker over the reception computer. |
 | `office.state(name)` | Sets the area's state; `name` must be a key of `area.states`. |
 | `office.trigger(event)` | Plays an area event; `event` must be a key of `area.events`. A `play` with `{count}` uses the unread count as it stands, so call `office.unread(n)` first. |
 | `office.panel.post(msg)` | Sends `msg` to the open panel (nothing happens when it is closed). Any JSON, at most 256 KiB. |

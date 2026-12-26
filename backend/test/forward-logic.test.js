@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { toTerminal } from "../src/sources/herdr/records.js";
 import { REMOTE_SCAN, parseScan, forwardHost, splitPorts, localStart, forwardsFrom, toKill } from "../src/forward/logic.js";
 
 const SCAN = [
@@ -54,7 +55,7 @@ test("localStart: same port, privileged ones move up by 8000", () => {
   assert.equal(localStart(1024), 1024);
 });
 
-const T = (address, labels, state = "live") => ({ address, state, labels });
+const T = (address, labels, state = "live") => toTerminal({ address, state, labels });
 test("forwardsFrom reads labelled local terminals only", () => {
   const f = forwardsFrom([
     T("t9", { "office.forward": "m/sp1", "office.forward.machine": "m", "office.forward.port": "5173", "office.forward.local": "5174", "office.forward.boot": "b1" }),

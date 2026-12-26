@@ -4,6 +4,7 @@
 // posts too (kind "prompt"): what they sent from the office, and for Claude Code the turn's prompt read from its
 // transcript when the reply is read (typed in the terminal); the same text twice in a row is kept once.
 import { t } from "../i18n.js";
+import { agentsIn } from "../model/world.js";
 
 export const MAX_POSTS = 5;           // the default turns kept (Settings → Agent: chatHistory, 1–20)
 export const MIN_HISTORY = 1, MAX_HISTORY = 20;
@@ -16,6 +17,8 @@ export const SETTLE_MS = 700;      // let the screen finish drawing before readi
 export const ASK_WAIT_MS = 1200;   // the inbox reads a new ask within ~0.5 s
 export const POSTS_GONE_MS = 10 * 60 * 1000;   // a gone agent's posts are kept this long (it may only have blinked out)
 
+const snapshot = ({ address, name, app, room, kind }) => ({ address, name, app, room, ...(kind ? { kind } : {}) });
+
 export class Posts {
   /**
    * world: World (setPostsVersion, get().inbox); fetchReply(address) → Promise<{markdown, source}>;
@@ -23,10 +26,14 @@ export class Posts {
    * fetchHistory(address, n) → Promise<{ session, turns } | turns | null> (Conversations.history): an agent's older
    * turns from its transcript and the session they are from, read when its panel lists posts and fewer turns were
    * filled in than are kept now, or when it asks to check the session;
+   * onRecord({ kind, person: { address, name, app, room, kind? }, text, source, at, turn, prompt?, promptAt?, endedAt? }): told of every
+   * finished turn, ask and prompt sent from the office as it happens (the secretary's backup), before the duplicate
+   * checks here; never of what is only read because a panel opened. prompt, promptAt: the turn's, with kind "done"
+   * (null when unknown), as is endedAt, when the answer came by the transcript: at can be hours later (a slept laptop).
    * timers / now injectable for tests.
    */
-  constructor({ world, fetchReply, fetchHistory = null, now = Date.now, timers = globalThis, log = () => {}, max = MAX_POSTS }) {
-    Object.assign(this, { world, fetchReply, fetchHistory, now, timers, log, max });
+  constructor({ world, fetchReply, fetchHistory = null, now = Date.now, timers = globalThis, log = () => {}, max = MAX_POSTS, onRecord = null }) {
+    Object.assign(this, { world, fetchReply, fetchHistory, now, timers, log, max, onRecord });
     this.filled = new Map();     // address -> the turn count its history was last filled in for
     this.session = new Map();    // address -> the session its posts are from (as the transcript script names it)
     this.prev = null;            // address -> { state, turn } of the agents at the last look
@@ -39,8 +46,8 @@ export class Posts {
 
   /** Call with every new world state: records transitions (the first look records nothing, like the feed). */
   observe(state) {
-    const people = state?.people ?? [];
-    const now = new Map(people.map((p) => [p.address, { state: p.state, turn: Number(p.turn) || 0, since: p.since ?? null }]));
+    const people = agentsIn(state);
+    const now = new Map(people.map((p) => [p.address, { state: p.state, turn: Number(p.turn) || 0, since: p.since ?? null, plan: !!p.plan }]));
     const first = !this.prev, t = this.now();
     this.prev = now;
     // an agent can drop out for a moment (its status blinked off): its posts and last state stay; only one gone for a
@@ -59,8 +66,12 @@ export class Posts {
       // one whose subagents still run (background) wakes up and ends another turn with the same counter: its end moved
       const nextTurn = p.state === "done" && was === "done" && (turn > w.turn || (!!p.background && (p.since ?? null) !== w.since));
       if (was === p.state && !nextTurn) continue;
-      if (p.state === "blocked") this.#later(ASK_WAIT_MS, () => this.#addAsk(p.address, p.since));
-      else if (p.state === "done" || (was === "working" && p.state === "idle")) this.#later(SETTLE_MS, () => this.#addReply(p.address, "done", p.since, turn));
+      // a plan that starts to wait, or whose panel was closed: the turn that brought it was recorded when it ended
+      if ((p.plan || w.plan) && was !== "working" && p.state !== "working" && turn === w.turn) continue;
+      // as it is now: by the time the reply is read the agent may be gone, or moved to another space
+      const ended = { person: snapshot(p), at: t, turn };
+      if (p.state === "blocked" && !p.plan) this.#later(ASK_WAIT_MS, () => this.#addAsk(p.address, p.since, ended));
+      else if (p.state === "done" || p.plan || (was === "working" && p.state === "idle")) this.#later(SETTLE_MS, () => this.#addReply(p.address, "done", p.since, turn, { ended }));
     }
   }
 
@@ -77,7 +88,7 @@ export class Posts {
    * and builds them again from it.
    */
   async list(address, { check = false } = {}) {
-    const p = this.world.get().people.find((x) => x.address === address);
+    const p = agentsIn(this.world.get()).find((x) => x.address === address);
     // Share the first transcript read between the current reply and the older turns.
     const seedFromHistory = (p?.app === "codex" || p?.app === "antigravity") && p.state !== "blocked" && p.state !== "working" && !this.byAddr.get(address)?.length;
     let pre;
@@ -90,7 +101,7 @@ export class Posts {
       }
     }
     if (!this.byAddr.get(address)?.length && p && p.state !== "working") {
-      if (p.state === "blocked") await this.#addAsk(address, p.since);
+      if (p.state === "blocked" && !p.plan) await this.#addAsk(address, p.since);
       else await this.#addReply(address, "done", p.since, Number(p.turn) || 0, { seeded: true, rollout: pre });
     }
     const max = this.limit;
@@ -157,17 +168,26 @@ export class Posts {
     t?.unref?.();
     this.pending.add(t);
   }
-  async #addAsk(address, since) {
+  #record(event) {
+    if (!this.onRecord || !event.person) return;
+    try { this.onRecord(event); } catch (e) { this.log("record failed:", e?.message ?? e); }
+  }
+  /** ended: { person, at, turn } when the agent just stopped, null when read because a panel opened. */
+  async #addAsk(address, since, ended = null) {
     const entry = (this.world.get().inbox ?? []).find((e) => e.address === address);
     const text = entry?.question?.trim() ? entry.question.trim() : t("需要你决定。");
+    if (ended) this.#record({ kind: "blocked", ...ended, text, source: "ask" });
     this.#push(address, { kind: "blocked", markdown: "```\n" + text.replace(/```/g, "ˋˋˋ") + "\n```", source: "ask", since });
   }
   /** seeded: read because a panel opened, not because a turn just ended (the transcript's time replaces its own). */
-  async #addReply(address, kind, since, turn = null, { seeded = false, rollout } = {}) {
+  async #addReply(address, kind, since, turn = null, { seeded = false, rollout, ended = null } = {}) {
     let r;
     try { r = await this.fetchReply(address, { rollout }); } catch { /* the terminal went away */ }
     const md = String(r?.markdown ?? ""), source = r?.source ?? null, prompt = r?.prompt;
-    const app = this.world.get().people.find((p) => p.address === address)?.app;
+    // Codex and Antigravity with neither a reply nor a transcript show their welcome screen: no completed turn
+    const welcome = !md.trim() && source !== "transcript" && (ended?.person.app === "codex" || ended?.person.app === "antigravity");
+    if (ended && !welcome) this.#record({ kind: "done", ...ended, at: r?.at ?? ended.at, text: md.trim(), source, prompt: prompt ?? null, promptAt: r?.promptAt ?? null, endedAt: r?.endedAt ?? null });
+    const app = agentsIn(this.world.get()).find((p) => p.address === address)?.app;
     if (app === "codex" || app === "antigravity") {
       if (!md.trim()) return; // welcome screen, no completed turn
       const top = this.byAddr.get(address)?.[0];
@@ -208,6 +228,10 @@ export class Posts {
   addPrompt(address, text, { source = "office", seeded = false } = {}) {
     const t = String(text ?? "").trim();
     if (!t) return;
+    if (source === "office" && this.onRecord) {
+      const p = agentsIn(this.world.get()).find((x) => x.address === address);
+      if (p) this.#record({ kind: "prompt", person: snapshot(p), text: t, source, at: this.now(), turn: Number(p.turn) || 0 });
+    }
     const last = (this.byAddr.get(address) ?? []).find((x) => x.kind === "prompt");
     if (last && last.text === t) return;                 // sent from the office and found again in the transcript
     this.#push(address, { kind: "prompt", text: t, markdown: t, source, since: null, ...(seeded ? { seeded } : {}) });

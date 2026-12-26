@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- An imported theme's page: sandboxed without allow-same-origin (remote.js), so no storage and nothing of the office's page; this policy
+     shuts the network. Reads: this scheme's scripts and pictures (the scene's, this theme's) and the mods' models and pictures. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src shinazabu-scene:; img-src shinazabu-scene: shinazabu-mod: data: blob:; style-src 'unsafe-inline'; connect-src shinazabu-mod:; form-action 'none'; base-uri 'none'">
+<style>html, body { margin: 0; height: 100%; overflow: hidden; background: #0f1531; } #office { position: fixed; inset: 0; }</style>
+</head>
+<body>
+<div id="office"></div>
+<script src="/frame/shut.js"></script>
+<script src="/vendor/three/three.min.js"></script>
+<script src="/vendor/three/GLTFLoader.js"></script>
+<script src="/vendor/three/OrbitControls.js"></script>
+<script src="/vendor/three/CopyShader.js"></script>
+<script src="/vendor/three/LuminosityHighPassShader.js"></script>
+<script src="/vendor/three/EffectComposer.js"></script>
+<script src="/vendor/three/RenderPass.js"></script>
+<script src="/vendor/three/ShaderPass.js"></script>
+<script src="/vendor/three/UnrealBloomPass.js"></script>
+<script type="module" src="/frame/scene.js"></script>
+</body>
+</html>

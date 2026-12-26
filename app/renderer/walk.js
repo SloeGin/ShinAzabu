@@ -1,32 +1,16 @@
-// F5 · Walk paths on one machine's floor (pure: no THREE, no DOM). A coarse occupancy grid of the floor plan
-// (amenities, columns, the hub, desks, pod sign ends) and 8-connected A* with string pulling, so a sticker person
-// walks from the elevator to a chair (and back) round desks and furniture. Chairs are not obstacles: people walk
-// along their own chair lane to their chair. Also the elevator door points and the overflow waiting spots.
-import { planFloor } from "./scene/floorplan.js";
-import { toWorld, podAcross } from "./layout.js";
+// @ts-check
+// F5 · Walk paths on one machine's floor (pure: no THREE, no DOM). A coarse occupancy grid of the plan's obstacles and
+// 8-connected A* with string pulling, so a sticker person walks from a door to a chair (and back) round desks and
+// furniture. Chairs are not obstacles: people walk along their own chair lane to their chair. What stands where comes
+// with the plan (contracts/theme.d.ts); here it is only checked against the grid.
 
 export const GRID = Object.freeze({ step: 0.2, pad: 0.18 });
-
-/** Obstacle rects (world x/z) of a plan: the floor's amenities, columns and hub, every desk and each pod's sign end. */
-export function obstacles(p) {
-  const P = planFloor(p.floor.w, p.floor.d), cx = p.center.x, cz = p.center.z, S = p.pod, out = [];
-  for (const r of [...P.amenities, ...P.columns, P.hub]) out.push({ name: r.name, x0: r.x0 + cx, x1: r.x1 + cx, z0: r.z0 + cz, z1: r.z1 + cz });
-  const A = podAcross(S);
-  for (const z of Object.values(p.zones ?? {})) {
-    const [hw, hd] = z.axis === "z" ? [S.deskD / 2, S.deskW / 2] : [S.deskW / 2, S.deskD / 2];
-    for (const dk of z.deskList) out.push({ name: `desk:${z.id}:${dk.slot}`, x0: dk.pos[0] - hw, x1: dk.pos[0] + hw, z0: dk.pos[1] - hd, z1: dk.pos[1] + hd });
-    // the +along end: sign, snake plant and low cabinet across the whole pod width
-    const a = toWorld(z.origin, z.ry, z.len - S.margin - S.sign, -A / 2), b = toWorld(z.origin, z.ry, z.len, A / 2);
-    out.push({ name: `sign:${z.id}`, x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), z0: Math.min(a[1], b[1]), z1: Math.max(a[1], b[1]) });
-  }
-  return out;
-}
 
 /** Occupancy grid over the floor: { x0, z0, nx, nz, step, blocked: Uint8Array (i * nz + j), rects } */
 export function walkGrid(p, { step = GRID.step, pad = GRID.pad } = {}) {
   const x0 = p.center.x - p.floor.w / 2, z0 = p.center.z - p.floor.d / 2;
   const nx = Math.round(p.floor.w / step), nz = Math.round(p.floor.d / step);
-  const blocked = new Uint8Array(nx * nz), rects = obstacles(p);
+  const blocked = new Uint8Array(nx * nz), rects = p.obstacles;
   for (const r of rects) {
     for (let i = Math.max(0, Math.floor((r.x0 - pad - x0) / step)); i < Math.min(nx, Math.ceil((r.x1 + pad - x0) / step)); i++)
       for (let j = Math.max(0, Math.floor((r.z0 - pad - z0) / step)); j < Math.min(nz, Math.ceil((r.z1 + pad - z0) / step)); j++) blocked[i * nz + j] = 1;
@@ -45,7 +29,7 @@ export function nearestFree(g, x, z) {
   const [ci, cj] = cellOf(g, x, z);
   if (!g.blocked[ci * g.nz + cj]) return [ci, cj];
   for (let r = 1; r < Math.max(g.nx, g.nz); r++) {
-    let best = null, bd = Infinity;
+    /** @type {number[] | null} */ let best = null; let bd = Infinity;
     for (let i = ci - r; i <= ci + r; i++) for (let j = cj - r; j <= cj + r; j++) {
       if (Math.max(Math.abs(i - ci), Math.abs(j - cj)) !== r || i < 0 || j < 0 || i >= g.nx || j >= g.nz || g.blocked[i * g.nz + j]) continue;
       const [px, pz] = centre(g, i, j), d = (px - x) ** 2 + (pz - z) ** 2;
@@ -113,76 +97,28 @@ export function findPath(g, from, to) {
 }
 export const pathLength = (pts) => pts.reduce((s, q, i) => (i ? s + Math.hypot(q[0] - pts[i - 1][0], q[1] - pts[i - 1][1]) : 0), 0);
 
-/**
- * The elevator: door i's centre inside the core (where a person appears / disappears) and the point just outside
- * it on the landing. → [{ i, inside: [x, z], outside: [x, z] }]
- */
-export function elevatorDoors(p) {
-  const P = planFloor(p.floor.w, p.floor.d), cx = p.center.x, cz = p.center.z;
-  return P.doors.map((d) => { const z = (d.z0 + d.z1) / 2 + cz, x = d.x + cx; return { i: d.i, inside: [x - 0.45, z], outside: [x + 0.55, z] }; });
-}
-
-/**
- * Where overflow people (no desk on this page) stand: a loose row in front of the reception waiting sofas, facing
- * the room, more rows behind if needed; only free cells. → [{ pos: [x, z], facing }] (n spots or fewer if full).
- */
+/** The first n of the plan's waiting places that are free (n or fewer): where people without a desk stand. */
 export function waitingSpots(p, n, g = walkGrid(p)) {
-  const P = planFloor(p.floor.w, p.floor.d), cx = p.center.x, cz = p.center.z, w = P.waiting, out = [];
-  for (let row = 0; row < 4 && out.length < n; row++) {
-    const z = w.z0 + cz - 0.55 - row * 0.5;
-    for (let x = w.x0 + cx + 0.25 + (row % 2) * 0.25; x <= w.x1 + cx + 1.2 && out.length < n; x += 0.55) {
-      if (isFree(g, x, z)) out.push({ pos: [Math.round(x * 1000) / 1000, Math.round(z * 1000) / 1000], facing: Math.PI / 4 });
-    }
-  }
+  const out = [];
+  for (const w of p.waiting) { if (out.length >= n) break; if (isFree(g, w.pos[0], w.pos[1])) out.push({ pos: w.pos, facing: w.facing }); }
   return out;
 }
 
+const mm = (v) => Math.round(v * 1000) / 1000;
 /**
- * Where an idle agent may wander (pure). Each spot: { id, kind, pos: [x, z], facing, sit, seatY?, approach: [x, z],
- * via: [[x, z]…] }. pos is where the person stands / sits (often inside an amenity's footprint: the copier's front,
- * the sofa seat); approach is a walkable point in front of the amenity, via the lane inside it (between counter and
- * high table, beside the lounge's coffee table). A walk there = A* to approach, then via, then pos; back out the
- * same way reversed. facing: the seats' convention (dx = sin, dz = cos). Kinds: printer, sink, coffee, fridge,
- * vending, bar (pantry high-table stools), sofa, hub (the long table's chairs), plant, window.
+ * The plan's spots an idle agent can get to: { id, kind, pos: [x, z], facing, sit, seatY?, approach: [x, z], via: [[x, z]…] }.
+ * pos is where the person stands / sits (often inside a piece of furniture's footprint); approach is the free point
+ * nearest the spot's `front`; a walk there = A* to approach, then via, then pos; back out the same way reversed. A spot
+ * whose front is walled in is left out.
  */
-export const SOFA_SEAT_Y = 0.44, STOOL_SEAT_Y = 0.66, CHAIR_SEAT_Y = 0.49;
 export function idleSpots(p, g = walkGrid(p)) {
-  const P = planFloor(p.floor.w, p.floor.d), cx = p.center.x, cz = p.center.z, out = [];
-  const PI = Math.PI, L = -p.floor.w / 2, B = -p.floor.d / 2;
-  const W = ([x, z]) => [Math.round((x + cx) * 1000) / 1000, Math.round((z + cz) * 1000) / 1000];
-  const add = (id, kind, at, facing, { front, via = [], sit = false, seatY } = {}) => {
-    const pos = W(at), f0 = W(front ?? at), f = nearestFree(g, f0[0], f0[1]);
-    if (!f) return;
-    const approach = [Math.round((g.x0 + (f[0] + 0.5) * g.step) * 1000) / 1000, Math.round((g.z0 + (f[1] + 0.5) * g.step) * 1000) / 1000];
-    if (Math.hypot(approach[0] - f0[0], approach[1] - f0[1]) > 0.8) return;      // its front is walled in: skip it
-    out.push({ id, kind, pos, facing, sit, ...(sit ? { seatY } : {}), approach, via: via.map(W) });
-  };
-  // printer corner (−x glass): stand at the copier's front (it faces +x), come in from the corner's open side
-  const pr = P.printer;
-  add("printer", "printer", [pr.x0 + 1.4, pr.z0 + 0.7], -PI / 2, { front: [pr.x1 + 0.35, pr.z0 + 0.7] });
-  // pantry (−z glass, right corner): in at the gap between high table and fridge, then along the counter lane
-  const pt = P.pantry, c0 = pt.x0 + 0.3, fx = pt.x1 - 1.85, tx = (pt.x0 + fx - 0.4) / 2, door = pt.x0 + 3.25, lane = pt.z0 + 1.38;
-  const inPantry = (x) => ({ front: [door, pt.z1 + 0.35], via: [[door, lane], [x, lane]] });
-  add("sink", "sink", [c0 + 0.5, pt.z0 + 1.05], PI, inPantry(c0 + 0.5));
-  add("coffee", "coffee", [c0 + 1.3, pt.z0 + 1.05], PI, inPantry(c0 + 1.3));
-  add("fridge", "fridge", [fx, pt.z0 + 1.2], PI, inPantry(fx));
-  add("vending", "vending", [pt.x1 - 0.81, pt.z0 + 1.25], PI, inPantry(pt.x1 - 0.81));
-  for (const u of [-0.6, 0.6]) add(`bar${u}`, "bar", [tx + u, pt.z0 + 2.95], PI, { front: [tx + u, pt.z1 + 0.35], sit: true, seatY: STOOL_SEAT_Y });
-  // lounge sofa (faces +z): down the side of the coffee table, then onto the seat; the cat has the left cushion
-  const lg = P.lounge, lc = (lg.x0 + lg.x1) / 2, side = lc + 0.95;
-  for (const u of [0, 0.62]) add(`sofa${u}`, "sofa", [lc + u, lg.z0 + 1.08], 0, { front: [side, lg.z1 + 0.35], via: [[side, lg.z0 + 1.6], [lc + u, lg.z0 + 1.6]], sit: true, seatY: SOFA_SEAT_Y });
-  // the hub's long table: the +z row (faces −z) from the open side; of the −z row only the chair clear of the whiteboard
-  const hb = P.hub, hx = (hb.x0 + hb.x1) / 2, hz = (hb.z0 + hb.z1) / 2;
-  for (let i = 0; i < 4; i++) { const u = -1.2 + i * 0.8; add(`hub+${i}`, "hub", [hx + u, hz + 1.0], PI, { front: [hx + u, hb.z1 + 0.35], sit: true, seatY: CHAIR_SEAT_Y }); }
-  add("hub-3", "hub", [hx + 1.2, hz - 0.7], 0, { front: [hx + 1.2, hb.z0 - 0.35], sit: true, seatY: CHAIR_SEAT_Y });
-  // plants: monsteras on the window side (even back fillers), fiddle-leaf figs on the left glass (every third)
-  P.backFill.forEach((r, i) => { if (i % 2 === 0) add(`plant-b${i}`, "plant", [(r.x0 + r.x1) / 2, r.z1 + 0.45], PI); });
-  P.leftFill.forEach((r, i) => { if (i % 3 === 1) add(`plant-l${i}`, "plant", [L + 1.35, (r.z0 + r.z1) / 2], -PI / 2); });
-  // windows: step into the gaps between the left-glass fillers / the window-side fillers and look out
-  for (let i = 0; i + 1 < P.leftFill.length; i++) { const z = (P.leftFill[i].z1 + P.leftFill[i + 1].z0) / 2; add(`window-l${i}`, "window", [L + 0.55, z], -PI / 2, { front: [L + 1.3, z] }); }
-  for (let i = 0; i + 1 < P.backFill.length; i++) {
-    const x = (P.backFill[i].x1 + P.backFill[i + 1].x0) / 2;
-    if (P.backFill[i + 1].x0 - P.backFill[i].x1 < 1.2) add(`window-b${i}`, "window", [x, B + 0.6], PI, { front: [x, B + 1.9] });
+  const out = [];
+  for (const { front, via, ...spot } of p.spots) {
+    const f = nearestFree(g, front[0], front[1]);
+    if (!f) continue;
+    const [x, z] = centre(g, f[0], f[1]), approach = [mm(x), mm(z)];
+    if (Math.hypot(approach[0] - front[0], approach[1] - front[1]) > 0.8) continue;
+    out.push({ ...spot, approach, via });
   }
   return out;
 }

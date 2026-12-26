@@ -1,0 +1,143 @@
+# Packs the app for macOS and Linux, installs what it packed and opens it on made-up data. For a version tag the packages then go
+# into a draft release: nobody sees it until a person publishes it. A push to ci-trial only packs and tests.
+name: Package Shin Azabu
+
+on:
+  push:
+    tags: ['v*']
+    branches: [ci-trial]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    if: github.repository == 'SloeGin/ShinAzabu'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm --prefix app ci --no-audit --no-fund
+      # One test starts Electron from node_modules. Ubuntu lets it make its sandbox only through this helper, owned by root.
+      - name: What Electron needs on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy libnss3 libgtk-3-0t64 libasound2t64 libgbm1
+          node app/node_modules/electron/install.js
+          sudo chown root app/node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 app/node_modules/electron/dist/chrome-sandbox
+      # One after the other: some tests measure time.
+      - run: npm --prefix app run typecheck
+      - run: npm --prefix backend test
+      - run: npm --prefix app test
+        if: success() || failure()
+
+  package:
+    if: github.repository == 'SloeGin/ShinAzabu'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, name: macos, dist: dist }
+          - { os: ubuntu-24.04, name: linux, dist: 'dist:linux' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: The tag is the version
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./app/package.json').version")"
+      - run: npm --prefix app ci --no-audit --no-fund
+      - run: npm --prefix app run ${{ matrix.dist }} -- --publish never
+
+      - name: Install (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" app/dist/*.dmg
+          ditto "$RUNNER_TEMP/dmg/Shin Azabu.app" "/Applications/Shin Azabu.app"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          codesign --verify --deep --strict "/Applications/Shin Azabu.app"
+          echo "SHINAZABU_PACKED=/Applications/Shin Azabu.app/Contents/MacOS/Shin Azabu" >> "$GITHUB_ENV"
+      - name: Install (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy xvfb ./app/dist/*.deb
+          # As on a person's Ubuntu: only installed programs with a profile may make the sandbox.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          echo "SHINAZABU_PACKED=/opt/Shin Azabu/shinazabu" >> "$GITHUB_ENV"
+      # Never with --no-sandbox: that the installed app starts with its sandbox is part of what is tested.
+      - name: The installed app opens and works
+        working-directory: app
+        env:
+          SHINAZABU_PICTURES: ${{ runner.temp }}/pictures
+          SHINAZABU_ARGS: --enable-unsafe-swiftshader
+        run: |
+          mkdir -p "$SHINAZABU_PICTURES"
+          ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1600x1000x24"' || '' }} node --test --test-concurrency=1 test-window/packed/packed.mjs
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-${{ matrix.name }}
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ matrix.name }}
+          path: |
+            app/dist/*.dmg
+            app/dist/*.deb
+            app/dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: [test, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: packages
+      - name: Draft release
+        run: |
+          cd packages
+          sha256sum -- * > SHA256SUMS
+          # Run again: the files of the draft are replaced. A published release is never touched.
+          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null); then
+            test "$draft" = true
+            gh release upload "$GITHUB_REF_NAME" --clobber -- *
+          else
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Shin Azabu $GITHUB_REF_NAME" --generate-notes -- *
+          fi

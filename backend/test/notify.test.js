@@ -175,3 +175,22 @@ test("post: a throwing host does not throw out of notify", async () => {
   const n = notifier({ platform: "darwin", exec: async () => {}, settings: {}, post: () => { throw new Error("closed"); } });
   await assert.doesNotReject(n.notify({ title: "t" }));
 });
+
+test("secretary: its ask notifies, its finished turn does not", async () => {
+  const r = recorder(), posted = [];
+  const n = notifier({ platform: "darwin", exec: r.exec, settings: {}, post: (x) => posted.push(x) });
+  const see = (state) => n.observe({ ...snap([]), secretary: { person: person("s1", state, { name: "秘书", kind: "secretary", room: null }) } });
+  see("working"); see("done"); see("working"); see("blocked");
+  await new Promise((res) => setImmediate(res));
+  assert.deepEqual(posted, [{ title: "秘书 需要你", body: "", address: "s1" }]);
+  assert.equal(r.calls.length, 1);
+});
+
+test("a waiting plan says so; closing its panel is no finished turn", async () => {
+  const posted = [];
+  const n = notifier({ platform: "darwin", exec: async () => {}, settings: { sound: false }, post: (x) => posted.push(x.title) });
+  n.observe(snap([person("t1", "idle")]));
+  n.observe(snap([person("t1", "blocked", { plan: true })]));
+  n.observe(snap([person("t1", "done")]));
+  assert.deepEqual(posted, ["Ann 的计划等你批准"]);
+});

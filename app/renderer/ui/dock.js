@@ -69,6 +69,8 @@ export class Dock {
     this.confirmClose = null; this.closing = new Set();   // Close: a first click asks, a second one (1.5 – 5.5 s later) closes
     this.manageOpen = null;                               // Manage: the one space whose agents / terminals are listed
     this.confirmEnd = null; this.ending = new Set(); this.endNotes = {};   // Dismiss / Close in Manage: the same two clicks
+    this.confirmSeal = null;                              // the secretary's switch: turning a space off, the same two clicks
+    this.switching = new Set(); this.sealedAt = {};       // spaces whose switch is on its way; when each was last turned off
     this.risk = {};       // address → "pending" | { busy, what }: a busy one is confirmed by holding the button (HOLD_MS)
     this.holding = null;  // { address, at } while the confirm button is held
     this.root = mk("div", "dock");
@@ -109,13 +111,18 @@ export class Dock {
     this.list.addEventListener("pointerout", (e) => { if (this.holding && !e.target?.closest?.("button")?.contains?.(e.relatedTarget)) this._holdStop(); });
     win.addEventListener("pointerup", () => this._holdStop());
     win.addEventListener("pointercancel", () => this._holdStop());
-    this.list.addEventListener("keydown", (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) this._holdDown(e.target); });
+    this.list.addEventListener("keydown", (e) => {
+      // a held key repeats the click, which would get past GUARD_MS on its own
+      if (e.repeat && e.target?.closest?.('button[data-act="sec"]')) e.preventDefault();
+      else if ((e.key === " " || e.key === "Enter") && !e.repeat) this._holdDown(e.target);
+    });
     this.list.addEventListener("keyup", (e) => { if (e.key === " " || e.key === "Enter") this._holdStop(); });
   }
   toggleList(on = !this.listOpen) {
     if (on) this.actions.closePorts?.();
     this.listOpen = on; this.list.hidden = !on; this.roomsBtn.classList.toggle("on", on);
     if (on) { this.sig = null; this.update(); }
+    else { this.confirmSeal = null; clearTimeout(this.sealTimer); }   // or one click would seal after it is opened again
   }
   /** the window went in or out of fullscreen (this button, the green button, the menu) */
   setFullscreen(on) {
@@ -139,9 +146,11 @@ export class Dock {
     this.emptyTitle.textContent = t("{floor} 这一层还没有空间", { floor: floor ?? this.localLabel ?? t("本机") });
     if (!this.listOpen) return;
     const online = this.connected();
+    const allowed = st.secretary?.enabled === true ? st.secretary.spaces ?? {} : null;   // the switches show only while the secretary is on
+    const reads = allowed && rooms.map(({ room: r }) => Object.hasOwn(allowed, r.id));
     const managed = this.manageOpen != null && rooms.some(({ room: r }) => r.id === this.manageOpen) ? manageItems(st, this.manageOpen) : null;
     const sig = JSON.stringify([floor, online, this.armed, this.confirmClose, [...this.closing], this.notes, this.manageOpen, managed, this.confirmEnd, [...this.ending], this.endNotes,
-      this.risk, this.holding?.address ?? null,
+      this.risk, this.holding?.address ?? null, reads, this.confirmSeal, [...this.switching],
       rooms.map(({ room: r, people }) => [r.id, r.name, r.folder, r.online, people, this.zoneColor(r.id)])]);
     if (sig === this.sig) return;
     this.sig = sig;
@@ -170,6 +179,16 @@ export class Dock {
       act(closing ? t("关闭中…") : asking ? t("确认关闭") : t("关闭"), "close", asking ? t("再点一次：结束这个空间里的所有终端并关掉它") : t("关闭这个空间（会结束它里面的终端）"), off || closing);
       if (asking) acts.lastChild.classList.add("danger", ...(this.armed ? [] : ["arming"]));
       row.append(look, acts);
+      if (allowed) {
+        const on = Object.hasOwn(allowed, r.id), sealing = on && this.confirmSeal === r.id, name = r.name || r.id;
+        row.append(this._readSwitch(r.id, name, on, sealing, !online));
+        if (sealing) {
+          const warn = mk("div", "dock-note err", t("再点一次停止读取：这个空间没做完的条目会去掉，进行中的 standup 作废；已经写好的报告和秘书的记忆保留。"));
+          warn.id = "dock-sec-warn";   // only one question at a time
+          row.lastChild.setAttribute("aria-describedby", warn.id);
+          row.append(warn);
+        }
+      }
       if (asking) row.append(mk("div", "dock-note err", t("会结束这个空间里的全部终端（{n} 个 agent 和它们的 shell），像在 Herdr 里关掉空间一样。", { n: people })));
       if (this.notes[r.id]) row.append(mk("div", `dock-note ${this.notes[r.id].kind}`, this.notes[r.id].text));
       if (this.manageOpen === r.id) row.append(this._manageList(managed ?? [], off));
@@ -178,7 +197,28 @@ export class Dock {
     const add = btn("dock-add", t("＋ 在这层新建空间"));
     add.dataset.act = "new";
     frag.append(add);
+    // the redraw makes new buttons: the keyboard stays on the switch it was on, for its second press
+    const focused = this.list.ownerDocument.activeElement;
+    const keep = focused && this.list.contains(focused) && focused.dataset.act === "sec" ? focused.dataset.room : null;
     this.list.replaceChildren(frag);
+    if (keep != null) [...this.list.querySelectorAll('button[data-act="sec"]')].find((b) => b.dataset.room === keep)?.focus();
+  }
+
+  /** "The secretary can read this space": a button that is a switch, so Enter works it. */
+  _readSwitch(roomId, name, on, sealing, disabled) {
+    const sw = btn("dock-sec", null, on ? t("秘书在备份这个空间") : t("打开后，秘书从这一刻起备份这个空间"));
+    sw.dataset.act = "sec"; sw.dataset.room = roomId; sw.disabled = disabled;
+    sw.setAttribute("role", "switch");
+    sw.setAttribute("aria-checked", String(on));
+    sw.setAttribute("aria-label", sealing ? t("确认停止让秘书读取 {name}", { name }) : t("秘书可读取 {name}", { name }));
+    if (on) sw.classList.add("on");
+    // on its way, up to the request's timeout: told, but not disabled, which would take the keyboard focus from it
+    if (this.switching.has(roomId)) { sw.classList.add("busy"); sw.setAttribute("aria-busy", "true"); }
+    if (sealing) sw.classList.add("danger", ...(this.armed ? [] : ["arming"]));
+    const knob = mk("span", "dock-sec-knob");
+    knob.setAttribute("aria-hidden", "true");
+    sw.append(knob, mk("span", null, sealing ? t("确认停止读取") : t("秘书可读")));
+    return sw;
   }
 
   _click(e) {
@@ -189,6 +229,17 @@ export class Dock {
     else if (a === "look") this.actions.look(id);
     else if (a === "hire") { this.toggleList(false); this.actions.hire(id); }
     else if (a === "ports") { this.toggleList(false); this.actions.ports(id); }
+    else if (a === "sec") {
+      // by what the world says, not by the button: that is the state being changed. A second click of a double click on
+      // the confirm must not turn the space back on: not while the op is on its way, nor just after it
+      if (this.switching.has(id)) return;
+      if (!Object.hasOwn(this.getState()?.secretary?.spaces ?? {}, id)) { if (this.now() - (this.sealedAt[id] ?? -Infinity) >= GUARD_MS) this.setSpace(id, true); }
+      else if (this.confirmSeal !== id) {
+        this.confirmSeal = id; this._ask(); clearTimeout(this.sealTimer);
+        this.sealTimer = setTimeout(() => { if (this.confirmSeal === id) { this.confirmSeal = null; this.update(); } }, GUARD_MS + 4000);
+        this.update();
+      } else if (this._ready()) { this.sealedAt[id] = this.now(); this.setSpace(id, false); }
+    }
     else if (a === "manage") { this.manageOpen = this.manageOpen === id ? null : id; this.confirmEnd = null; this.update(); }
     else if (a === "open") {
       const addr = b.dataset.address;
@@ -243,6 +294,17 @@ export class Dock {
     this.armTimer = setTimeout(() => { this.armed = true; this.update(); }, GUARD_MS);
   }
   _ready() { return this.now() - this.askedAt >= GUARD_MS; }
+
+  /** secretary_space. The switch moves only when the world does; a refusal is a note on the space. */
+  async setSpace(roomId, allowed) {
+    this.confirmSeal = null; delete this.notes[roomId]; this.switching.add(roomId);
+    this.update();
+    try {
+      await this.request("secretary_space", { roomId, allowed });
+    } catch (err) {
+      this.notes[roomId] = { kind: "err", text: isTransport(err) ? t("连接中断，不确定是否改成（{m}）", { m: err.message }) : t("没有改成：{m}", { m: err.message }) };
+    } finally { this.switching.delete(roomId); this.update(); }
+  }
 
   /** close_room (after the confirming second click): ends the space's terminals and removes it from Herdr. */
   async closeRoom(roomId) {
@@ -311,8 +373,8 @@ export class Dock {
   }
 }
 
-/** Backend toasts ({level, title, body}): a small stack at the top left under the dock (the drawers always leave the window's
- *  left free), newest on top, each gone after a few seconds; never in the pointer's way. */
+/** Backend toasts ({level, title, body}): a small stack at the top left under the dock, right of the secretary's panel
+ *  while that is open or a strip (--left-panel, ui/conversations.js), newest on top, each gone after a few seconds; never in the pointer's way. */
 export class Toasts {
   constructor({ host, ms = 6000 }) { this.ms = ms; this.root = mk("div", "toasts"); host.append(this.root); }
   show({ level = "info", title = "", body = "" } = {}) {

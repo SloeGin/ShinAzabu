@@ -1,7 +1,7 @@
 import "./zh.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { World } from "../src/model/world.js";
+import { feedDoc, feedRaw, newWorld, overHerdr } from "./over-herdr.js";
 import { Forwards } from "../src/services/forward.js";
 
 const b64 = (s) => Buffer.from(s).toString("base64");
@@ -21,12 +21,12 @@ function setup({ scans = [], terminals = [], machines, docs, passive = false } =
       throw new Error("no " + method);
     },
   };
-  const world = new World();
+  const world = newWorld();
   world.setMachines(machines ?? [{ name: "vps", state: "connected" }]);
-  world.setDoc("vps", docs ?? { spaces: [{ id: "sp1", folder: "/w", tabs: [] }] }, 1);
-  world.applySnapshot(state.terminals);
+  feedDoc(world, "vps", docs ?? { spaces: [{ id: "sp1", folder: "/w", tabs: [] }] }, 1);
+  feedRaw(world, state.terminals);
   const toasts = [];
-  const f = new Forwards({ core, world, boot: "B1", platform: "darwin", notify: (t) => toasts.push(t), freePort: async () => true, passive });
+  const f = new Forwards({ terminals: overHerdr(core), world, boot: "B1", platform: "darwin", notify: (t) => toasts.push(t), freePort: async () => true, passive });
   return { core, world, f, calls, toasts, state };
 }
 const fwd = (addr, extra = {}) => ({ address: addr, state: "live", labels: { "office.forward": "vps/sp1", "office.forward.machine": "vps", "office.forward.port": "5173", "office.forward.local": "5173", "office.forward.boot": "B1", ...extra } });
@@ -135,7 +135,7 @@ test("start runs local ssh with labels; rejects via machines", async () => {
 
 test("start refuses a machine reached via another", async () => {
   const { f, world } = setup({ docs: { spaces: [] } });
-  world.setDoc("jump", { spaces: [{ id: "sj", folder: "/", tabs: [] }] }, 1);
+  feedDoc(world, "jump", { spaces: [{ id: "sj", folder: "/", tabs: [] }] }, 1);
   await assert.rejects(f.start("jump/sj", 80), /via|不支持/);
 });
 
@@ -144,7 +144,7 @@ test("ssh that died on its own toasts; stop by user does not", async () => {
   f.setShown("vps/sp1");
   await f.tick();
   await f.stop("t8");
-  world.applySnapshot([{ ...fwd("t7"), state: "finished" }]);
+  feedRaw(world, [{ ...fwd("t7"), state: "finished" }]);
   await f.tick();
   assert.equal(toasts.filter((t) => /断开/.test(t.title)).length, 1);
 });
@@ -181,4 +181,20 @@ test("ports(): the space's live folder and its agents count; a shell parked in a
   assert.deepEqual(p.mine.map((x) => x.port), [5173]);
   assert.deepEqual(p.other.map((x) => x.port), [8767], "sim_drive's port belongs to its own space");
   assert.deepEqual(f.ports("vps/sp2").mine.map((x) => x.port), [8767]);
+});
+
+test("a brief scan failure keeps the last port list; three in a row say it cannot scan, and the cause is logged", async () => {
+  const down = new Error("machine.exec timed out"), logged = [];
+  const { f, calls } = setup({ scans: [SCAN_OK([5173]), down, down, down, SCAN_OK([5173])], terminals: [fwd("t1")] });
+  f.log = (m) => logged.push(m);
+  const ok = () => f.ports("vps/sp1").ok;
+  f.setShown("vps/sp1");
+  await f.tick(); assert.equal(ok(), true);
+  await f.tick(); await f.tick();
+  assert.equal(ok(), true, "two failures: still the last list");
+  await f.tick(); assert.equal(ok(), false);
+  await f.tick(); assert.equal(ok(), true);
+  assert.deepEqual(kills(calls), [], "a failed scan never stops a forward");
+  assert.equal(logged.length, 2);
+  assert.match(logged[0], /vps failed \(1 in a row\): machine\.exec timed out/);
 });

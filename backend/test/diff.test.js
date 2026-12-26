@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { diff, applyPatch } from "../src/ws/diff.js";
-import { roomsFrom } from "../src/model/rooms.js";
+import { roomsFromRaw as roomsFrom } from "./over-herdr.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fx = (n) => JSON.parse(fs.readFileSync(path.join(here, "fixtures", n), "utf8"));
@@ -66,9 +66,21 @@ test("null in a plain object falls back to replacing the top-level key", () => {
 
 test("round-trips real fixtures incl. CJK", () => {
   const s = roomsFrom({ docs: { "": fx("doc-local.json").value, vps: fx("doc-remote.json").value }, terminals: fx("core-snapshot.json"), machines: fx("machines.json").machines });
-  const full = { ...s, machines: fx("machines.json").machines, inbox: [], forwards: {}, docVersions: {} };
+  const full = { ...s, secretary: { enabled: false, app: null, spaces: {}, status: "off", error: null, person: s.secretary, standup: null }, machines: fx("machines.json").machines, inbox: [], forwards: {}, docVersions: {} };
   const next = clone(full);
   if (next.rooms[0]) next.rooms[0].name = "房间 一";
   roundTrip(full, next);
   roundTrip({ rooms: [], people: [], shells: [], machines: [], inbox: [], forwards: {}, docVersions: {} }, full);
+});
+
+test("the secretary's changes round-trip, its person coming and going", () => {
+  const person = { address: "s1", room: null, kind: "secretary", state: "idle", activity: null };
+  const mk = (over = {}) => ({ ...base(), secretary: { enabled: true, app: "claude", spaces: { a: 1 }, status: "ready", error: null, person: null, standup: null, ...over } });
+  roundTrip(base(), mk());                                             // first sight, with its nulls
+  roundTrip(mk(), mk({ person }));
+  roundTrip(mk({ person }), mk());
+  roundTrip(mk({ person }), mk({ person: { ...person, activity: "reading" } }));
+  roundTrip(mk({ person: { ...person, activity: "reading" } }), mk({ person }));
+  roundTrip(mk(), mk({ spaces: {}, status: "failed", error: "x" }));
+  roundTrip(mk({ error: "x" }), mk({ standup: { id: "1", phase: "idle", error: null, empty: null } }));
 });

@@ -60,19 +60,65 @@ Building, tests, development flags and the code layout: [docs/development.md](do
 - **Mods**: a mod is a folder you drop into `~/.config/shinazabu/mods/`. It can put a small model (a fax, say) in
   the office's near corner or the meeting room, open a panel beside the conversations, add entries to the inbox and send
   notifications. Settings → Mods turns them on (after a consent step), gives them an area and shows their status; the
-  reception computer lists the mods that have no area. How to write one: [docs/mods.md](docs/mods.md). Ready-made mods
-  are in `examples/mods/`: [Google Chat](examples/mods/google-chat/README.md) (your own chats in the inbox, read and
+  reception computer lists the mods that have no area, and shows which of them have something unread. How to write one:
+  [docs/mods.md](docs/mods.md). Ready-made mods are in `examples/mods/`: [Google Chat](examples/mods/google-chat/README.md) (your own chats in the inbox, read and
   reply in a panel; setup in its README) and `hello-fax`, the minimal sample.
 - **Toolbar**: ＋ New floor (add an ssh machine with `hc machine add`), Spaces (per space: look at it, Hire, Manage,
   Ports on a remote space, Close; Manage lists the space's agents and terminals — click one to open its drawer,
   Dismiss / Close ends it after a second click, or a 1.5 s hold when it is busy), Ports (remote port forwarding for
-  the shown floor), Settings (language, weather, notifications, sound, the view agents open in), ⛶ (full screen). Closing a
+  the shown floor), Settings (theme, language, weather, notifications, sound, the view agents open in), ⛶ (full screen). Closing a
   space keeps its desks as an "Open Space" until its people have walked out; a new space opened meanwhile moves into
   those desks.
 - **First launch**: a hands-on welcome tour in a fake "Welcome" office (hire an agent, send it a message, answer a
   permission ask, open a shell), then the window reopens in your real office. Settings → General → "Replay welcome tour"
   runs it again. A web demo of the tour is built into `app/dist-web/` (English, desktop only).
+- **Themes**: Settings → Theme: the Azabu office, or a spaceship whose spaces line a long work bay, with a ringed
+  planet outside. There rain is a meteor shower, snow an aurora and fog cosmic dust. Agents, spaces and mods are the same in both.
+  Want an office of your own? Fill in section 1 of [`docs/theme-prompt.md`](docs/theme-prompt.md) and give the file to your agent in
+  a checkout of this repository. Put the folder it makes into `~/.config/shinazabu/themes/` and pick it in Settings → Theme.
 - **Language**: English by default; Settings → General → Language switches to 中文.
+
+## Secretary
+
+A secretary at the reception desk, on every floor, gets you ready for a standup. They are an ordinary agent running on
+this computer. Click them to open their panel at the left edge of the window: Standup and Chat are two tabs on one
+page, and their terminal is on its back (Cmd+↑ or the terminal button turns the panel over, and back to the tab you left).
+
+- **Standup**: **Prepare standup** lists the work finished and still unfinished since your last report (the first one
+  looks back 24 hours; preparing again within 30 minutes of a report replaces it). Tick what belongs in the report,
+  **Drop** unfinished items you no longer want listed, then **Generate report**. Today's part is only what was left
+  unfinished, never new plans. Finished turns that no item covers are shown under the list.
+- **How it reads**: one item for each piece of work, not for each turn, starting with the project's name and written in
+  your own voice, ready to read out to your team. If a project goes by a product name, tell the secretary in the chat:
+  they keep it in `memory.md`. The list and the report are in the language of Settings → General → Language, whatever
+  `soul.md` says.
+- **Turn on**: Settings → Secretary: switch it on; the agent type above the switch is Claude Code unless you pick Codex,
+  Antigravity or Kiro. Then switch on **Secretary can read** in the Spaces list; every space is off until you do. Agents
+  started in the Herdr app count too. With Claude Code, the first start asks once whether to trust the secretary's
+  folder: accept it in the terminal view. Closing the office leaves the secretary running; switching them off ends their
+  terminal, discards a standup in progress and keeps the files.
+- **Files**: `<config dir>/secretary/` (by default `~/.config/shinazabu/secretary/`). `records/` backs up prompts,
+  replies and asks; the secretary's own folder `home/` has `soul.md` (character, tone and report style, but not the
+  language; yours to edit) and `memory.md` (what they chose to remember). Records are kept 30 days; those newer than your
+  last report stay until the next one, however long the secretary is off. Once a report can no longer be replaced, the
+  next cleanup (at office start and every 6 hours) leaves only the report, for 30 days; a standup waiting at its list
+  keeps its material. Unfinished items stay until done or dropped.
+- **Clearing** (Settings → Secretary, each with a second click): **Clear soul** restores the default, **Clear memory**
+  empties it, and **Delete all records** removes the backup, standups, reports and unfinished items (soul and memory
+  stay). Each starts a new session. None deletes the agent programs' own session logs. Switching a space off stops its
+  records being used, even if you switch it on again, and drops its unfinished items and any standup in progress; the
+  records stay on disk until they expire, and reports already made and the memory stay.
+- **Not a sandbox**: the secretary runs as you. The office hands them only material from allowed spaces and tells them
+  to stay in their folder, but they could open other files.
+- **What can be missed or slip in**:
+  - Work done while the office is closed is read back only for agents still there, only for Claude Code, Codex and
+    Antigravity, and only from the recent end of the session log, so a long stretch can be partly missing.
+  - For Kiro and OpenCode, prompts typed in the terminal are not seen, and a turn that ends with the next prompt already
+    queued is not recorded.
+  - Nothing said before a space was switched on, or while the secretary was off, is added later.
+  - An agent that moved between spaces before the office first saw it, or left a space and came back while the office was
+    closed (it counts as having stayed), brings what it did elsewhere along.
+  - `/resume` in an existing terminal may bring in another space's session.
 
 ## Keys and mouse
 
@@ -101,7 +147,7 @@ Cmd is Ctrl off the Mac, except Cmd+W, Cmd+O and Cmd+arrow keys, which are Alt+W
 | Scroll | Zoom. |
 | Click a mod's model, or the reception computer | A mod's model opens its panel. The reception computer opens a ring of the mods that have no area, plus Manage (Settings → Mods). |
 | Click a person or their monitor | Open their drawer (and call them back to their desk). |
-| Click a space's sign | The radial menu offers Hire, Dismiss and Close. Click its center to find an agent or terminal. Hover to locate them, then click to open their drawer. Closing and dismissing need a second click, and a second click within 1.5 s is ignored. An agent that is working (or waiting for approval) or a terminal still running a program says so, and after those 1.5 s is dismissed only by holding its slice (or Manage's button) for another 1.5 s. |
+| Click a space's sign | The radial menu offers Find (top), Hire (left), Dismiss (right) and Close (bottom). Choose Find to locate an agent or terminal. Click the center of the second ring to go back. Hover to locate them, then click to open their drawer. Closing and dismissing need a second click, and a second click within 1.5 s is ignored. An agent that is working (or waiting for approval) or a terminal still running a program says so, and after those 1.5 s is dismissed only by holding its slice (or Manage's button) for another 1.5 s. |
 | Drop files on a chat or terminal | Puts their paths into the message or the terminal prompt. |
 
 ## Requirements
@@ -112,7 +158,17 @@ Cmd is Ctrl off the Mac, except Cmd+W, Cmd+O and Cmd+arrow keys, which are Alt+W
   `SHINAZABU_HC` (full executable path), then on `PATH`, then in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`.
   If it cannot connect, it tries `hc server start`. You can leave the Herdr app closed.
 
-## Install and run
+## Download
+
+Packages are on the [Releases page](https://github.com/SloeGin/ShinAzabu/releases). They bring their own Node.js; `hc` stays separate.
+
+- **macOS (Apple silicon):** open the `.dmg` and drag the app to Applications. The app is not signed with an Apple developer
+  certificate, so macOS stops the first start: choose System Settings → Privacy & Security → "Open Anyway".
+- **Debian, Ubuntu (x64):** `sudo apt install ./ShinAzabu-<version>-linux-amd64.deb`.
+- **Other Linux (x64):** unpack the `.tar.gz` and run `shinazabu`. It needs unprivileged user namespaces for its sandbox; without
+  them it does not start. Do not get around that with `--no-sandbox`.
+
+## Run from source
 
 Run these commands from the repository root.
 
@@ -136,6 +192,9 @@ Settings live in `~/.config/shinazabu/config.json`. Set `SHINAZABU_CONFIG_DIR` t
 
 ## Linux
 
+- From source on Ubuntu 23.10 or later, Electron may stop with "The SUID sandbox helper binary was found, but is not configured
+  correctly". Allow its sandbox from `app/`: `sudo chown root node_modules/electron/dist/chrome-sandbox && sudo chmod 4755
+  node_modules/electron/dist/chrome-sandbox`. The `.deb` needs none of this.
 - Electron may need GTK 3, NSS and libasound. Opening local files uses `xdg-open`.
 - Notifications: shown by the app itself (Electron), so a click brings the window forward and opens that person. A
   backend run without the app uses `notify-send` (libnotify); without it there are none, silently.

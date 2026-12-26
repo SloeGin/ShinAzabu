@@ -2,6 +2,7 @@
 // first, then the mods' own entries (by mod, newest first). A badge on the button counts them (orange while any ask waits). Clicking an entry focuses that person in the
 // scene and opens their conversation. DOM text via textContent only (agent text is untrusted).
 import { t } from "../i18n.js";
+import { agentsOf } from "../secretary.js";
 
 const machineOf = (address) => { const s = String(address ?? ""), i = s.indexOf("/"); return i < 0 ? null : s.slice(0, i); };
 
@@ -9,7 +10,7 @@ export const roomName = (r) => (r ? r.name || String(r.folder ?? "").split("/").
 
 /** The person, their room and floor, from the world. -> { person, room, roomName, machine } (person null when gone). */
 export function describe(state, address) {
-  const person = (state?.people ?? []).find((p) => p.address === address) ?? null;
+  const person = agentsOf(state).find((p) => p.address === address) ?? null;
   const room = person ? (state?.rooms ?? []).find((r) => r.id === person.room) ?? null : null;
   const machine = room ? room.machine ?? null : machineOf(address);
   return { person, room, roomName: roomName(room), machine };
@@ -23,7 +24,7 @@ export function inboxItems(state, { localLabel = null } = {}) {
   const people = [...asks, ...dones].map((e) => {
     const d = describe(state, e.address);
     const first = String(e.question ?? "").split("\n").map((s) => s.trim()).filter(Boolean).slice(0, 2).join(" · ");
-    const line = e.kind === "done" ? t("完成了，有新回复") : e.readable && first ? first : e.readable ? t("请求权限") : t("无法读取，请在终端中处理");
+    const line = e.kind === "done" ? t("完成了，有新回复") : e.plan ? t("计划写好了，等你批准") : e.readable && first ? first : e.readable ? t("请求权限") : t("无法读取，请在终端中处理");
     return { ...e, name: d.person?.name ?? e.address, roomName: d.roomName, machine: d.machine, floor: d.machine ?? localLabel ?? t("本机"), line };
   });
   // mods' own entries after them: enabled, valid mods in id order, each one's entries newest first
@@ -84,7 +85,7 @@ export class InboxView {
       }
       row.dataset.address = it.address;   // for the welcome tour's coach marks
       const top = mk("div", "inbox-top");
-      top.append(mk("span", `inbox-dot ${it.kind}`), mk("span", "inbox-name", it.name), mk("span", "inbox-where", `${it.floor} · ${it.roomName}`));
+      top.append(mk("span", `inbox-dot ${it.kind}`), mk("span", "inbox-name", it.name), mk("span", "inbox-where", [it.floor, it.roomName].filter(Boolean).join(" · ")));
       row.append(top, mk("div", "inbox-line", it.line));
       row.addEventListener("click", () => { this.toggle(false); this.onPick?.(it.address); });
       frag.append(row);

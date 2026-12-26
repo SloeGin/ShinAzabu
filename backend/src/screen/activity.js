@@ -65,3 +65,6 @@ export function currentModel(text, app) {
   }
   return null;
 }
+
+/** Is Claude Code's plan panel open on this screen (its footer: "[ Start ]  enter to start · → to comment · …")? */
+export const planPanelOpen = (text) => String(text ?? "").split(/\r?\n/).some((row) => /(?:^|[│┃\s])\[ Start \](?:\s|$)/.test(row));

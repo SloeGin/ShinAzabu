@@ -96,6 +96,8 @@ function fakeWorld() {
     calls: [],
     lists: [],
     sent: [],
+    uploads: [],
+    flat: false, // Google puts replies in threads into the conversation instead
     readsSet: [],
     mine: {},
     pics: {},
@@ -129,10 +131,12 @@ function fakeWorld() {
       return { messages: list.slice(start, start + pageSize).map((m) => structuredClone(m)), nextPageToken: next };
     }
     async person(u) { await this.tok(); check("person"); return w.people[u] || { name: null, photoUrl: null }; }
-    async send(s, text, thread) {
+    async upload(s, f) { await this.tok(); check("upload"); w.uploads.push({ s, ...f }); return { attachmentDataRef: { attachmentUploadToken: `up${w.uploads.length}` } }; }
+    async send(s, text, thread, more = {}) {
       await this.tok(); check("send");
-      w.sent.push({ s, text, thread });
+      w.sent.push({ s, text, thread, ...more });
       const m = msg(s, `sent${w.sent.length}`, ME, "Me Myself", 30 + w.sent.length, text);
+      if (thread && !w.flat) Object.assign(m, { thread: { name: thread }, threadReply: true });
       w.msgs[s].push(m);
       return m;
     }
@@ -639,6 +643,13 @@ test("spaces.list refused at the first round: status error before any list", asy
   assert.equal(s.office.posts.filter((p) => p.type === "list").length, 0);
 });
 
+test("a line break only Google's formatted text has does not reach the page", async () => {
+  const text = "Should I just do the renaming here?";
+  const s = await setup({ world: (w) => { w.msgs[DM].push(msg(DM, "wrap", "users/2", "Hana Sato", 5, text, { formattedText: "Should I just\ndo the renaming here?" })); } });
+  await s.office.page({ type: "show", conv: DM });
+  assert.equal(s.office.lastPost("conv").messages.find((x) => x.id === `${DM}/messages/wrap`).formattedText, text);
+});
+
 test("mentions: each message carries its USER_MENTION annotations resolved to names", async () => {
   const text = "hi @Hana Sato and @all, ping @Ghost";
   const formattedText = "hi <users/2> and <users/all>, ping <users/77>";
@@ -749,7 +760,7 @@ test("avatars: a bot's message has a user and initials, and no person is looked 
   assert.deepEqual([m.user, m.initials], ["users/bot7", "DB"]);
 });
 
-test("threads: canThread only in Spaces that thread; unread only for others' messages after the read time", async () => {
+test("threads: canThread but in Spaces that do not thread; unread only for others' messages after the read time", async () => {
   const FLAT = "spaces/FLAT";
   const s = await setup({ world: (w) => {
     w.spaces.push({ name: FLAT, spaceType: "SPACE", displayName: "Flat", lastActiveTime: T(4), spaceThreadingState: "UNTHREADED_MESSAGES" });
@@ -762,7 +773,7 @@ test("threads: canThread only in Spaces that thread; unread only for others' mes
   assert.equal(c.canThread, true);
   assert.deepEqual(c.messages.map((m) => [m.text, m.unread]), [["old", false], ["old team news", true], ["mine", false]]);
   await s.office.page({ type: "show", conv: DM });
-  assert.equal(s.office.lastPost("conv").canThread, false);
+  assert.equal(s.office.lastPost("conv").canThread, true);
   await s.office.page({ type: "show", conv: FLAT });
   assert.equal(s.office.lastPost("conv").canThread, false);
 });
@@ -1071,4 +1082,69 @@ test("mute: looking at a muted Space still marks it read at Google", async () =>
   const s = await setup({ world: (w) => { quietDm(w); w.reads[TEAM] = T(1); }, muted: [TEAM] });
   await seen(s, TEAM);
   assert.deepEqual(s.w.readsSet, [[TEAM, T(4)]]);
+});
+
+test("threads: a direct message whose reply Google puts outside the thread says so, and offers threads no more", async () => {
+  const s = await setup({ world: (w) => { w.flat = true; } });
+  await s.office.page({ type: "show", conv: DM });
+  await s.office.page({ type: "send", conv: DM, text: "re", thread: `${DM}/threads/a` });
+  assert.deepEqual(s.office.lastPost("sent"), { type: "sent", conv: DM, thread: `${DM}/threads/a`, ok: true, misplaced: true });
+  assert.equal(s.office.lastPost("conv").canThread, false);
+  await s.office.page({ type: "send", conv: TEAM, text: "re", thread: `${TEAM}/threads/t` });
+  assert.equal(s.office.lastPost("sent").misplaced, true);
+  await s.office.page({ type: "show", conv: TEAM });
+  assert.equal(s.office.lastPost("conv").canThread, true, "a Space threads; only that thread was gone");
+});
+
+test("quotes: a quoting message carries who and what it quotes; an edited message its version", async () => {
+  const s = await setup({ world: (w) => {
+    w.msgs[DM][0].lastUpdateTime = T(3);
+    w.msgs[DM][1].quotedMessageMetadata = { name: `${DM}/messages/a`, lastUpdateTime: T(3), quoteType: "REPLY",
+      quotedMessageSnapshot: { sender: "users/2", text: "x".repeat(900) } };
+  } });
+  await s.office.page({ type: "show", conv: DM });
+  const [a, b] = s.office.lastPost("conv").messages;
+  assert.equal(a.updated, T(3));
+  assert.equal("quote" in a, false);
+  assert.deepEqual([b.quote.id, b.quote.user, b.quote.sender, b.quote.text.length], [`${DM}/messages/a`, "users/2", "", 301]);
+});
+
+test("quotes: sent with the message's name and version; another conversation's message is refused", async () => {
+  const s = await setup();
+  await s.office.page({ type: "send", conv: DM, text: "yes", quote: { id: `${DM}/messages/a`, time: T(2) } });
+  assert.deepEqual(s.w.sent, [{ s: DM, text: "yes", thread: undefined, quote: { name: `${DM}/messages/a`, lastUpdateTime: T(2) } }]);
+  await s.office.page({ type: "send", conv: DM, text: "yes", quote: { id: `${TEAM}/messages/t`, time: T(2) } });
+  await s.office.page({ type: "send", conv: DM, text: "yes", quote: { id: `${DM}/messages/a`, time: "soon" } });
+  assert.equal(s.w.sent.length, 1);
+});
+
+const part = (id, n, parts, data, more = {}) => ({ type: "upload", id, conv: DM, name: "cat.png", mime: "image/png", part: n, parts, data: Buffer.from(data).toString("base64"), ...more });
+
+test("files: parts are put together, uploaded and attached; the answer carries ref; without text it is sent too", async () => {
+  const s = await setup();
+  await s.office.page(part("s1-0", 0, 2, "ab"));
+  assert.deepEqual(s.office.lastPost("uploaded"), { type: "uploaded", id: "s1-0", next: 1 });
+  await s.office.page(part("s1-0", 1, 2, "cd"));
+  await s.office.page({ type: "send", conv: DM, text: "", ref: "s1", files: ["s1-0"] });
+  assert.equal(s.w.uploads.length, 1);
+  assert.deepEqual([s.w.uploads[0].s, s.w.uploads[0].name, s.w.uploads[0].mime, String(s.w.uploads[0].bytes)], [DM, "cat.png", "image/png", "abcd"]);
+  assert.deepEqual(s.w.sent[0].attachments, [{ attachmentDataRef: { attachmentUploadToken: "up1" } }]);
+  assert.deepEqual(s.office.lastPost("sent"), { type: "sent", conv: DM, ref: "s1", ok: true });
+  await s.office.page({ type: "send", conv: DM, text: "again", ref: "s2", files: ["s1-0"] });
+  assert.deepEqual(s.office.lastPost("sent"), { type: "sent", conv: DM, ref: "s2", ok: false, error: "lost", text: "again" }, "the bytes are not kept");
+});
+
+test("files: a lost part, a type that is no picture and too many bytes are refused; a refused upload sends nothing", async () => {
+  const s = await setup();
+  await s.office.page(part("a-0", 1, 2, "cd"));
+  assert.deepEqual(s.office.lastPost("uploaded"), { type: "uploaded", id: "a-0", error: "lost" });
+  await s.office.page(part("b-0", 0, 1, "x", { mime: "text/html" }));
+  assert.equal(s.office.lastPost("uploaded").error, "type");
+  await s.office.page(part("c-0", 0, 99999, "x"));
+  assert.equal(s.office.lastPost("uploaded").error, "size");
+  s.w.fail.upload = new ApiError(403, "PERMISSION_DENIED");
+  await s.office.page(part("d-0", 0, 1, "x"));
+  await s.office.page({ type: "send", conv: DM, text: "look", ref: "d", files: ["d-0"] });
+  assert.deepEqual(s.office.lastPost("sent"), { type: "sent", conv: DM, ref: "d", ok: false, error: "403", text: "look" });
+  assert.equal(s.w.sent.length, 0);
 });

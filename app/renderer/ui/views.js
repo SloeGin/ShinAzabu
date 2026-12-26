@@ -1,8 +1,14 @@
 // Which view each agent's drawer shows, chat or terminal: the last one used, kept in localStorage (most recent last,
-// the oldest dropped past `max`, like the terminal widths). An agent with none takes the Settings default.
+// the oldest dropped past `max`, like the terminal widths). An agent with none takes the Settings default. The secretary
+// (under the fixed address SECRETARY) has "standup" too, where theirs starts: the other tab of their panel's front.
+// Which tab the front was on is kept beside it, for turning back from the terminal.
+
+import { SECRETARY } from "../secretary.js";
 
 export const VIEWS_KEY = "shinazabu.agentViews";   // { address: "chat" | "terminal" }
+const TAB = `${SECRETARY}#tab`;
 const VIEWS = new Set(["chat", "terminal"]);
+const known = (address, v) => (VIEWS.has(v) && !(v === "terminal" && address === TAB)) || (v === "standup" && (address === SECRETARY || address === TAB));
 
 /** A Storage stand-in kept in a Map: remembers like localStorage, but only for this page (the welcome world keeps nothing). */
 export function memoryStorage() {
@@ -15,16 +21,19 @@ export class AgentViews {
     this.storage = storage; this.max = max;
     this.mem = new Map();   // the views when storage does not work
   }
-  /** → "chat" | "terminal" | null (never chosen). */
+  /** → "chat" | "terminal" | null (never chosen); the secretary also "standup". */
   get(address) {
     const all = this._all();
     const v = all ? all[address] : this.mem.get(address);
-    return VIEWS.has(v) ? v : null;
+    return known(address, v) ? v : null;
   }
   /** The view to open `address` in: its own, else the default (chat unless it is "terminal"). */
-  viewFor(address, fallback) { return this.get(address) ?? (fallback === "terminal" ? "terminal" : "chat"); }
+  viewFor(address, fallback) { return this.get(address) ?? (address === SECRETARY ? "standup" : fallback === "terminal" ? "terminal" : "chat"); }
+  /** The tab the front of the secretary's panel was on last. */
+  tab() { return this.get(TAB) ?? "standup"; }
   set(address, view) {
-    if (address == null || !VIEWS.has(view)) return;
+    if (address == null || !known(address, view)) return;
+    if (address === SECRETARY && view !== "terminal") this.set(TAB, view);
     this.mem.delete(address); this.mem.set(address, view);
     const all = this._all();
     if (!all) return;

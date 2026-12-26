@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Posts, MAX_POSTS, SETTLE_MS, ASK_WAIT_MS, POSTS_GONE_MS } from "../src/services/posts.js";
 
-function harness({ replies = [] } = {}) {
+function harness({ replies = [], ...options } = {}) {
   let now = 1000, id = 0;
   const q = new Map();
   const timers = { setTimeout: (fn, ms) => { const k = ++id; q.set(k, { fn, at: now + ms }); return k; }, clearTimeout: (k) => q.delete(k) };
@@ -12,7 +12,7 @@ function harness({ replies = [] } = {}) {
   const world = { get: () => state, setPostsVersion: (a, v) => { versions[a] = v; } };
   let n = 0;
   const fetchReply = async () => ({ markdown: replies[n++] ?? `reply ${n}`, source: "transcript" });
-  const posts = new Posts({ world, fetchReply, now: () => now, timers });
+  const posts = new Posts({ world, fetchReply, now: () => now, timers, ...options });
   const set = (st, since) => { state.people = [{ address: "t1", state: st, since }]; posts.observe(state); };
   const advance = async (ms) => { now += ms; for (const [k, t] of [...q]) if (t.at <= now) { q.delete(k); t.fn(); } for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r)); };
   return { posts, state, versions, set, advance };
@@ -306,4 +306,124 @@ test("posts: a Claude turn that ended and was followed by the next between two l
   // nothing new: nothing recorded
   look("done", T0 + 3002, "1 agent still running"); await h.advance(SETTLE_MS);
   assert.equal((await kinds()).length, 4);
+});
+
+// ---- onRecord: what the secretary's recorder is told ----
+function recording(options = {}) {
+  const events = [];
+  const h = harness({ onRecord: (e) => events.push(e), ...options });
+  const look = (state, turn, more = {}) => {
+    h.state.people = state ? [{ address: "t1", name: "Ann", app: "claude-code", room: "r1", state, since: turn * 10, turn, ...more }] : [];
+    h.posts.observe(h.state);
+  };
+  return { ...h, events, look };
+}
+const ANN = { address: "t1", name: "Ann", app: "claude-code", room: "r1" };
+
+test("onRecord: a finished turn is one event with its reply and prompt, at the time it ended", async () => {
+  const h = recording();
+  h.posts.fetchReply = async () => ({ markdown: "all green", source: "transcript", prompt: "run the tests", promptAt: 400, endedAt: 900 });
+  h.look("working", 1); h.look("done", 2); await h.advance(SETTLE_MS);
+  assert.deepEqual(h.events, [{ kind: "done", person: ANN, text: "all green", source: "transcript", at: 1000, turn: 2, prompt: "run the tests", promptAt: 400, endedAt: 900 }]);
+  assert.equal((await h.posts.list("t1"))[0].at, 1000 + SETTLE_MS, "the post keeps its own time");
+});
+
+test("onRecord: a settled agent's reply or ask read because its panel opened is not an event", async () => {
+  for (const state of ["done", "blocked"]) {
+    const h = recording();
+    h.state.inbox = [{ address: "t1", question: "Run it?" }];
+    h.look(state, 2);
+    assert.equal((await h.posts.list("t1")).length, 1);
+    await h.advance(SETTLE_MS + ASK_WAIT_MS);
+    assert.deepEqual(h.events, []);
+  }
+});
+
+test("onRecord: a panel opened between a turn's end and the read does not swallow the event", async () => {
+  const h = recording({ replies: ["the answer", "the answer"] });
+  h.look("working", 1); h.look("done", 2);
+  await h.posts.list("t1");
+  assert.deepEqual(h.events, []);
+  await h.advance(SETTLE_MS);
+  assert.deepEqual(h.events.map((e) => [e.kind, e.text]), [["done", "the answer"]]);
+  assert.equal((await h.posts.list("t1")).length, 1);
+});
+
+test("onRecord: an agent gone before its reply was read keeps the name and space it had when the turn ended", async () => {
+  const h = recording();
+  h.posts.fetchReply = async () => { throw new Error("no such terminal"); };
+  h.look("working", 1); h.look("done", 2); h.look(null);
+  await h.advance(SETTLE_MS);
+  assert.deepEqual(h.events, [{ kind: "done", person: ANN, text: "", source: null, at: 1000, turn: 2, prompt: null, promptAt: null, endedAt: null }]);
+});
+
+test("onRecord: an agent moved or renamed before the read is reported as it was", async () => {
+  const h = recording();
+  h.look("working", 1); h.look("done", 2); h.look("done", 2, { room: "r2", name: "Bob" });
+  await h.advance(SETTLE_MS);
+  assert.deepEqual(h.events.map((e) => e.person), [ANN]);
+});
+
+test("onRecord: the same prompt sent twice from the office is two events, though one post", async () => {
+  const h = recording();
+  h.look("idle", 1);
+  h.posts.addPrompt("t1", "continue"); h.posts.addPrompt("t1", " continue ");
+  assert.deepEqual(h.events.map((e) => [e.kind, e.text, e.source, e.person]), [["prompt", "continue", "office", ANN], ["prompt", "continue", "office", ANN]]);
+  assert.equal(h.posts.byAddr.get("t1").length, 1);
+});
+
+test("onRecord: an ask is an event with its question, at the time it began", async () => {
+  const h = recording();
+  h.look("working", 1); h.look("blocked", 1);
+  h.state.inbox = [{ address: "t1", question: "Run ```rm```?" }];
+  await h.advance(ASK_WAIT_MS);
+  assert.deepEqual(h.events, [{ kind: "blocked", person: ANN, text: "Run ```rm```?", source: "ask", at: 1000, turn: 1 }]);
+});
+
+test("onRecord: Codex's welcome screen is no turn; another app's unreadable reply is", async () => {
+  for (const [app, n] of [["codex", 0], ["antigravity", 0], ["kiro", 1]]) {
+    const h = recording();
+    h.posts.fetchReply = async () => ({ markdown: " \n", source: "screen" });
+    h.look("idle", 0, { app }); h.look("done", 1, { app }); await h.advance(SETTLE_MS);
+    assert.deepEqual(h.events.map((e) => e.text), Array(n).fill(""), app);
+  }
+});
+
+test("onRecord: one that throws leaves the posts as they are", async () => {
+  const h = recording({ onRecord: () => { throw new Error("disk full"); } });
+  h.posts.fetchReply = async () => ({ markdown: "answer", source: "transcript" });
+  h.look("working", 1);
+  h.posts.addPrompt("t1", "go");
+  h.look("done", 2); await h.advance(SETTLE_MS);
+  h.look("blocked", 2); await h.advance(ASK_WAIT_MS);
+  assert.deepEqual((await h.posts.list("t1")).map((p) => p.kind), ["blocked", "done", "prompt"]);
+});
+
+test("posts: the secretary's turns, prompts and panel work as an agent's", async () => {
+  const told = [];
+  const h = harness({ replies: ["the list is ready"], onRecord: (e) => told.push(e) });
+  const set = (state, since) => { h.state.secretary = { person: { address: "s1", kind: "secretary", app: "claude-code", state, since, turn: 1 } }; h.posts.observe(h.state); };
+  set("working", 1);
+  h.posts.addPrompt("s1", "standup please");
+  set("done", 2); await h.advance(SETTLE_MS);
+  assert.deepEqual((await h.posts.list("s1")).map((p) => p.markdown), ["the list is ready", "standup please"]);
+  assert.equal(h.versions.s1, 2);
+  // the recorder is told who it is, and leaves it out
+  assert.deepEqual(told.map((e) => [e.kind, e.person.kind]), [["prompt", "secretary"], ["done", "secretary"]]);
+});
+
+test("posts: a plan that starts or stops waiting is no new post; the reply that brought it is", async () => {
+  const told = [], h = harness({ replies: ["the plan", "answer"], onRecord: (e) => told.push(e.kind) });
+  const set = (state, plan, turn = 1, since = 2) => { h.state.people = [{ address: "t1", state, since, turn, ...(plan ? { plan } : {}) }]; h.posts.observe(h.state); };
+  set("working", false, 0, 1);
+  set("done", false); await h.advance(SETTLE_MS);
+  set("blocked", true); await h.advance(ASK_WAIT_MS);
+  set("done", false); await h.advance(SETTLE_MS);
+  assert.deepEqual((await h.posts.list("t1")).map((p) => [p.kind, p.markdown]), [["done", "the plan"]]);
+  assert.deepEqual(told, ["done"]);
+});
+test("posts: the first list of an agent whose plan waits shows its reply, not an ask", async () => {
+  const h = harness({ replies: ["the plan"] });
+  h.state.people = [{ address: "t1", state: "blocked", plan: true, since: 2, turn: 1 }]; h.posts.observe(h.state);
+  assert.deepEqual((await h.posts.list("t1")).map((p) => [p.kind, p.markdown]), [["done", "the plan"]]);
 });

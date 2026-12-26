@@ -1,7 +1,7 @@
 {
   "id": "google-chat",
   "name": "Google Chat",
-  "version": "0.4.0",
+  "version": "0.5.2",
   "icon": "icon.svg",
   "main": "main.mjs",
   "panel": "panel/index.html",

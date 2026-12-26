@@ -43,13 +43,14 @@ const make = (state, calls = [], { request, timers, actions = {} } = {}) => {
 const click = (el) => el.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
 const enter = (el) => el.dispatchEvent(new dom.window.Event("pointerenter"));
 
-test("radial: hire / dismiss / close ring; hire opens the form for that space", () => {
+test("radial: Find top, Hire left, Dismiss right, Close bottom; hire opens the form for that space", () => {
   const { r, calls } = make(world());
   r.open("r1", 600, 400);
   assert.equal(r.isOpen, true);
-  assert.deepEqual(r.slices.map((s) => s.kind), ["hire", "fire", "close"]);
-  assert.equal(r.ring.querySelectorAll(".radial-icon").length, 3);
-  click(r.slices[0].path);
+  assert.deepEqual(r.slices.map((s) => s.kind), ["find", "fire", "close", "hire"]);
+  assert.deepEqual(r.slices.map((s) => s.a), [-Math.PI / 2, 0, Math.PI / 2, Math.PI]);
+  assert.equal(r.ring.querySelectorAll(".radial-icon").length, 4);
+  click(r.slices[3].path);
   assert.equal(r.isOpen, false);
   assert.deepEqual(calls, [["hire", "r1"]]);
 });
@@ -275,28 +276,29 @@ test("camera turnPose / turnInPlace: the camera stays where it is and looks yaw 
   assert.equal(cam.turnPose(0, 0.5).ok, false, "so is a tilt up to the horizon");
 });
 
-test("radial: the hub is Find — the same ring of people, one click opens that one's drawer (no question, no dismiss)", async () => {
+test("radial: Find opens the people ring; its hub returns; one click on a person opens their drawer", async () => {
   const opened = [];
   const { r, pins, calls } = make(world(2), [], { actions: { open: (a) => opened.push(a) } });
   r.open("r1", 600, 400);
-  assert.ok(r.centerEl.querySelector(".radial-glyph"), "at rest the hub shows the Find icon");
-  assert.doesNotMatch(r.centerEl.textContent, /api/, "not the space's name");
+  assert.equal(r.centerEl.textContent, "", "the first hub is empty at rest");
   const hub = r.ring.querySelector(".radial-hub");
+  assert.ok(hub.classList.contains("still"));
   enter(hub);
-  assert.match(r.centerEl.textContent, /找人/);
-  hub.dispatchEvent(new dom.window.Event("pointerleave"));
-  assert.ok(r.centerEl.querySelector(".radial-glyph"), "the icon again once the pointer leaves");
   click(hub);
+  assert.equal(r.level, 1, "the first hub does nothing");
+  enter(r.slices[0].path);
+  assert.match(r.centerEl.textContent, /找人/);
+  click(r.slices[0].path);
   assert.equal(r.isOpen, true);
   assert.equal(r.level, 2);
   assert.deepEqual(r.slices.map((s) => s.key), ["t0", "t1", "s1"], "agents, then office terminals");
-  assert.match(r.centerEl.textContent, /找人/);
+  assert.match(r.centerEl.textContent, /返回/);
   enter(r.slices[2].path);
   assert.equal(pins.at(-1), "s1", "a hover pins the tag as when dismissing");
   assert.match(r.centerEl.textContent, /zsh/, "the centre names who it is");
   click(r.ring.querySelector(".radial-hub"));
   assert.equal(r.level, 1, "its hub goes back");
-  click(r.ring.querySelector(".radial-hub"));
+  click(r.slices[0].path);
   click(r.slices[2].path);
   await tick();
   assert.equal(r.isOpen, false);
@@ -308,17 +310,21 @@ test("radial: the hub is Find — the same ring of people, one click opens that 
   click(r.slices[0].path); await tick();
   assert.equal(r.confirm, "t0");
   assert.deepEqual(opened, ["s1"]);
+  click(r.ring.querySelector(".radial-hub"));
+  assert.equal(r.level, 1);
+  assert.equal(r.confirm, null);
 });
 
 test("radial: Find in an empty space says nobody and stays on the first ring", () => {
   const st = world(0); st.shells = [];
   const { r } = make(st);
   r.open("r1", 600, 400);
-  const hub = r.ring.querySelector(".radial-hub");
-  assert.ok(r.centerEl.classList.contains("dim"), "nobody to find: the icon is dimmed");
-  enter(hub);
+  const find = r.slices[0];
+  assert.equal(find.disabled, true);
+  assert.ok(find.lab.classList.contains("disabled"));
+  enter(find.path);
   assert.match(r.centerEl.textContent, /没有人/);
-  click(hub);
+  click(find.path);
   assert.equal(r.isOpen, true);
   assert.equal(r.level, 1);
 });
@@ -363,4 +369,37 @@ test("radial mods ring: only area-less enabled mods plus Manage; Manage alone wi
   assert.deepEqual(r.slices.map((s) => s.key), ["mod:m5", "mod:m6", "manage", "next"]);
   r.handleKey({ key: "Escape" });
   assert.equal(r.isOpen, false);
+});
+
+const unreadMod = (id, unread = 0, extra = {}) => ({ id, name: id.toUpperCase(), icon: "icon.svg", area: null, enabled: true, status: "running", unread, ...extra });
+
+test("radial mods ring: mods with unread come first, each with its count; the order holds while the ring is open", () => {
+  const st = { rooms: [], people: [], mods: [...Array.from({ length: 7 }, (_, i) => unreadMod(`m${i}`)), unreadMod("chat", 4), unreadMod("mail", 120)] };
+  const { r } = make(st);
+  r.openMods(600, 400);
+  assert.deepEqual(r.slices.map((s) => s.key), ["mod:mail", "mod:chat", "mod:m0", "mod:m1", "mod:m2", "next"]);
+  assert.deepEqual(r.slices.map((s) => s.lab.querySelector(".radial-count")?.textContent ?? null), ["99+", "4", null, null, null, null]);
+  enter(r.slices[1].path);
+  assert.match(r.centerEl.textContent, /CHAT.*4 条未读/);
+  st.mods.find((m) => m.id === "m2").unread = 500; st.mods.find((m) => m.id === "chat").unread = 0;
+  r.update();
+  assert.deepEqual(r.slices.map((s) => s.key), ["mod:mail", "mod:chat", "mod:m0", "mod:m1", "mod:m2", "next"], "nothing moves under the pointer");
+  assert.deepEqual(r.slices.map((s) => s.lab.querySelector(".radial-count")?.textContent ?? null), ["99+", null, null, null, "99+", null]);
+  r.close(); r.openMods(600, 400);
+  assert.deepEqual(r.slices.slice(0, 2).map((s) => s.key), ["mod:m2", "mod:mail"]);
+  r.close();
+});
+
+test("radial mods ring: its centre is not Find: it says Mods, hovered too, and a click there does nothing", () => {
+  const { r } = make({ ...world(2), mods: [unreadMod("chat", 4)] });
+  r.openMods(600, 400);
+  const hub = r.ring.querySelector(".radial-hub");
+  assert.match(r.centerEl.textContent, /模组/);
+  enter(hub);
+  assert.match(r.centerEl.textContent, /模组/);
+  assert.doesNotMatch(r.centerEl.textContent, /找人|没有人/);
+  click(hub);
+  assert.equal(r.isOpen, true); assert.equal(r.level, 1);
+  assert.deepEqual(r.slices.map((s) => s.key), ["mod:chat", "manage"]);
+  r.close();
 });

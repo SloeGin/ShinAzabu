@@ -19,7 +19,7 @@ const mk = () => {
     people: [{ address: "t1", room: "sp1" }, { address: "vps/t2", room: "vps/sp1" }],
     shells: [{ address: "vps/t9", room: "vps/sp1", embedded: true }, { address: "t3", room: "sp1", embedded: false }],
   }) };
-  const ts = new TermSessions({ world, openStream: () => { const s = new FakeStream(); streams.push(s); return s; } });
+  const ts = new TermSessions({ world, terminals: { openStream: () => { const s = new FakeStream(); streams.push(s); return s; } } });
   return { ts, streams };
 };
 const client = (id = 1) => { const c = { id, sent: [], closers: [], send: (m) => c.sent.push(m), onClose: (f) => c.closers.push(f) }; return c; };
@@ -28,7 +28,7 @@ test("term: attach opens a stream on a live office terminal with the drawer's si
   const { ts, streams } = mk();
   const r = await ts.attach({ address: "vps/t9", cols: 100, rows: 30 }, client());
   assert.deepEqual(r, { session: "s1" });
-  assert.deepEqual(streams[0].opened, { terminal: "vps/t9", cols: 100, rows: 30, display: { bg: "#11151c", fg: "#d8dee9", cursor: "#e6e1d7" } });
+  assert.deepEqual(streams[0].opened, { address: "vps/t9", cols: 100, rows: 30, display: { bg: "#11151c", fg: "#d8dee9", cursor: "#e6e1d7" } });
   assert.deepEqual(await ts.attach({ address: "vps/t9", cols: 80, rows: 24 }, client()), { session: "s2" });
 });
 
@@ -36,7 +36,7 @@ test("term: attach opens a stream on an agent too, local or on another machine",
   const { ts, streams } = mk();
   assert.deepEqual(await ts.attach({ address: "t1", cols: 80, rows: 24 }, client()), { session: "s1" });
   assert.deepEqual(await ts.attach({ address: "vps/t2", cols: 90, rows: 20 }, client()), { session: "s2" });
-  assert.deepEqual(streams.map((x) => x.opened.terminal), ["t1", "vps/t2"]);
+  assert.deepEqual(streams.map((x) => x.opened.address), ["t1", "vps/t2"]);
 });
 
 test("term: attaching to anything else is refused", async () => {
@@ -49,7 +49,7 @@ test("term: attaching to anything else is refused", async () => {
 test("term: a failed open registers nothing", async () => {
   const { ts, streams } = mk();
   const orig = ts.attach.bind(ts);
-  ts.openStream = () => { const s = new FakeStream(); s.failOpen = Object.assign(new Error("nf"), { kind: "not_found" }); streams.push(s); return s; };
+  ts.terminals.openStream = () => { const s = new FakeStream(); s.failOpen = Object.assign(new Error("nf"), { kind: "not_found" }); streams.push(s); return s; };
   await assert.rejects(orig({ address: "vps/t9", cols: 80, rows: 24 }, client()), /nf/);
   assert.equal(streams[0].closed, 0);
 });
@@ -115,7 +115,7 @@ test("term: another client's session is refused", async () => {
 
 test("term: output that arrives before open resolves is delivered and credited", async () => {
   const { ts, streams } = mk();
-  ts.openStream = () => {
+  ts.terminals.openStream = () => {
     const s = new FakeStream();
     s.open = async (a) => { s.opened = a; s.emit("data", Buffer.from("hi")); return {}; };
     streams.push(s);
@@ -125,4 +125,10 @@ test("term: output that arrives before open resolves is delivered and credited",
   const { session } = await ts.attach({ address: "vps/t9", cols: 80, rows: 24 }, c);
   assert.deepEqual(c.sent, [{ type: "term", session, data: "aGk=" }]);
   assert.deepEqual(streams[0].credits, [2]);
+});
+
+test("term: the secretary's terminal attaches as an agent's", async () => {
+  const world = { get: () => ({ people: [], shells: [], secretary: { person: { address: "s1", room: null, kind: "secretary" } } }) };
+  const ts = new TermSessions({ world, terminals: { openStream: () => new FakeStream() } });
+  assert.deepEqual(await ts.attach({ address: "s1", cols: 80, rows: 24 }, client()), { session: "s1" });
 });

@@ -94,20 +94,20 @@ export const VIEWS = Object.freeze({
   close: { az: 0, polar: null, dist: 0.62 },
   desks: { az: 0.3, polar: 0.92, dist: 0.4 },     // F4: close look at the desk pods (screenshots, inspection)
   person: { az: 0.12, polar: 1.0, dist: 0.3 },     // F5: closest look at one pod (with a target: --focus <address>)
-  skyline: { az: 0, polar: 1.4, dist: 1 },        // a flat look over the city to the horizon (Tokyo Tower whole; screenshots)
-  tower: { az: 0.88, polar: 1.5, dist: 3 },        // a flat look west, straight at Tokyo Tower (screenshots of the landmark)
 });
 
-/** Camera now; OrbitControls once the canvas exists (attach). */
-export function createCamera(aspect, bounds = DEFAULT_BOUNDS) {
+/** scale: how the theme wants its floor shown (Scale); views: its named views, on top of VIEWS. Camera now; OrbitControls once the canvas exists (attach). */
+export function createCamera(aspect, bounds = DEFAULT_BOUNDS, { scale = null, views = null } = {}) {
   const T = R();
   const camera = new T.PerspectiveCamera(CAMERA.fov, aspect, CAMERA.near, CAMERA.far);
-  let view = deriveView(bounds);
-  const tgt = () => new T.Vector3(CAMERA.target[0] + view.center.x, CAMERA.target[1], CAMERA.target[2] + view.center.z);
+  let view = deriveView(bounds, scale), own = scale;
+  const tgt = () => (own?.home ? new T.Vector3(...own.home.target) : new T.Vector3(CAMERA.target[0] + view.center.x, CAMERA.target[1], CAMERA.target[2] + view.center.z));
   // home: Prompt v4 offset (27, 23, 31) − target, × floor scale s, × portrait factor
-  const home = (a) => new T.Vector3(...CAMERA.position).sub(new T.Vector3(...CAMERA.target))
-    .multiplyScalar(view.s * portraitScale(a)).add(tgt());
+  const home = (a) => (own?.home ? new T.Vector3(...own.home.position).sub(tgt()) : new T.Vector3(...CAMERA.position).sub(new T.Vector3(...CAMERA.target)).multiplyScalar(view.s))
+    .multiplyScalar(portraitScale(a)).add(tgt());
   let controls = null, wheelDom = null, wheelEnd = 0;
+  /** The default view as last taken, so that a new floor size can tell whether someone has moved the camera since. */
+  let framed = null;
   let glide = null;   // { t0, ms, step(e) } — an eased camera move (a slide, or a turn about a point), e: 0 → 1
   const classify = wheelClassifier();
   const onWheel = (e) => {
@@ -141,7 +141,14 @@ export function createCamera(aspect, bounds = DEFAULT_BOUNDS) {
   };
   camera.position.copy(home(aspect));
   camera.lookAt(tgt());
+  framed = { position: camera.position.clone(), target: tgt() };
   limits();
+
+  const glideHome = (ms = 700) => {
+    const p0 = camera.position.clone(), t0 = controls.target.clone(), p1 = home(camera.aspect), t1 = tgt();
+    framed = { position: p1.clone(), target: t1.clone() };
+    glide = { t0: performance.now(), ms, home: true, step: (e) => { camera.position.lerpVectors(p0, p1, e); controls.target.lerpVectors(t0, t1, e); } };
+  };
 
   const api = {
     camera,
@@ -217,23 +224,25 @@ export function createCamera(aspect, bounds = DEFAULT_BOUNDS) {
     get gliding() { return !!glide; },
     resize(a) { camera.aspect = a; camera.updateProjectionMatrix(); },
     polar() { return controls ? controls.getPolarAngle() : 1; },
-    /** New floor extent: rescale limits/clamp and go back to the default framing only when reframe: true (initial frame). */
-    setFloorBounds(b, { reframe = false } = {}) {
-      view = deriveView(b);
+    /** New floor extent: rescale limits/clamp and go back to the default framing when reframe: true (initial frame). A theme
+     *  with a view of its own (a ship that grows and shrinks): the camera also goes there, gently, if nobody has moved it. */
+    setFloorBounds(b, { reframe = false, scale: sc = null } = {}) {
+      const still = !!sc?.home && !!own?.home && !!controls && !!framed && (glide ? glide.home === true : camera.position.distanceTo(framed.position) < 0.05 && controls.target.distanceTo(framed.target) < 0.05);
+      own = sc; view = deriveView(b, sc);
       limits();
-      if (reframe) api.setView("default");
+      if (reframe) api.setView("default"); else if (still) glideHome();
       return view;
     },
     /** Named view; at: optional {x, z, shiftX?} look-at point on the floor (screenshots: --focus), clamped like any target. */
     setView(name, at = null) {
-      const v = VIEWS[name];
+      const v = VIEWS[name] ?? views?.[name];
       if (!v) return false;
       const t = tgt();
       if (at) { t.x = at.x; t.z = at.z; t.y = 0.8; }
       const s = new T.Spherical().setFromVector3(home(camera.aspect).sub(t));
       s.theta += v.az;
       if (v.polar != null) s.phi = v.polar;
-      s.radius = Math.max(view.minDistance, Math.min(view.maxDistance, s.radius * v.dist));
+      s.radius = Math.max(view.minDistance, Math.min(view.maxDistance, (v.dist < 1 && own?.closeUp ? own.closeUp : s.radius) * v.dist));
       s.makeSafe();
       const off = new T.Vector3().setFromSpherical(s);
       // F6: at.shiftX = fraction of the view width to move the look-at point right, so the subject sits left of the
@@ -244,6 +253,7 @@ export function createCamera(aspect, bounds = DEFAULT_BOUNDS) {
         t.addScaledVector(right, sx * 2 * s.radius * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect);
       }
       camera.position.copy(off.add(t));
+      framed = name === "default" && !at ? { position: camera.position.clone(), target: t.clone() } : null; if (glide?.home) glide = null;
       if (controls) { controls.target.copy(t); controls.update(); clampTarget(controls.target, camera.position, view.clamp); } else camera.lookAt(t);
       return true;
     },

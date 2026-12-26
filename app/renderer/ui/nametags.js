@@ -1,6 +1,7 @@
 // Hold Space in the office: a translucent tag above every agent's head with its agent type (Herdr's icon) and its name, tinted with its space's colour. DOM over the canvas, placed every frame while shown.
 
 import { agentFor } from "../agents.js";
+import { secretaryPerson } from "../secretary.js";
 
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
@@ -13,6 +14,10 @@ export function typingTarget(el) {
   if (tag === "INPUT") return !["button", "checkbox", "radio", "submit", "reset", "range", "color", "file", "image"].includes((el.type || "text").toLowerCase());
   return false;
 }
+
+/** Whether Space is the focused element's own: a text field, or a tick box of the standup list (picking is what that list
+ *  is for, also without a mouse). A focused button elsewhere gives Space up to the name tags. */
+export const takesSpace = (el) => typingTarget(el) || !!el?.matches?.('.secretary input[type="checkbox"]');
 
 /** "#rrggbb" | 0xrrggbb → { bg: rgba with alpha, ink: dark or light text for it } (null → neutral paper). */
 export function tagColors(color, alpha = 0.72) {
@@ -87,10 +92,13 @@ export class NameTags {
   }
   /** Place every tag for the current camera (called each frame while shown). */
   frame() {
-    const office = this.getOffice?.(), heads = office?.people?.heads?.() ?? [];
+    const office = this.getOffice?.(), secretary = office?.people?.secretaryHead?.();
+    let heads = office?.people?.heads?.() ?? [];
     const canvas = office?.core?.canvas, camera = office?.camera;
     const st = this.getState() ?? {};
     const people = new Map((st.people ?? []).map((p) => [p.address, p]));
+    // the secretary at reception is in neither list: their head comes on its own, under their fixed address
+    if (secretary && secretaryPerson(st)) { people.set(secretary.address, { ...secretaryPerson(st), address: secretary.address }); heads = [...heads, secretary]; }
     // an office terminal has a tag only when pinned (its robot gets the shell icon and its title)
     const pinnedShell = this.pinned != null && !people.has(this.pinned) && (st.shells ?? []).find((x) => x.address === this.pinned);
     if (pinnedShell) people.set(pinnedShell.address, { address: pinnedShell.address, room: pinnedShell.room, name: pinnedShell.title || pinnedShell.address, app: "shell", state: null });
@@ -103,8 +111,8 @@ export class NameTags {
         const p = people.get(h.address);
         if (!p) continue;                                     // office terminals have no agent tag (unless pinned)
         if (only != null && h.address !== only) continue;
-        // above the "!" / done bubble when there is one
-        const lift = p.state === "blocked" || p.state === "done" ? 0.5 : 0.06;
+        // above the "!" / done bubble when there is one (the secretary has none when done)
+        const lift = p.state === "blocked" || (p.state === "done" && h !== secretary) ? 0.5 : 0.06;
         this.v.set(h.x, h.y + lift, h.z).project(camera);
         if (this.v.z > 1 || this.v.z < -1) continue;
         const x = rect.left + ((this.v.x + 1) / 2) * rect.width, y = rect.top + ((1 - this.v.y) / 2) * rect.height;

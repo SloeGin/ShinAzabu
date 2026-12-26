@@ -4,7 +4,11 @@
 // live: the notifier reads the same object). Notification keys match backend/src/platform/notify.js.
 
 import { Dialog, mk, btn, field, segmented } from "./dialog.js";
-import { t, lang, saveLang } from "../i18n.js";
+import { t, lang, saveLang, said } from "../i18n.js";
+import { themePicker } from "./theme-picker.js";
+import { THEMES, DEFAULT_THEME } from "../themes/index.js";
+import { themeId, saveTheme } from "../theme-choice.js";
+import { SecretarySettings } from "./secretary-settings.js";
 
 export const MAX_CITY = 80;
 
@@ -42,10 +46,10 @@ export function historyTurns(v) {
 }
 
 /** Form values → { error } | { args } (the exact settings_set args). */
-export function settingsArgs({ agentView, chatHistory, notifications, sound, realWeather = true, weatherCity = "", language = "en" }) {
+export function settingsArgs({ agentView, chatHistory, notifications, sound, realWeather = true, weatherCity = "", language = "en", theme = DEFAULT_THEME }) {
   const c = validateCity(weatherCity);
   if (!c.ok) return { error: c.error };
-  return { args: { settings: { agentView: view(agentView), chatHistory: historyTurns(chatHistory), notifications: !!notifications, sound: !!sound, realWeather: !!realWeather, weatherCity: String(weatherCity ?? "").trim(), language: language === "zh" ? "zh" : "en" } } };
+  return { args: { settings: { agentView: view(agentView), chatHistory: historyTurns(chatHistory), notifications: !!notifications, sound: !!sound, realWeather: !!realWeather, weatherCity: String(weatherCity ?? "").trim(), language: language === "zh" ? "zh" : "en", theme: String(theme) } } };
 }
 
 /** The backend's config → form values (absent = on, as the notifier reads them). */
@@ -57,6 +61,7 @@ export const formValues = (cfg) => ({
   realWeather: cfg?.realWeather !== false,
   weatherCity: typeof cfg?.weatherCity === "string" ? cfg.weatherCity : "",
   language: cfg?.language === "zh" ? "zh" : "en", // absent = English
+  theme: themeId({ themes: THEMES, saved: cfg?.theme }),
 });
 
 /** Shown under the language choice once another language is picked, written in that language. */
@@ -89,7 +94,7 @@ export function shortcuts(mac = isMac()) {
       { keys: t("右键拖动"), what: t("平移") },
       { keys: t("滚轮"), what: t("缩放") },
       { keys: t("点人或显示器"), what: t("打开他的会话窗") },
-      { keys: t("点空间立牌"), what: t("快速环：招人、解雇、关闭；中间找人") },
+      { keys: t("点空间立牌"), what: t("快速环：找人、解雇、关闭、招人") },
       { keys: t("点竖条"), what: t("展开那个抽屉并把焦点放进去") },
       { keys: t("把文件拖到会话窗或终端"), what: t("把文件路径插进消息或终端") },
     ],
@@ -102,14 +107,13 @@ export function shortcuts(mac = isMac()) {
 export const MOD_AREAS = Object.freeze(["near", "meeting"]);
 export const MOD_LOG_LINES = 5;
 const STATUS = () => ({ running: t("运行中"), stopped: t("已停止"), failed: t("失败"), invalid: t("无效") });
-const AREA_LABEL = () => ({ near: t("近处角落"), meeting: t("会议室") });
 const modIconSrc = (m) => (typeof m.icon === "string" && m.icon && !m.icon.split(/[\\/]/).includes("..") ? `shinazabu-mod://${m.id}/${m.icon}` : null);
 
 /**
  * One mod's row model from the world entry and the renderer's area results (id → { fits } | { error }; never pruned,
- * so only a mod in the world with an area model reads it). areas: null (no area model) | { options, value, measured, error }.
+ * so only a mod in the world with an area model reads it). theme: names the areas. areas: null (no area model) | { options, value, measured, error }.
  */
-export function modRow(m, results) {
+export function modRow(m, results, theme) {
   const res = m.manifestArea ? results?.get?.(m.id) ?? null : null;
   let areas = null;
   if (m.manifestArea && m.status !== "invalid") {
@@ -119,8 +123,8 @@ export function modRow(m, results) {
     const value = MOD_AREAS.includes(m.area) ? m.area : "";
     const options = [{ value: "", label: t("不放") }];
     for (const a of MOD_AREAS) {
-      if (fits.includes(a)) options.push({ value: a, label: AREA_LABEL()[a] });
-      else if (a === value) options.push({ value: a, label: t("{area}（放不下）", { area: AREA_LABEL()[a] }) });
+      if (fits.includes(a)) options.push({ value: a, label: said(theme.slotNames[a]) });
+      else if (a === value) options.push({ value: a, label: t("{area}（放不下）", { area: said(theme.slotNames[a]) }) });
     }
     areas = { options, value, measured };
   }
@@ -133,10 +137,11 @@ export function modRow(m, results) {
 }
 
 export class SettingsForm extends Dialog {
-  /** replay(): Replay welcome tour (the button is there only when given). */
-  constructor({ host, request, connected, onSaved, weather = () => null, replay = null, mods = () => [], areaResults = () => null, reload = () => globalThis.location?.reload?.() }) {
+  /** replay(): Replay welcome tour (the button is there only when given). theme: the one on screen; themes: the office's own; imports: the themes folder (theme-picker.js). */
+  constructor({ host, request, connected, onSaved, weather = () => null, replay = null, mods = () => [], areaResults = () => null, getState = () => null, theme = THEMES[DEFAULT_THEME], themes = THEMES, imports = null, reload = () => globalThis.location?.reload?.() }) {
     super({ host, request, connected, title: t("设置"), cls: "dlg-settings", submitText: t("保存"), drop: "left" });
     this.onSaved = onSaved;
+    this.theme = theme;
     this.reload = reload;
     this.weather = weather;
     this.mods = mods;
@@ -145,13 +150,14 @@ export class SettingsForm extends Dialog {
     this.consentFor = null;   // the mod whose consent text is showing
     this.modsBusy = false;    // a mod op in flight
 
-    // four tabs: General (notifications, weather, language), Agent (the view agents open in), Shortcuts (a read-only
-    // list of keys and mouse) and Mods (live: enable, consent, area, status)
+    // the tabs: General (notifications, weather, language), Theme (when there is something to choose), Agent (the view agents open in), Secretary (live:
+    // secretary-settings.js), Mods (live: enable, consent, area, status) and Shortcuts (a read-only list of keys and mouse)
     this.tabBar = mk("div", "dlg-tabs");
     this.tabBar.setAttribute("role", "tablist");
     this.tabs = new Map();
     this.panes = new Map();
-    for (const [key, label] of [["general", t("通用")], ["agent", "Agent"], ["keys", t("快捷键")], ["mods", t("模组")]]) {
+    const themed = !!imports || Object.keys(themes).length > 1;
+    for (const [key, label] of [["general", t("通用")], ...(themed ? [["theme", t("主题")]] : []), ["agent", "Agent"], ["secretary", t("秘书")], ["mods", t("模组")], ["keys", t("快捷键")]]) {
       const b = mk("button", "dlg-tab", label);
       Object.assign(b, { type: "button" });
       b.setAttribute("role", "tab");
@@ -180,12 +186,18 @@ export class SettingsForm extends Dialog {
       general.append(row);
       return box;
     };
+    // the hint appears only once another theme is picked
+    this.themes = themes;
+    this.imports = imports;
+    this.themeSeg = themed ? themePicker({ themes, value: theme.id, imports, onChange: () => this._themeHint() }) : null;
+    this.themeHelp = mk("div", "dlg-help dlg-theme-help", t("保存后窗口会用新主题重新加载；正在运行的 agent 不受影响"));
+    if (this.themeSeg) { this.panes.get("theme").append(this.themeHelp, this.themeSeg.el); this._themeHint(); }
     general.append(mk("div", "dlg-section", t("提醒")));
     this.notifications = sw(t("系统通知"), t("有人等你批准、或做完了的时候，弹一条系统通知"));
     this.sound = sw(t("声音"), t("同时响一声（等批准和做完是两种声音）"));
 
     general.append(mk("div", "dlg-section", t("天气")));
-    this.realWeather = sw(t("跟随真实天气"), t("窗外的雨、雪、雾跟着所在地此刻的天气；天空和光照仍按本地时间"));
+    this.realWeather = sw(t("跟随真实天气"), said(theme.weatherHint));
     this.city = mk("input", "dlg-input dlg-city");
     Object.assign(this.city, { type: "text", spellcheck: false, autocomplete: "off", maxLength: MAX_CITY, placeholder: t("留空 = 按 IP 自动定位") });
     this.cityField = field(t("城市"), this.city);
@@ -224,8 +236,8 @@ export class SettingsForm extends Dialog {
 
     const modsPane = this.panes.get("mods");
     const bar = mk("div", "mods-bar");
-    this.openFolderBtn = btn("btn ghost mods-btn", t("打开模组文件夹"));
-    this.rescanBtn = btn("btn ghost mods-btn", t("重新扫描"));
+    this.openFolderBtn = btn("btn ghost", t("打开模组文件夹"));
+    this.rescanBtn = btn("btn ghost", t("重新扫描"));
     this.openFolderBtn.addEventListener("click", () => this._modOp("mod_open_folder", {}, false));
     this.rescanBtn.addEventListener("click", () => this._modOp("mod_rescan", {}));
     bar.append(this.openFolderBtn, this.rescanBtn);
@@ -233,6 +245,9 @@ export class SettingsForm extends Dialog {
     this.modsNote.setAttribute("role", "status");
     this.modsList = mk("div", "mods-list");
     modsPane.append(bar, this.modsNote, this.modsList);
+
+    this.secretary = new SecretarySettings({ request, getState, connected: () => this.connected(), note: (text, kind) => this.note(text, kind) });
+    this.panes.get("secretary").append(this.secretary.el);
 
     general.append(mk("div", "dlg-section", t("语言")));
     this.langSeg = segmented([{ value: "en", label: "English" }, { value: "zh", label: "中文" }], lang(), () => this._langHint());
@@ -257,7 +272,9 @@ export class SettingsForm extends Dialog {
     for (const [k, b] of this.tabs) { b.classList.toggle("on", k === key); b.setAttribute("aria-selected", String(k === key)); }
     for (const [k, p] of this.panes) p.hidden = k !== key;
     if (key === "mods") this.renderMods();
+    if (key === "secretary") this.secretary.render();
   }
+  _themeHint() { this.themeHelp.hidden = !this.themeSeg || this.themeSeg.value === this.theme.id; }
   _langHint() {
     const v = this.langSeg.value;
     this.langHelp.textContent = v !== lang() ? LANG_HINT[v] ?? "" : "";
@@ -271,6 +288,9 @@ export class SettingsForm extends Dialog {
     this.consentFor = null;
     this.modsNote.textContent = "";
     this.renderMods();
+    this.secretary.forget();
+    this.secretary.render();
+    if (this.imports) this.themeSeg.rescan();
     return this.load();
   }
   async load() {
@@ -281,7 +301,7 @@ export class SettingsForm extends Dialog {
     try {
       const cfg = await this.request("settings_get", {});
       if (token !== this.loadToken) return false;
-      this.fill(formValues(cfg));
+      this.fill({ ...formValues(cfg), theme: cfg?.theme === this.theme.id ? this.theme.id : themeId({ themes: this.themes, saved: cfg?.theme }) });
       this.loaded = true;
       this.note("");
       this.update();
@@ -302,16 +322,19 @@ export class SettingsForm extends Dialog {
     this.realWeather.checked = v.realWeather;
     this.city.value = v.weatherCity;
     this.langSeg.set(v.language ?? "en");
+    this.themeSeg?.set(v.theme ?? this.theme.id);
+    this._themeHint();
     this._langHint();
     this.refreshWeather();
   }
   /** The status line under Weather (also called by app.js when state.weather changes). */
   refreshWeather() { if (this.weatherEl) this.weatherEl.textContent = weatherLine(this.weather(), this.realWeather.checked); }
-  values() { return { agentView: this.viewSeg.value, chatHistory: Number(this.history.value), notifications: this.notifications.checked, sound: this.sound.checked, realWeather: this.realWeather.checked, weatherCity: this.city.value, language: this.langSeg.value }; }
+  values() { return { agentView: this.viewSeg.value, chatHistory: Number(this.history.value), notifications: this.notifications.checked, sound: this.sound.checked, realWeather: this.realWeather.checked, weatherCity: this.city.value, language: this.langSeg.value, theme: this.themeSeg?.value ?? this.theme.id }; }
   blocked() { return !this.loaded; }
   update() {
     super.update();
     if (!this.realWeather) return;
+    this.secretary?.render();
     for (const el of [this.notifications, this.sound, this.realWeather, this.history, ...this.viewSeg.buttons.values(), ...this.langSeg.buttons.values()]) el.disabled = !this.loaded || this.busy;
     this.city.disabled = !this.loaded || this.busy || !this.realWeather.checked;
     this.renderMods();
@@ -353,7 +376,7 @@ export class SettingsForm extends Dialog {
     const list = this.mods?.(), mods = Array.isArray(list) ? list : [];
     if (this.consentFor && !mods.some((m) => m.id === this.consentFor && m.consented !== true && m.status !== "invalid")) this.consentFor = null;
     const results = this.areaResults?.();
-    const rows = mods.map((m) => modRow(m, results));
+    const rows = mods.map((m) => modRow(m, results, this.theme));
     const off = !this.connected();
     this.openFolderBtn.disabled = this.rescanBtn.disabled = off;
     this._rows ??= new Map();
@@ -449,8 +472,13 @@ export class SettingsForm extends Dialog {
   }
   /** A restarted backend may have other settings on disk: read them again unless the person is editing. */
   reconnected() { if (this.isOpen && !this.loaded) this.load(); else super.reconnected(); }
-  collect() {
-    const v = settingsArgs(this.values());
+  async collect() {
+    const v = settingsArgs(this.values()), id = this.themeSeg?.value;
+    // a theme the person added: main asks the person, in a window of the system's own
+    if (!v.error && id !== this.theme.id && this.themeSeg?.imported(id)) {
+      const a = await this.imports.pick(id);
+      if (a !== "use") { this.themeSeg.set(this.theme.id); this._themeHint(); return { error: a?.check ? t("雇了一个 agent 来检查。看完它的报告，再回来选这个主题") : a?.refused ? t("用不了这个主题：{why}", { why: a.refused }) : t("没有换主题，设置还没保存") }; }
+    }
     return v.error ? v : { op: "settings_set", args: v.args, progress: t("正在保存…") };
   }
   done(value, plan) {
@@ -458,7 +486,9 @@ export class SettingsForm extends Dialog {
     this.onSaved?.(formValues(value));
     // a changed language: remember it for the next start and rebuild every panel in it
     const next = plan?.args?.settings?.language;
-    if (next && next !== lang()) { saveLang(next); this.reload(); }
+    const look = plan?.args?.settings?.theme, other = !!this.themeSeg && !!look && look !== this.theme.id;
+    if (other) saveTheme(look);
+    if (next && next !== lang()) { saveLang(next); this.reload(); } else if (other) this.reload();
   }
   failed(err) { this.note(t("没有保存：{m}", { m: err.message }), "err"); }
 }

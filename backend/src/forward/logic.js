@@ -1,3 +1,4 @@
+// @ts-check
 // port-forward: the parts that decide things, without Herdr (tested by logic.test.mjs with node --test).
 
 // Run with sh on the remote machine. First line: $HOME. Then one line per listening TCP socket owned by
@@ -52,18 +53,12 @@ export function splitPorts(ports, dirs, home) {
 
 export const localStart = (port) => (port < 1024 ? port + 8000 : port);
 
+/** @param {Iterable<import("../contracts/terminals.d.ts").Terminal>} terminals */
 export function forwardsFrom(terminals) {
-  const out = [];
-  for (const t of terminals ?? []) {
-    const l = t?.labels ?? {};
-    if (!l["office.forward"] || String(t.address).includes("/")) continue;
-    out.push({
-      address: t.address, space: l["office.forward"], machine: l["office.forward.machine"] ?? null,
-      port: Number(l["office.forward.port"]), local: Number(l["office.forward.local"]),
-      boot: l["office.forward.boot"] ?? null, live: (t.state ?? "live") === "live",
-    });
-  }
-  return out;
+  return [...terminals].filter((t) => t.marks.forward && !t.address.includes("/")).map((t) => {
+    const { room, ...f } = /** @type {import("../contracts/terminals.d.ts").ForwardMark} */ (t.marks.forward);
+    return { address: t.address, space: room, ...f, live: t.life === "live" };
+  });
 }
 
 // Which live forwards to stop: started by an earlier Herdr run (crash), their space is gone (only trusted

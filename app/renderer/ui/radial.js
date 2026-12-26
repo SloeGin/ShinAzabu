@@ -1,8 +1,7 @@
-// Quick radial: a click on a space's sign opens a ring of choices where the click was. First ring: Hire (the hire form,
-// like the space list's), Dismiss (a second ring with one slice per agent / office terminal of the space) and Close
-// (confirmed in place, like the space list's); its hub is Find: the same second ring, where a click opens that agent's /
-// terminal's drawer with the focus in it (at rest the hub shows its icon). Slices carry only an icon; the dark hub names
-// what the pointer is on. In the
+// Quick radial: a click on a space's sign opens a ring of choices where the click was. First ring, clockwise from the
+// top: Find, Dismiss, Close and Hire. Find and Dismiss open a second ring with one slice per agent / office terminal;
+// its hub goes back. Find opens the selected drawer with the focus in it. Close is confirmed in place, and Hire opens
+// the hire form. Slices carry only an icon; the dark hub names what the pointer is on. In the
 // second ring each slice is a person's agent logo: hovering draws a thin line from it to that person and shows their
 // name tag (the same tag as holding Space); someone out of view (wandering off, off-screen, under the ring) is found
 // first: the camera turns where it stands until they are on screen. When dismissing, a click asks once more,
@@ -13,10 +12,13 @@
 import { mk, isTransport } from "./dialog.js";
 import { manageItems, GUARD_MS, HOLD_MS, dismissRisk, riskText, needsHold, roomMembers } from "./dock.js";
 import { agentBadge } from "./nametags.js";
+import { receptionMods, unreadOf, unreadText, modIconUrl } from "../scene/modlist.js";
 import { t } from "../i18n.js";
+import { RING_R as R_OUT, seekHead } from "../scene/seek.js";
+export { searchTurn, seekPoint } from "../scene/seek.js";
 
 export const RADIAL_MAX = 6;
-const R_OUT = 96, R_IN = 46, GAP = 0;
+const R_IN = 46, GAP = 0;
 // a close / dismiss is asked once, then a second click does it, but not before GUARD_MS (dock.js; a double click is not
 // a yes); the question goes away CONFIRM_MS after it became answerable
 const CONFIRM_MS = 4000;
@@ -79,35 +81,9 @@ export function actionIcon(name, doc = globalThis.document) {
 }
 
 const LINK_SAMPLES = 40, LINK_GROW_MS = 260, LINK_PULSE_MS = 1100;
-const SEEK_DWELL_MS = 160, SEEK_MS = 650;   // a hover this long on someone out of view moves the camera to them
+const SEEK_DWELL_MS = 160;   // a hover this long on someone out of view moves the camera to them
 
-/**
- * The camera turn that finds someone, as { yaw, pitch } (radians, the camera staying where it is), or null: the
- * cheapest first, a turn left or right before any tilt (cost |yaw| + 2·|pitch|). ok(yaw, pitch): whether they can be
- * seen after that turn (and the turn is allowed).
- */
-export function searchTurn(ok, { step = Math.PI / 60, maxYaw = (7 * Math.PI) / 18, pitches = [0, 4, 8, 12].map((d) => (d * Math.PI) / 180) } = {}) {
-  const cands = [];
-  for (let a = 0; a <= maxYaw + 1e-9; a += step) {
-    for (const p of pitches) for (const yaw of a ? [a, -a] : [0]) for (const pitch of p ? [p, -p] : [0]) if (yaw || pitch) cands.push({ yaw, pitch });
-  }
-  cands.sort((x, y) => Math.abs(x.yaw) + 2 * Math.abs(x.pitch) - (Math.abs(y.yaw) + 2 * Math.abs(y.pitch)));
-  return cands.find((c) => ok(c.yaw, c.pitch)) ?? null;
-}
 
-/**
- * Where on screen to bring a person the radial points at, or null when they can already be seen: { x, y } inside the
- * window, away from the ring. at: their head on screen ({x, y}, or null when behind the camera / not drawn); ring: the
- * ring's centre; w, h: the window. Out of view = off the window (with a margin) or under the ring.
- */
-export function seekPoint(at, ring, w, h, { r = R_OUT, margin = 60 } = {}) {
-  const inside = at && at.x > margin && at.x < w - margin && at.y > margin + 40 && at.y < h - margin;
-  if (inside && Math.hypot(at.x - ring.x, at.y - ring.y) > r + 24) return null;
-  let dx = w / 2 - ring.x, dy = h / 2 - ring.y, d = Math.hypot(dx, dy);
-  if (d < 60) { dx = 0; dy = -1; d = 1; }                                    // ring in the middle: above it
-  const reach = r + 170;
-  return { x: Math.max(100, Math.min(w - 100, ring.x + (dx / d) * reach)), y: Math.max(130, Math.min(h - 90, ring.y + (dy / d) * reach)) };
-}
 
 /** World points of a parabola from a to b ({x, y, z}), rising by a third of their distance (0.5 – 3 m) in the middle. */
 export function arcPoints(a, b, n = LINK_SAMPLES) {
@@ -179,7 +155,7 @@ export class QuickRadial {
 
   /** Open at client point (x, y) for a space; a second open moves it. */
   open(roomId, x, y, mods = false) {
-    this.room = roomId; this.mods = mods; this.level = 1; this.mode = "fire"; this.page = 0; this._setConfirm(null); this.hover = null; this.sig = null;
+    this.room = roomId; this.mods = mods; this.modOrder = null; this.level = 1; this.mode = "fire"; this.page = 0; this._setConfirm(null); this.hover = null; this.sig = null;
     const pad = R_OUT + 14;
     this.x = Math.max(pad, Math.min(innerWidth - pad, x)); this.y = Math.max(pad, Math.min(innerHeight - pad, y));
     this.ring.style.left = `${this.x}px`; this.ring.style.top = `${this.y}px`;
@@ -188,7 +164,7 @@ export class QuickRadial {
     this.update();
     this._start();
   }
-  /** The reception computer's ring at client point (x, y): mods without an area (enabled, not invalid) + Manage. */
+  /** The reception computer's ring at client point (x, y): mods without an area (enabled, not invalid), those with unread first, + Manage. */
   openMods(x, y) {
     this.open(null, x, y, true);
   }
@@ -211,8 +187,11 @@ export class QuickRadial {
   outside(target) { if (this.isOpen && !this.ring.contains(target)) this.close(); }
 
   _modItems() {
-    const mods = (this.getState()?.mods ?? []).filter((m) => m && m.enabled && (m.area ?? null) === null && m.status !== "invalid");
-    return [...mods.map((m) => ({ id: m.id, name: m.name ?? m.id, icon: m.icon })), { id: "", manage: true }];
+    const mods = receptionMods(this.getState()?.mods ?? []);
+    this.modOrder ??= mods.map((m) => m.id);   // as it was when opened: a new message moves nothing under the pointer
+    const at = (m) => { const i = this.modOrder.indexOf(m.id); return i < 0 ? Infinity : i; };
+    mods.sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)));
+    return [...mods.map((m) => ({ id: m.id, name: m.name ?? m.id, iconUrl: modIconUrl(m), unread: unreadOf(m) })), { id: "", manage: true }];
   }
   _room() { return (this.getState()?.rooms ?? []).find((r) => r.id === this.room) ?? null; }
   _items() { return manageItems(this.getState(), this.room); }
@@ -263,7 +242,7 @@ export class QuickRadial {
       this.page = pg.page;
       const slices = pg.slots.map((it) => it.manage ? { key: "manage", kind: "manage", icon: "manage", hint: t("管理") }
         : { key: `mod:${it.id}`, kind: "mod", modId: it.id,   // never "manage" / "next", whatever the id
-            iconUrl: it.icon ? `shinazabu-mod://${it.id}/${it.icon}` : null, hint: it.name });
+            iconUrl: it.iconUrl, hint: it.name, unread: it.unread, sub: it.unread ? t("{n} 条未读", { n: unreadText(it.unread) }) : "" });
       if (pg.next) slices.push({ key: "next", kind: "next", icon: "next", hint: t("下一页"), sub: `${pg.page + 1} / ${pg.pages}` });
       return { withNext: pg.next, center: { title: t("模组"), sub: pg.pages > 1 ? `${pg.page + 1} / ${pg.pages}` : "" }, slices };
     }
@@ -272,11 +251,12 @@ export class QuickRadial {
       const n = this._items().length, asking = this.confirm === "close";
       return {
         withNext: false,
-        center: { icon: "find", sub: r?.online === false ? t("离线") : "", dim: off || !n },
+        center: { sub: r?.online === false ? t("离线") : "" },
         slices: [
-          { key: "hire", kind: "hire", icon: "hire", hint: t("招人"), disabled: off },
+          { key: "find", kind: "find", icon: "find", hint: t("找人"), sub: n ? "" : t("没有人"), disabled: off || !n },
           { key: "fire", kind: "fire", icon: "fire", hint: t("解雇"), sub: n ? "" : t("没有人"), disabled: off || !n },
           { key: "close", kind: "close", icon: "close", hint: asking ? t("确认关闭") : t("关闭"), sub: asking ? (this.armed ? t("再点一次") : t("稍等")) : "", danger: asking, disabled: off },
+          { key: "hire", kind: "hire", icon: "hire", hint: t("招人"), disabled: off },
         ],
       };
     }
@@ -295,7 +275,7 @@ export class QuickRadial {
         warn: asking ? riskText(it.kind, risk, true) : null, danger: asking, disabled: off };
     });
     if (pg.next) slices.push({ key: "next", kind: "next", icon: "next", hint: t("下一页"), sub: `${pg.page + 1} / ${pg.pages}` });
-    return { withNext: pg.next, center: { title: find ? t("找人") : t("解雇"), sub: pg.pages > 1 ? `${pg.page + 1} / ${pg.pages}` : "" }, slices };
+    return { withNext: pg.next, center: { title: t("返回"), sub: pg.pages > 1 ? `${pg.page + 1} / ${pg.pages}` : "" }, slices };
   }
 
   update() {
@@ -303,7 +283,7 @@ export class QuickRadial {
     if (!this.mods && !this._room()) { this.close(); return; }
     if (this.level === 2 && !this._items().length) { this.level = 1; this.page = 0; this._setConfirm(null); }   // everyone left
     const m = this._model();
-    const sig = JSON.stringify([this.level, this.mode, this.page, m.center, m.slices.map((s) => [s.key, s.hint, s.sub, s.warn, s.danger, s.disabled, s.app, s.iconUrl])]);
+    const sig = JSON.stringify([this.level, this.mode, this.page, m.center, m.slices.map((s) => [s.key, s.hint, s.sub, s.warn, s.danger, s.disabled, s.app, s.iconUrl, s.unread])]);
     if (sig === this.sig) return;
     this.sig = sig;
     this.center = m.center;
@@ -318,7 +298,7 @@ export class QuickRadial {
       face.append(path);
       const lab = mk("div", `radial-icon${s.danger ? " danger" : ""}${s.disabled ? " disabled" : ""}`);
       lab.style.left = `${(rm * Math.cos(a)).toFixed(1)}px`; lab.style.top = `${(rm * Math.sin(a)).toFixed(1)}px`;
-      if (s.kind === "mod") { const img = mk("img", "radial-modicon"); img.alt = ""; if (s.iconUrl) img.setAttribute("src", s.iconUrl); lab.append(img); }
+      if (s.kind === "mod") { const img = mk("img", "radial-modicon"); img.alt = ""; if (s.iconUrl) img.setAttribute("src", s.iconUrl); lab.append(img); if (s.unread) lab.append(mk("span", "radial-count", unreadText(s.unread))); }
       else lab.append(s.kind === "person" ? agentBadge(s.app) : actionIcon(s.icon));
       labels.append(lab);
       path.addEventListener("pointerenter", (e) => { this._mouse(e); this._hover(s.key); });
@@ -336,8 +316,9 @@ export class QuickRadial {
     this.arc = svg("path", { class: "radial-arc" });
     this.guard = svg("path", { class: "radial-guard" });   // fills the asked slice's rim over GUARD_MS
     face.append(this.arc, this.guard);
-    const hub = svg("circle", { r: R_IN - 2, class: "radial-hub" });
-    hub.addEventListener("click", (e) => { e.stopPropagation(); if (this.level === 2) this._level(1); else if (this._items().length && !this._offline()) this._level(2, "find"); });
+    const canGoBack = !this.mods && this.level === 2;
+    const hub = svg("circle", { r: R_IN - 2, class: `radial-hub${canGoBack ? "" : " still"}` });
+    hub.addEventListener("click", (e) => { e.stopPropagation(); if (canGoBack) this._level(1); });
     hub.addEventListener("pointerenter", () => this._hover("hub"));
     hub.addEventListener("pointerleave", () => { if (this.hover === "hub") this._hover(null); });
     face.append(hub);
@@ -349,50 +330,12 @@ export class QuickRadial {
     this._hover(this.hover);
   }
 
-  /**
-   * Someone the ring points at is out of view (wandering, off-screen, under the ring): turn the camera where it stands
-   * (the smallest turn left or right, a tilt only if that is not enough) until they can be seen clear of the ring; a
-   * slide only when no allowed turn finds them.
-   */
+  /** Someone the ring points at is out of view: bring them into it (scene/seek.js). An imported theme's scene does it on its own side. */
   _seek(address) {
-    const office = this.getOffice?.(), camera = office?.camera, canvas = office?.core?.canvas, T = this.THREE;
-    const people = office?.people;
-    if (!camera || !canvas || !T || !people) return false;
-    const head = people.heads?.().find((h) => h.address === address) ?? (() => {
-      const w = people.where?.(address);
-      return w ? { x: w.x, y: w.y + 1.4, z: w.z } : null;
-    })();
-    if (!head) return false;
-    const rect = canvas.getBoundingClientRect(), ring = { x: this.x, y: this.y };
-    const v = new T.Vector3();
-    const seen = (cam) => {
-      v.set(head.x, head.y, head.z).project(cam);
-      const at = v.z < 1 && v.z > -1 ? { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height } : null;
-      return { at, ok: seekPoint(at, ring, rect.width, rect.height) === null };
-    };
-    const now = seen(camera);
-    if (now.ok) return false;
-    // the world point under a screen point, at height y
-    const ground = (sx, sy, y) => {
-      const nx = ((sx - rect.left) / rect.width) * 2 - 1, ny = -((sy - rect.top) / rect.height) * 2 + 1;
-      const o = new T.Vector3(nx, ny, -1).unproject(camera), dir = new T.Vector3(nx, ny, 1).unproject(camera).sub(o);
-      if (Math.abs(dir.y) < 1e-6) return null;
-      const t = (y - o.y) / dir.y;
-      return t > 0 ? { x: o.x + dir.x * t, y, z: o.z + dir.z * t } : null;
-    };
-    if (office.turnPose && office.turnInPlace && camera.clone) {
-      const probe = camera.clone();
-      const turn = searchTurn((yaw, pitch) => {
-        const pose = office.turnPose(yaw, pitch);
-        if (!pose?.ok) return false;
-        probe.position.copy(camera.position); probe.lookAt(pose.target); probe.updateMatrixWorld?.();
-        return seen(probe).ok;
-      });
-      if (turn) return office.turnInPlace(turn.yaw, turn.pitch, 450 + (900 * (Math.abs(turn.yaw) + Math.abs(turn.pitch))) / Math.PI);
-    }
-    if (!office.glideBy) return false;
-    const p = seekPoint(now.at, ring, rect.width, rect.height), q = p && ground(p.x, p.y, head.y);
-    return q ? office.glideBy(head.x - q.x, head.z - q.z, SEEK_MS) : false;
+    const office = this.getOffice?.(), canvas = office?.core?.canvas;
+    if (!canvas) return false;
+    const rect = canvas.getBoundingClientRect(), ring = { x: this.x - rect.left, y: this.y - rect.top }, size = { width: rect.width, height: rect.height };
+    return office.seek ? office.seek(address, ring, size) : seekHead(office, address, ring, size, this.THREE);
   }
   _mouse(e) { if (Number.isFinite(e?.clientX) && Number.isFinite(e?.clientY)) this.pointer = { x: e.clientX, y: e.clientY }; }
   _hover(key) {
@@ -410,7 +353,7 @@ export class QuickRadial {
       if (sl) this.arc.setAttribute("d", arcPath(sl.a, sl.span, R_OUT + 5));
     }
     if (this.centerEl) {
-      const c = key === "hub" ? (this.level === 2 ? { title: t("返回") } : { title: t("找人"), sub: this._items().length ? "" : t("没有人") }) : sl ? { title: sl.hint, sub: sl.sub, warn: sl.warn, danger: sl.danger } : this.center;
+      const c = sl ? { title: sl.hint, sub: sl.sub, warn: sl.warn, danger: sl.danger } : this.center;
       this.centerEl.classList.toggle("danger", !!c?.danger);
       this.centerEl.classList.toggle("dim", !!c?.dim);
       this.centerEl.replaceChildren(c?.icon ? actionIcon(c.icon) : mk("span", "radial-center-title", c?.title ?? ""));
@@ -504,7 +447,7 @@ export class QuickRadial {
     if (s.kind === "mod") { const id = s.modId; this.close(); this.actions.openMod?.(id); return; }
     if (s.kind === "manage") { this.close(); this.actions.manageMods?.(); return; }
     if (s.kind === "hire") { const id = this.room; this.close(); this.actions.hire?.(id); return; }
-    if (s.kind === "fire") { this._level(2, "fire"); return; }
+    if (s.kind === "find" || s.kind === "fire") { this._level(2, s.kind); return; }
     if (s.kind === "next") { this.page += 1; this._setConfirm(null); this._hover(null); this.sig = null; this.update(); return; }
     if (s.kind === "close") {
       if (this.confirm !== "close") { this._setConfirm("close"); this.sig = null; this.update(); return; }

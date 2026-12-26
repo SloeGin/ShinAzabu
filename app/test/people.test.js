@@ -5,10 +5,10 @@ import "./zh.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { plan, floorWorld } from "../renderer/layout.js";
-import { planFloor } from "../renderer/scene/floorplan.js";
+import { plan, floorWorld } from "./with-azabu.js";
+import { planFloor } from "../renderer/themes/azabu/floorplan.js";
 import { busyWorld } from "../renderer/fakeworld.js";
-import { walkGrid, findPath, elevatorDoors, waitingSpots, obstacles, isFree, pathLength } from "../renderer/walk.js";
+import { walkGrid, findPath, waitingSpots, isFree, pathLength } from "../renderer/walk.js";
 import SYNCED_ALL from "../renderer/assets/characters/index.js";
 // the walking people; the terminal robot (synced from art/characters/robot/) is added explicitly where a test wants it
 const SYNCED = SYNCED_ALL.filter((e) => e.id !== "paper_robot");
@@ -25,7 +25,7 @@ const inRect = (x, z, r) => x > r.x0 + 1e-6 && x < r.x1 - 1e-6 && z > r.z0 + 1e-
 
 /** Every point along the path (2 cm steps) is outside every obstacle rect, and inside the floor. */
 function assertClear(p, path, label) {
-  const rects = obstacles(p), hx = p.floor.w / 2, hz = p.floor.d / 2;
+  const rects = p.obstacles, hx = p.floor.w / 2, hz = p.floor.d / 2;
   for (let i = 1; i < path.length; i++) {
     const [ax, az] = path[i - 1], [bx, bz] = path[i], n = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.02);
     for (let k = 0; k <= n; k++) {
@@ -43,7 +43,7 @@ test("paths: from the elevator to every seat (and back) round desks and amenitie
     ["14 zones", plan(rooms(14), people([4, 4, 3, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1]))],
     ["one big pod", plan(rooms(1), people([12]))],
   ]) {
-    const g = walkGrid(p), doors = elevatorDoors(p);
+    const g = walkGrid(p), doors = p.doors;
     assert.equal(doors.length, 2);
     for (const d of doors) { assert.ok(isFree(g, d.outside[0], d.outside[1]), `${label}: door ${d.i} landing blocked`); assert.ok(!isFree(g, d.inside[0], d.inside[1]), "door inside is in the core"); }
     assert.ok(Math.hypot(doors[0].outside[0] - p.entrance[0], doors[0].outside[1] - p.entrance[1]) < 1.2, "doors open onto the entrance");
@@ -62,7 +62,7 @@ test("paths: from the elevator to every seat (and back) round desks and amenitie
   // overflow waiting spots: free, off the desks, distinct
   const p = plan(rooms(8), people(BUSY)), g = walkGrid(p), spots = waitingSpots(p, 6, g);
   assert.equal(spots.length, 6);
-  for (const s of spots) { assert.ok(isFree(g, ...s.pos)); assert.ok(findPath(g, elevatorDoors(p)[0].outside, s.pos)); }
+  for (const s of spots) { assert.ok(isFree(g, ...s.pos)); assert.ok(findPath(g, p.doors[0].outside, s.pos)); }
   assert.equal(new Set(spots.map((s) => s.pos.join())).size, 6);
 });
 
@@ -92,7 +92,7 @@ async function setup() {
   const camera = new T.PerspectiveCamera(30, 1.5, 0.5, 260);
   camera.position.set(27, 23, 31); camera.lookAt(0, 1.2, 0); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
   const doorLog = [];
-  const floor = { setElevatorOpen: (i, open) => doorLog.push([i, open]) };
+  const floor = { setDoorOpen: (i, open) => doorLog.push([i, open]) };
   return { T, P, made, loader, camera, doorLog, floor };
 }
 const run = (pp, secs, dt = 1 / 30) => { for (let t = 0; t < secs; t += dt) pp.update(dt); };
@@ -121,7 +121,7 @@ test("people layer: placed at once on first show, walk in through the elevator, 
   assert.ok(pp.layers.every((L) => L.geometry.instanceCount > 0), "both bodies in use");
   assert.equal(doorLog.length, 0, "no door opens for people already there");
   // seated people use the seat anchor (y = SEAT_Y) with sit poses; blocked ones stand and wave
-  const { SEAT_Y } = await import("../renderer/scene/zones.js");
+  const { SEAT_Y } = await import("../renderer/themes/azabu/zones.js");
   const byState = (s) => [...pp.records.values()].find((r) => r.state === s);
   assert.equal(byState("working").pose, "sit_type"); assert.equal(pp.where(byState("working").address).y, SEAT_Y);
   assert.equal(byState("idle").pose, "sit_idle");
@@ -283,7 +283,7 @@ test("people layer: dispose / rebuild and churn leak nothing (geometry, material
 
 test("people layer: idle agents wander to free spots and back; work and summon call them to their desk; a computer click picks its person", async () => {
   const { T, P, loader, camera, floor } = await setup();
-  const { SEAT_Y } = await import("../renderer/scene/zones.js");
+  const { SEAT_Y } = await import("../renderer/themes/azabu/zones.js");
   const scene = new T.Scene();
   let extra = null;
   const pp = P.createPeople({ scene }, { camera, getFloor: () => floor, bodies: P.makeBodies(SYNCED, loader), pickExtra: () => extra });
@@ -539,7 +539,7 @@ test("an agent that exits into its shell is swapped for the robot at its desk (a
 test("outline: the four world corners of the sticker as last drawn (seated, standing, terminal robot with its stand)", async () => {
   const { T, P, loader, camera, floor } = await setup();
   const scene = new T.Scene();
-  const { SEAT_Y } = await import("../renderer/scene/zones.js");
+  const { SEAT_Y } = await import("../renderer/themes/azabu/zones.js");
   const { standHeight } = await import("../renderer/scene/stands.js");
   const crowd = [...people([2], ["working", "blocked"]), termMember("ts1", "r0")];
   const p = plan(rooms(1), crowd);
@@ -614,7 +614,7 @@ test("pickThing beats a sticker that is further away; a click emits thing-click 
 
 test("the reception monitor's pick box emits thing-click reception", async () => {
   const { T, P, loader, camera } = await setup();
-  const { buildFloor } = await import("../renderer/scene/floor.js");
+  const { buildFloor } = await import("../renderer/themes/azabu/floor.js");
   const { LightRegistry, Fader } = await import("../renderer/scene/style.js");
   const { nearestThing } = await import("../renderer/scene/modplots.js");
   const rig = clickRig();
@@ -626,15 +626,193 @@ test("the reception monitor's pick box emits thing-click reception", async () =>
     assert.equal(box.material.visible, false, "never drawn");
     const c = box.getWorldPosition(new T.Vector3());
     const ray = new T.Raycaster(); ray.setFromCamera(new T.Vector2(...(() => { const v = c.clone().project(camera); return [v.x, v.y]; })()), camera);
-    const hit = fl.pickReception(ray);
+    const hit = fl.pickModEntry(ray);
     assert.ok(hit && hit.distance > 0 && Math.abs(hit.distance - camera.position.distanceTo(c)) < 1, JSON.stringify(hit));
     ray.set(new T.Vector3(0, 10, -8), new T.Vector3(0, -1, 0));
-    assert.equal(fl.pickReception(ray), null, "elsewhere: no hit");
-    const pickThing = (r) => { const h = fl.pickReception(r); return nearestThing(h ? { thing: "reception", distance: h.distance } : null); };
+    assert.equal(fl.pickModEntry(ray), null, "elsewhere: no hit");
+    const pickThing = (r) => { const h = fl.pickModEntry(r); return nearestThing(h ? { thing: "reception", distance: h.distance } : null); };
     const pp = P.createPeople({ scene }, { camera, canvas: rig.canvas, getFloor: () => fl, bodies: P.makeBodies(SYNCED, loader), wander: false, pickThing });
     const v = c.clone().project(camera);
     rig.click(v.x, v.y);
     assert.deepEqual(rig.events.filter((e) => e.type === "thing-click").map((e) => e.detail.thing), ["reception"]);
     pp.dispose(); fl.dispose();
   } finally { rig.restore(); }
+});
+
+// ---------------------------------------------------------------- the secretary at reception
+const IDS = (list) => list.map((e) => e.id);
+const SECRETARY_ENTRY = { ...SYNCED[0], id: "secretary", json: { ...SYNCED[0].json, id: "secretary", name: "Secretary" } };
+/** The default view of a floor of this plan (camera.js scales its offset with the floor). */
+const aim = (camera, p) => {
+  const s = Math.max(p.floor.w, p.floor.d) / 20, { x, z } = p.center;
+  camera.position.set(x + 27 * s, 1.2 + 21.8 * s, z + 31 * s); camera.lookAt(x, 1.2, z); camera.updateMatrixWorld();
+};
+async function deskRig({ entries = SYNCED, ...opts } = {}) {
+  const s = await setup(), { SECRETARY } = await import("../renderer/secretary.js"), { secretarySpot } = await import("../renderer/themes/azabu/reception.js");
+  const { SEAT_Y } = await import("../renderer/themes/azabu/zones.js");
+  const scene = new s.T.Scene();
+  const pp = s.P.createPeople({ scene }, { camera: s.camera, getFloor: () => s.floor, bodies: s.P.makeBodies(entries, s.loader), wander: false, ...opts });
+  const at = () => { const w = pp.where(SECRETARY); return w && [w.x, w.z]; };
+  const drawn = () => pp.layers.reduce((n, L) => n + L.geometry.instanceCount, 0);
+  return { ...s, SECRETARY, secretarySpot, SEAT_Y, scene, pp, at, drawn };
+}
+
+test("the secretary sits at the shown floor's reception at once, on every floor, and is gone at once", async () => {
+  const { pp, at, drawn, doorLog, SECRETARY, secretarySpot, SEAT_Y } = await deskRig();
+  pp.setSecretary({ state: "idle", attention: false });
+  assert.equal(pp.where(SECRETARY), null, "no floor yet: nowhere");
+  pp.update(1 / 60);
+  const ps = people(BUSY), small = plan(rooms(8), ps), big = plan(rooms(14), people([4, 4, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]));
+  assert.notEqual(small.floor.w, big.floor.w, "fixture: two sizes");
+  pp.sync(small, ps);
+  const check = (p, label) => {
+    const w = pp.where(SECRETARY);
+    assert.deepEqual(at(), secretarySpot(p).pos, label); assert.equal(w.mode, "here", label); assert.equal(w.y, SEAT_Y, label);
+  };
+  check(small, "first floor");
+  const rec = pp.records.size;
+  pp.update(1 / 60); check(small, "drawn"); assert.equal(drawn(), 16);
+  pp.sync(big, [], { reset: true }); check(big, "another floor");
+  pp.update(1 / 60); check(big, "drawn there"); assert.equal(drawn(), 1, "one figure only");
+  pp.sync(small, ps, { reset: true }); check(small, "back");
+  const moved = plan(rooms(8), ps, null, { center: { x: 5, z: -3 } }); pp.sync(moved, ps); check(moved, "the floor's centre moved");
+  assert.equal(pp.records.size, rec);
+  pp.setSecretary(null);
+  assert.equal(pp.where(SECRETARY), null);
+  pp.update(1 / 60); assert.equal(drawn(), 15);
+  assert.equal(doorLog.length, 0, "never an elevator");
+  pp.dispose();
+});
+
+test("the secretary's poses: sits, types, waves with ! for a question and without for news; never walks off", async () => {
+  const { pp, at, SECRETARY, secretarySpot, SEAT_Y } = await deskRig({ wander: true });
+  const p = plan(rooms(1), []), spot = secretarySpot(p);
+  pp.sync(p, []);
+  const show = (state, attention = false) => { pp.setSecretary({ state, attention }); run(pp, 0.5); return pp.where(SECRETARY); };
+  const bubbles = () => pp.bubble.geometry.instanceCount;
+  for (const [state, pose] of [["idle", "sit_idle"], [null, "sit_idle"], ["done", "sit_idle"], ["working", "sit_type"]]) {
+    const w = show(state);
+    assert.equal(w.pose, pose, String(state)); assert.equal(w.y, SEAT_Y); assert.deepEqual(at(), spot.pos); assert.equal(bubbles(), 0);
+  }
+  for (const [state, attention, n] of [["blocked", false, 1], ["blocked", true, 1], ["idle", true, 0], ["working", true, 0]]) {
+    const w = show(state, attention);
+    assert.equal(w.pose, "wave", `${state} ${attention}`); assert.ok(w.y < 0.1, "on their feet"); assert.deepEqual(at(), spot.stand); assert.equal(bubbles(), n, `${state} ${attention}`);
+  }
+  show("idle"); run(pp, 600);
+  assert.equal(pp.where(SECRETARY).pose, "sit_idle"); assert.deepEqual(at(), spot.pos, "ten minutes later");
+  pp.dispose();
+});
+
+test("the secretary is in no count and no list; selection, outline and head are asked for by address", async () => {
+  const { pp, SECRETARY } = await deskRig();
+  const ps = people([2]), p = plan(rooms(1), ps);
+  pp.sync(p, ps);
+  assert.equal(pp.select(SECRETARY), null, "not there"); assert.equal(pp.secretaryHead(), null);
+  pp.setSecretary({ state: "idle", attention: false }); pp.update(1 / 60);
+  assert.equal(pp.count, 2); assert.ok(!pp.records.has(SECRETARY));
+  assert.deepEqual(pp.heads().map((h) => h.address).sort(), ["t0", "t1"]);
+  assert.equal(pp.inZone("r0"), 2); assert.equal(pp.inZone(undefined), 0); assert.equal(pp.inZone(null), 0);
+  assert.equal(pp.summon(SECRETARY), false);
+  assert.equal(pp.outline(SECRETARY).length, 4);
+  const h = pp.secretaryHead(), w = pp.where(SECRETARY);
+  assert.deepEqual([h.address, h.x, h.z], [SECRETARY, w.x, w.z]); assert.ok(h.y > w.y + 0.5);
+  const ring = () => { const a = pp.shadow.attrs.iShadow.array; return Array.from({ length: pp.shadow.geometry.instanceCount }, (_, i) => a[i * 4 + 3]); };
+  assert.equal(pp.select(SECRETARY), SECRETARY); pp.update(1 / 60);
+  assert.deepEqual(ring().sort(), [0, 0, 1], "the ring under their feet");
+  pp.sync(p, ps, { reset: true });
+  assert.equal(pp.selected, SECRETARY, "a floor switch keeps them selected");
+  pp.setSecretary(null);
+  assert.equal(pp.selected, null);
+  pp.dispose();
+});
+
+test("agents keep their looks when the secretary's own body is packed; the secretary's is always the same", async () => {
+  const { P, loader } = await setup();
+  const { SECRETARY } = await import("../renderer/secretary.js");
+  const samples = Array.from({ length: 200 }, (_, i) => (i % 3 ? `t${i}` : `vps/w${i}:p${i % 7}`));
+  const looks = async (entries) => {
+    const { pp } = await deskRig({ entries });
+    const ps = samples.map((address) => ({ address, room: "r0", state: "idle" })), p = { ...plan(rooms(1), people([1])), seats: Object.fromEntries(samples.map((a) => [a, { zone: "r0", pos: [0, 0], facing: 0 }])) };
+    pp.sync(p, ps);
+    const out = samples.map((a) => { const r = pp.records.get(a), bi = P.bodyIndexFor({ address: a }, pp.bodies); assert.equal(r.bi, bi); return [pp.bodies[bi].id, r.hair, r.cloth, r.bottom]; });
+    pp.dispose();
+    return out;
+  };
+  const without = await looks(SYNCED);
+  assert.deepEqual(await looks([...SYNCED.slice(0, 2), SECRETARY_ENTRY, ...SYNCED.slice(2)]), without);
+  assert.ok(new Set(without.map((x) => x[0])).size === SYNCED.length, "every ordinary body in use");
+  // theirs: the stand-in until it is packed, whatever else is there
+  const body = (entries) => { const b = P.makeBodies(entries, loader); return b[P.bodyIndexFor({ address: SECRETARY, kind: "secretary" }, b)].id; };
+  assert.equal(P.SECRETARY_BODY, "secretary");
+  assert.equal(body(SYNCED), "suit_ponytail"); assert.equal(body([...SYNCED].reverse()), "suit_ponytail");
+  assert.equal(body([...SYNCED, SECRETARY_ENTRY]), "secretary");
+  assert.ok(IDS(SYNCED).includes(body(SYNCED.filter((e) => e.id !== "suit_ponytail"))), "no stand-in either: an ordinary body");
+  // fixed colours on the stand-in, the art's own once it is there
+  const colours = async (entries) => {
+    const { pp } = await deskRig({ entries });
+    pp.sync(plan(rooms(1), []), []); pp.setSecretary({ state: "idle", attention: false }); pp.update(1 / 60);
+    const L = pp.layers.find((x) => x.geometry.instanceCount === 1), out = [L.body.id, ...["iHair", "iCloth", "iBottom"].map((k) => [...L.attrs[k].array.slice(0, 3)])];
+    pp.dispose();
+    return out;
+  };
+  const [id, hair, cloth] = await colours(SYNCED);
+  assert.equal(id, "suit_ponytail"); assert.notDeepEqual(hair, [1, 1, 1]); assert.notDeepEqual(cloth, [1, 1, 1]);
+  assert.deepEqual(await colours([...SYNCED, SECRETARY_ENTRY]), ["secretary", [1, 1, 1], [1, 1, 1], [1, 1, 1]]);
+});
+
+test("a world change that changes nothing for the secretary makes nothing new", async () => {
+  const { pp } = await deskRig();
+  const ps = people([1]), p = plan(rooms(1), ps);
+  pp.sync(p, ps); pp.setSecretary({ state: "idle", attention: true }); run(pp, 0.4);
+  const kids = [...pp.group.children], geos = kids.map((m) => m.geometry), before = pp.where("secretary");
+  for (let i = 0; i < 50; i++) { pp.setSecretary({ state: "idle", attention: true }); pp.sync(p, ps); }
+  const after = pp.where("secretary");
+  assert.deepEqual([after.pose, after.x, after.z], [before.pose, before.x, before.z]); assert.equal(after.target, before.target, "the same spot object");
+  pp.update(1 / 60);
+  assert.deepEqual(pp.group.children, kids); assert.deepEqual(kids.map((m) => m.geometry), geos);
+  pp.dispose();
+});
+
+for (const [w, d] of [[18, 16], [20, 20], [32, 24]]) {
+  test(`reception ${w}×${d}: a click on the secretary is theirs, one on the monitor is the monitor's, seated and standing`, async () => {
+    const { buildFloor } = await import("../renderer/themes/azabu/floor.js");
+    const { LightRegistry, Fader } = await import("../renderer/scene/style.js");
+    const { nearestThing } = await import("../renderer/scene/modplots.js");
+    const rig = clickRig();
+    try {
+      let fl = null;
+      const { T, scene, pp, camera, SECRETARY } = await deskRig({ canvas: rig.canvas, pickThing: (r) => { const h = fl.pickModEntry(r); return nearestThing(h ? { thing: "reception", distance: h.distance } : null); } });
+      fl = buildFloor({ scene, lights: new LightRegistry(), fader: new Fader(), weather: { name: "day", roofs: [] }, now: () => new Date(2026, 11, 4, 12) }, { w, d });
+      const p = { ...plan(rooms(1), []), floor: { w, d }, center: { x: 0, z: 0 } };
+      aim(camera, p); pp.sync(p, []);
+      const px = (v) => { const q = v.clone().project(camera); return [q.x, q.y]; };
+      const box = fl.group.getObjectByName("reception-pick"), mid = box.getWorldPosition(new T.Vector3());
+      const corners = [-1, 1].flatMap((x) => [-1, 1].flatMap((y) => [-1, 1].map((z) => box.localToWorld(new T.Vector3(x * 0.28, y * 0.17 + 0.1, z * 0.1)))));
+      for (const spec of [{ state: "idle", attention: false }, { state: "working", attention: false }, { state: "blocked", attention: false }, { state: "idle", attention: true }]) {
+        const label = JSON.stringify(spec);
+        pp.setSecretary(spec); run(pp, 0.5);
+        for (const v of [mid, ...corners]) { rig.events.length = 0; rig.click(...px(v)); assert.deepEqual(rig.events.map((e) => [e.type, e.detail.thing]), [["thing-click", "reception"]], `${label}: the monitor`); }
+        // head to lap, down the middle of the sticker
+        const h = pp.secretaryHead(), at = pp.where(SECRETARY);
+        for (const f of [0.35, 0.6, 0.85]) {
+          rig.events.length = 0; rig.click(...px(new T.Vector3(at.x, at.y + (h.y - at.y) * f, at.z)));
+          assert.deepEqual(rig.events.map((e) => [e.type, e.detail.address]), [["person-click", SECRETARY]], `${label}: the figure at ${f}`);
+        }
+      }
+      pp.dispose(); fl.dispose();
+    } finally { rig.restore(); }
+  });
+}
+
+test("a theme may have more than two doors: each one people use opens and closes", async () => {
+  const { T, P, loader, camera, doorLog, floor } = await setup();
+  const { plan: planOf } = await import("../renderer/layout.js"), { corridorTheme } = await import("./corridor-theme.js");
+  const theme = { ...corridorTheme, arrange: (...a) => { const r = corridorTheme.arrange(...a), d = r.doors[0]; return { ...r, doors: [0, 1, 2].map((i) => ({ i, inside: [d.inside[0], d.inside[1] + i - 1], outside: [d.outside[0], d.outside[1] + i - 1] })) }; } };
+  const pp = P.createPeople({ scene: new T.Scene(), weather: { name: "cabin" } }, { camera, getFloor: () => floor, bodies: P.makeBodies(SYNCED, loader), wander: false });
+  const rs = rooms(6), minFloor = { w: 60, d: 14 }, first = people([1, 0, 0, 0, 0, 0]), p = planOf(rs, first, null, { theme, minFloor });
+  pp.sync(p, first); pp.update(1 / 30);
+  const more = people([5, 4, 4, 4, 4, 4]); pp.sync(planOf(rs, more, p, { theme, minFloor }), more);
+  run(pp, 40);
+  for (const i of [0, 1, 2]) { const log = doorLog.filter((d) => d[0] === i).map((d) => d[1]); assert.equal(log[0], true, `door ${i} opens`); assert.equal(log.at(-1), false, `door ${i} closes`); }
+  pp.dispose?.();
 });

@@ -1,0 +1,7 @@
+{
+  "id": "corridor",
+  "name": { "zh": "走廊", "en": "Corridor" },
+  "version": "1.0.0",
+  "author": "Shin Azabu",
+  "api": 1
+}

@@ -1,20 +1,20 @@
+// @ts-check
 // An agent that exits (ctrl-c, /exit) leaves its interactive shell running: the Herdr app's tab turns into that shell.
-// Without a status the world holds it back (roomsFrom wasAgent), so it would drop out of the office. Instead it becomes an office terminal, like a Hire → Shell one: labelled shinazabu.embedded=1 in core
-// (so it survives restarts), it gets a robot desk, opens in the terminal drawer and can be closed from Manage.
+// Without a status the world holds it back (roomsFrom wasAgent), so it would drop out of the office. Instead it becomes an office terminal, like a Hire → Shell one: marked embedded in the
+// core (so it survives restarts), it gets a robot desk, opens in the terminal drawer and can be closed from Manage.
 //
 // herdr-core also clears a status for a moment whenever the root shell is in the foreground (e.g. as a turn ends), so
-// a shell that was an agent is only a candidate: after CONFIRM_MS a fresh terminal.list must still show it live, with
-// no status and no office label, before it is labelled.
-
-import { isEmbedded } from "../model/rooms.js";
+// a shell that was an agent is only a candidate: after CONFIRM_MS a fresh list must still show it live, with
+// no status and no office mark, before it is marked.
 
 export const CONFIRM_MS = 6000;
 export const AGENT_MEMORY_MS = 10 * 60 * 1000;   // how long an address counts as "was an agent" after it last was one
 
-/** Watches world states; labels shells that were agents, once the core confirms it. Not used in passive mode. */
+/** Watches world states; marks shells that were agents, once the core confirms it. Not used in passive mode. */
 export class Leftovers {
-  constructor({ core, log = () => {}, now = Date.now, timers = globalThis, confirmMs = CONFIRM_MS }) {
-    Object.assign(this, { core, log, now, timers, confirmMs });
+  /** @param {{ terminals: import("../contracts/terminals.d.ts").Terminals, agents: import("../contracts/agents.d.ts").Agents, log?: (...a: any[]) => void, now?: () => number, timers?: any, confirmMs?: number }} deps */
+  constructor({ terminals, agents, log = () => {}, now = Date.now, timers = globalThis, confirmMs = CONFIRM_MS }) {
+    this.terminals = terminals; this.agents = agents; this.log = log; this.now = now; this.timers = timers; this.confirmMs = confirmMs;
     this.wasAgent = new Map();   // address → when it was last an agent
     this.waiting = new Map();    // address → confirm timer
     this.tasks = new Set();
@@ -41,12 +41,10 @@ export class Leftovers {
 
   #confirm(address) {
     const task = (async () => {
-      const r = await this.core.call("terminal.list", {});
-      const t = (r?.terminals ?? []).find((x) => x.address === address);
-      const shell = t && t.state === "live" && !(t.status && typeof t.status === "object") &&
-        t.labels?.["herdr.space"] && !isEmbedded(t.labels);
+      const x = (await this.terminals.list()).find((y) => y.address === address);
+      const shell = x && x.life === "live" && !this.agents.status(x) && x.room && !x.marks.embedded && x.marks.secretary == null;
       if (!shell) return;                                        // an agent again, gone, or already an office terminal
-      await this.core.call("terminal.label", { terminal: address, labels: { "shinazabu.embedded": "1" } });
+      await this.terminals.mark(address, { embedded: true });
       this.wasAgent.delete(address);
     })().catch((e) => this.log(`leftover shell ${address}: ${e?.message ?? e}`))
       .finally(() => this.tasks.delete(task));

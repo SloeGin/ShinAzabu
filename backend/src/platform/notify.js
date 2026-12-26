@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { t } from "../i18n.js";
+import { agentsIn } from "../model/world.js";
 
 const SOUNDS = {
   darwin: { done: "/System/Library/Sounds/Glass.aiff", blocked: "/System/Library/Sounds/Ping.aiff" },
@@ -56,17 +57,19 @@ export function notifier({ platform = process.platform, exec = defaultExec, sett
   }
 
   function observe(state) {
-    const people = state?.people ?? [];
+    const people = agentsIn(state);
     const rooms = state?.rooms ?? [];
     const seen = new Set();
     for (const p of people) {
       seen.add(p.address);
       const prev = last.get(p.address);
-      last.set(p.address, p.state);
-      if (prev === undefined || prev === p.state) continue;
+      const now = p.plan ? "plan" : p.state;
+      last.set(p.address, now);
+      if (prev === undefined || prev === now) continue;
+      if (prev === "plan" && p.state === "done") continue;   // its panel was closed: no turn finished
       if (p.state === "blocked") {
-        notify({ title: t("{name} 需要你", { name: p.name }), body: roomName(rooms, p.room), sound: "blocked", address: p.address });
-      } else if (p.state === "done") {
+        notify({ title: p.plan ? t("{name} 的计划等你批准", { name: p.name }) : t("{name} 需要你", { name: p.name }), body: roomName(rooms, p.room), sound: "blocked", address: p.address });
+      } else if (p.state === "done" && p.kind !== "secretary") {   // its finished turns are no news
         notify({ title: t("{name} 完成了", { name: p.name }), body: roomName(rooms, p.room), sound: "done", address: p.address });
       }
     }

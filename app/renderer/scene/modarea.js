@@ -2,9 +2,8 @@
 // (cel-shaded toon + outline shell), and drive its animation clips from mod-reported states and events.
 //
 // THREE (r128 global) is read lazily, like style.js, so this module imports under node --test.
-import { MOD_BOX } from "./floorplan.js";
+import { MOD_BOX } from "./modbox.js";
 import { toon, outlineMaterial, isSharedMaterial, OUTLINE_T, PALETTE } from "./style.js";
-import { COLORS } from "./props.js";
 
 const R = () => globalThis.THREE;
 export const MAX_BYTES = 5 * 1024 * 1024;
@@ -98,7 +97,7 @@ export function checkArea(root, area, clips, bytes) {
   }
   for (const n of named) if (n && !have.has(n)) return no(`animation clip "${n}" not found in the model`);
   if (area.entry && !root.getObjectByName(area.entry)) return no(`entry node "${area.entry}" not found in the model`);
-  const hx = (MOD_BOX.dx1 - MOD_BOX.dx0) / 2, hz = (MOD_BOX.dz1 - MOD_BOX.dz0) / 2;
+  const hx = MOD_BOX.w / 2, hz = MOD_BOX.d / 2;
   const measure = () => {
     root.updateMatrixWorld(true);
     const box = new T.Box3().setFromObject(root);
@@ -151,33 +150,34 @@ function sampleClips(root, clips, measure) {
 // ---------------------------------------------------------------- restyle
 const hex = (c) => [(c >> 16) & 255, (c >> 8) & 255, c & 255];
 /**
- * The colours a mod model is drawn in, by `pal:` name: the office furniture's (props.js COLORS: wood, charcoal, teal,
- * ...), then the accents and the candy pastels by index (accent0..2, candy0..7). A material that names none of these
- * is snapped to the nearest of them. docs/mods.md lists the keys (a test keeps it in step).
+ * The colours a mod model is made in, by `pal:` name: the Azabu office furniture's (its props.js COLORS), then the accents and the candy pastels by index (accent0..2, candy0..7). A material that names none of these
+ * is snapped to the nearest of them. A theme draws each key in its own colour (Look.modPalette). docs/mods.md lists the keys (a test keeps it in step).
  */
 export const MOD_PALETTE = Object.freeze({
-  ...COLORS,
+  wood: 0xa07850, woodDark: 0x6a5444, woodLight: 0xc4a27c, white: 0xe6e1d7, offWhite: 0xd8d2c6, wall: 0xcfc7b8,
+  metal: 0x9aa0ad, dark: 0x3a4053, charcoal: 0x2e3242, chair: 0x3b3f52,
+  teal: 0x2f7a78, mustard: 0xd29a3a, terracotta: 0xc4673e, sage: 0x8aa37a, navy: 0x3a4f7a, rose: 0xc98a8a,
   ...Object.fromEntries(PALETTE.accents.map((c, i) => [`accent${i}`, c])),
   ...Object.fromEntries(PALETTE.candy.map((c, i) => [`candy${i}`, parseInt(c.slice(1), 16)])),
 });
-const PAL_COLORS = Object.values(MOD_PALETTE);
-export function nearestPalette(c) {
+const PAL = Object.entries(MOD_PALETTE);
+/** The key whose colour is nearest to c. */
+export function nearestKey(c) {
   const [r, g, b] = hex(c);
-  let best = PAL_COLORS[0], bd = Infinity;
-  for (const p of PAL_COLORS) {
+  let best = PAL[0][0], bd = Infinity;
+  for (const [key, p] of PAL) {
     const [pr, pg, pb] = hex(p);
     const d = (r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2;
-    if (d < bd) { bd = d; best = p; }
+    if (d < bd) { bd = d; best = key; }
   }
   return best;
 }
-function styled(m) {
+function styled(m, palette) {
   const T = R();
   const name = m?.name ?? "";
   if (name.startsWith("screen:")) return new T.MeshBasicMaterial({ name, map: m.map ?? null });
   const key = name.startsWith("pal:") ? name.slice(4) : null;
-  if (key && Object.hasOwn(MOD_PALETTE, key)) return toon(MOD_PALETTE[key]);
-  return toon(nearestPalette(m?.color ? m.color.getHex() : 0xffffff));
+  return toon(palette[key && Object.hasOwn(MOD_PALETTE, key) ? key : nearestKey(m?.color ? m.color.getHex() : 0xffffff)]);
 }
 /** Outline thickness from the §7 rule: big objects 0.026, small ones thinner. */
 function outlineT(size) {
@@ -204,15 +204,15 @@ function hullGeometry(geo, t) {
   return g;
 }
 
-/** Every mesh material → toon(palette colour) + one outline shell; textures dropped except `screen:*`. */
-export function restyle(root) {
+/** Every mesh material → toon(the theme's colour for its palette key) + one outline shell; textures dropped except `screen:*`. */
+export function restyle(root, palette = MOD_PALETTE) {
   const T = R();
   const meshes = [];
   root.traverse((o) => { if (o.isMesh && !o.userData.outline) meshes.push(o); });
   for (const mesh of meshes) {
     const old = mesh.material;
     const first = Array.isArray(old) ? old[0] : old;
-    mesh.material = styled(first);
+    mesh.material = styled(first, palette);
     for (const m of Array.isArray(old) ? old : [old]) {
       if (!m) continue;
       for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "aoMap", "alphaMap"]) if (m[k] && m[k] !== mesh.material.map) m[k].dispose?.();
@@ -317,7 +317,7 @@ export class AreaAnimator {
 
 // ---------------------------------------------------------------- load
 /** Fetch, size-check (before parsing), parse, check and restyle. Resolves `{ root, animator, fits }` or `{ error }`. */
-export async function loadArea(url, area) {
+export async function loadArea(url, area, { modPalette = MOD_PALETTE } = {}) {
   try {
     const res = await fetch(url);
     if (!res.ok) return { error: `model request failed (${res.status})` };
@@ -334,7 +334,7 @@ export async function loadArea(url, area) {
     const clips = gltf.animations ?? [];
     const r = checkArea(root, area, clips, buf.byteLength);
     if (!r.ok) return { error: r.reason };
-    restyle(root);
+    restyle(root, modPalette);
     return { root, animator: new AreaAnimator(root, clips, area), fits: r.fits };
   } catch (e) {
     return { error: String(e?.message ?? e) };

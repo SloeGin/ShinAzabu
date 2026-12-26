@@ -132,6 +132,25 @@ body:has(.face:not([hidden])) .status { background: var(--paper-2); }
 .act.reply { position: relative; }
 .act.reply::before { content: ""; position: absolute; inset: 6px 5px 7px; border: 1.5px solid var(--ink-2); border-radius: 4px; }
 .act.reply::after { content: ""; position: absolute; left: 9px; right: 9px; top: 11px; border-top: 1.5px solid var(--ink-2); }
+.act.do-quote::before { content: "”"; font: 700 22px/34px Georgia, serif; color: var(--ink-2); }
+/* a quoted message: in the message that quotes it (a button that goes there), and over a field */
+.quote { position: relative; display: flex; flex-direction: column; width: 100%; margin: 2px 0 4px; padding: 4px 10px; border: 0; border-left: 3px solid var(--teal);
+         border-radius: 4px 8px 8px 4px; background: var(--paper-2); color: var(--ink-2); text-align: left; font: 400 12.5px/1.4 var(--ui-font); }
+button.quote:not(:disabled) { cursor: pointer; }
+button.quote:hover:not(:disabled) { background: var(--paper-3); }
+.quote .who { font-weight: 700; font-size: 11.5px; }
+.quote .what { overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.msg.flash > .col { border-radius: 8px; background: rgba(28, 156, 140, 0.16); box-shadow: 0 0 0 4px rgba(28, 156, 140, 0.16); }
+/* over a field: the quote and the pictures that go with its text */
+.adds { display: flex; flex-wrap: wrap; gap: 8px; }
+.adds:not(:empty) { margin-bottom: 8px; }
+.adds .quote { margin: 0; padding-right: 32px; }
+.adds .quote .what { -webkit-line-clamp: 1; }
+.add-pic { position: relative; }
+.add-pic img { display: block; height: 64px; max-width: 120px; object-fit: cover; border: 1px solid var(--line); border-radius: 8px; background: var(--paper-2); }
+.remove { position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: var(--ink); color: var(--paper);
+          cursor: pointer; font: 600 13px/20px var(--ui-font); text-align: center; }
+.drop { outline: 2px dashed var(--teal); outline-offset: -3px; border-radius: 10px; background: rgba(28, 156, 140, 0.12); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
 .chip-react { display: inline-flex; align-items: center; gap: 4px; height: 23px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px;

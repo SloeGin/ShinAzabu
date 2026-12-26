@@ -1,7 +1,7 @@
 import "./zh.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { World } from "../src/model/world.js";
+import { feedDoc, feedRaw, newWorld, overHerdr } from "./over-herdr.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -16,7 +16,7 @@ const stubCore = (handlers) => {
   return { calls, async call(method, params) { calls.push({ method, params }); const h = handlers[method]; if (!h) throw new Error("no " + method); return typeof h === "function" ? h(params, calls) : h; } };
 };
 const room = (extra = {}) => ({ id: "sp1", machine: null, name: "R", folder: "/w", tabs: [{ id: "tb1", name: "" }], online: true, ...extra });
-const mk = (core, extra = {}) => new Actions({ core, world: new World(), ...extra });
+const mk = (core, extra = {}) => new Actions({ terminals: overHerdr(core), world: newWorld(), ...extra });
 /** doc.get / doc.set for a herdr-app document holding space sp1 (tab tb1) */
 const hireDoc = (extra = {}) => ({ "doc.get": { value: { spaces: [{ id: "sp1", name: "R", folder: "/w", tabs: [{ id: "tb1", name: "", root: { type: "row", id: "tb1", children: [] } }] }] }, version: 3 }, "doc.set": { version: 4 }, ...extra });
 const spaceDoc = { spaces: [{ id: "spX", name: "", folder: "/x", future: 1, tabs: [] }], extra: { keep: "me" } };
@@ -154,8 +154,8 @@ test("agentArgv: on PATH it execs the agent; off PATH it goes through the login 
 
 const b64 = (s) => Buffer.from(s).toString("base64");
 test("listDirs quotes the prefix and returns recents + git repos", async () => {
-  const w = new World();
-  w.applySnapshot([
+  const w = newWorld();
+  feedRaw(w, [
     { address: "t1", state: "live", cwd: "/a/b", labels: {}, foreground: { cwd: "/a/b" } },
     { address: "m/t2", state: "live", cwd: "/r/x", labels: {}, foreground: { cwd: "/r/x" } },
   ]);
@@ -166,7 +166,7 @@ test("listDirs quotes the prefix and returns recents + git repos", async () => {
       return { code: 0, stdout: b64("/tmp/a/\n/tmp/ab/\n") };
     },
   });
-  const a = new Actions({ core, world: w });
+  const a = new Actions({ terminals: overHerdr(core, { world: w }), world: w });
   const r = await a.listDirs({ machine: null, prefix: "/tmp/it's " });
   assert.deepEqual(r.dirs, ["/tmp/a/", "/tmp/ab/"]);
   assert.deepEqual(r.recentFolders, ["/a/b", "/h/workspace/a", "/h/workspace/b"]);
@@ -178,9 +178,20 @@ test("listDirs quotes the prefix and returns recents + git repos", async () => {
   assert.ok(rm.recentFolders.includes("/r/x") && !rm.recentFolders.includes("/a/b"));
 });
 
+test("listDirs leaves the secretary's folder, and what it started, out of the recent folders", async () => {
+  const w = newWorld();
+  feedRaw(w, [
+    { address: "t1", state: "live", cwd: "/w", labels: {} },
+    { address: "s1", state: "live", cwd: "/config/secretary/home", labels: { "shinazabu.secretary": "k1" } },
+    { address: "c1", state: "live", cwd: "/config/secretary/home/standup", labels: {}, parent: "s1" },
+  ]);
+  const core = stubCore({ "machine.exec": { code: 0, stdout: "" } });
+  assert.deepEqual((await new Actions({ terminals: overHerdr(core, { world: w }), world: w }).listDirs({ prefix: "/" })).recentFolders, ["/w"]);
+});
+
 test("listDirs: failing exec yields empty lists", async () => {
   const core = stubCore({ "machine.exec": () => { throw new Error("offline"); } });
-  const r = await new Actions({ core, world: new World() }).listDirs({ machine: "m", prefix: "/" });
+  const r = await new Actions({ terminals: overHerdr(core), world: newWorld() }).listDirs({ machine: "m", prefix: "/" });
   assert.deepEqual(r, { dirs: [], recentFolders: [] });
 });
 
@@ -200,13 +211,13 @@ test("hire a shell labels it as an office terminal; agents are not labelled", as
 
 test("dismiss kills a known agent or office terminal and refuses anything else", async () => {
   const core = stubCore({ "terminal.kill": {} });
-  const world = new World();
+  const world = newWorld();
   world.get = () => ({
     rooms: [{ id: "sp1" }, { id: "vps/sp1" }],
     people: [{ address: "t1", room: "sp1" }],
     shells: [{ address: "vps/t9", room: "vps/sp1", embedded: true }, { address: "t3", room: "sp1", embedded: false }],
   });
-  const a = new Actions({ core, world });
+  const a = new Actions({ terminals: overHerdr(core, { world }), world });
   await a.dismiss("t1");
   await a.dismiss("vps/t9");
   assert.deepEqual(core.calls.map((c) => c.params), [{ terminal: "t1" }, { terminal: "vps/t9" }]);
@@ -220,14 +231,14 @@ test("dismissCheck: a working / blocked agent is busy; a shell is busy while ano
     if (p.terminal === "vps/s2") return { pid: 20, foreground: { pid: 21, name: "node", argv: ["node", "server.js"] } };
     throw new Error("gone");
   } });
-  const world = new World();
+  const world = newWorld();
   world.get = () => ({
     rooms: [{ id: "sp1" }, { id: "vps/sp1" }],
     people: ["working", "blocked", "idle", "done"].map((state, i) => ({ address: `t${i}`, room: "sp1", state })),
     shells: [{ address: "s1", room: "sp1", embedded: true }, { address: "vps/s2", room: "vps/sp1", embedded: true },
       { address: "s3", room: "sp1", embedded: true }, { address: "t9", room: "sp1", embedded: false }],
   });
-  const a = new Actions({ core, world });
+  const a = new Actions({ terminals: overHerdr(core, { world }), world });
   assert.deepEqual(await a.dismissCheck("t0"), { busy: true, what: null });
   assert.deepEqual(await a.dismissCheck("t1"), { busy: true, what: null });
   assert.deepEqual(await a.dismissCheck("t2"), { busy: false, what: null });
@@ -306,7 +317,7 @@ test("newRoom / hire with resume: the agent's resume argv; shell ignores it; a b
   assert.deepEqual(core.calls[0].params.argv.slice(-2), ["resume", "x1"]);
   const localArgv = core.calls[0].params.argv;
   core.calls.length = 0;
-  await a.hire({ room: room({ machine: "remote" }), app: "codex", resume: "x1" });
+  await a.hire({ room: room({ id: "remote/sp1", machine: "remote" }), app: "codex", resume: "x1" });
   assert.equal(core.calls[0].method, "terminal.run");
   assert.equal(core.calls[0].params.on, "remote");
   assert.deepEqual(core.calls[0].params.argv, localArgv);
@@ -335,11 +346,11 @@ test("listSessions runs the app's script on the machine (on for remote) with the
 
 test("hireRoom resolves the room from the world by id, never from args; unknown / offline rooms are rejected", async () => {
   const core = stubCore({ "terminal.run": { address: "t9" }, ...hireDoc() });
-  const world = new World();
-  world.setDoc(null, { spaces: [{ id: "sp1", name: "R", folder: "/w", tabs: [{ id: "tb1", name: "" }] }] }, 1);
-  world.setDoc("vps", { spaces: [{ id: "sp2", name: "V", folder: "/v", tabs: [{ id: "tb2", name: "" }] }] }, 1);
+  const world = newWorld();
+  feedDoc(world, null, { spaces: [{ id: "sp1", name: "R", folder: "/w", tabs: [{ id: "tb1", name: "" }] }] }, 1);
+  feedDoc(world, "vps", { spaces: [{ id: "sp2", name: "V", folder: "/v", tabs: [{ id: "tb2", name: "" }] }] }, 1);
   world.setMachines([{ name: "vps", state: "disconnected" }]);
-  const a = new Actions({ core, world });
+  const a = new Actions({ terminals: overHerdr(core, { world }), world });
   await a.hireRoom({ roomId: "sp1", app: "claude", room: { id: "sp1", folder: "/evil", machine: "x", tabs: [{ id: "tbX" }] } });
   const p = core.calls[0].params;
   assert.equal(p.cwd, "/w");
@@ -361,17 +372,17 @@ test("closeRoom: ends the space's live terminals first, then removes only that s
     "doc.get": () => ({ value: doc, version: 7 + sets }),
     "doc.set": (p) => { sets++; if (sets === 1) throw conflict(); last = p; return { version: 9 }; },
   });
-  const world = new World();
+  const world = newWorld();
   world.setMachines([{ name: "vps", state: "connected" }]);
-  world.setDoc("vps", doc, 7);
-  world.applySnapshot([
+  feedDoc(world, "vps", doc, 7);
+  feedRaw(world, [
     { address: "vps/t1", state: "live", labels: { "herdr.space": "sp1", "herdr.tab": "tb" }, status: { state: "idle", app: "claude-code" } },
     { address: "vps/t2", state: "live", labels: { "herdr.space": "sp1" } },
     { address: "vps/t3", state: "live", labels: { "herdr.space": "sp2" } },
     { address: "t4", state: "live", labels: { "herdr.space": "sp1" } },          // same id on another machine: untouched
     { address: "vps/t5", state: "finished", labels: { "herdr.space": "sp1" } },
   ]);
-  const a = new Actions({ core, world });
+  const a = new Actions({ terminals: overHerdr(core, { world }), world });
   assert.deepEqual(await a.closeRoom({ roomId: "vps/sp1" }), { closed: 2 });
   const order = core.calls.map((c) => c.method);
   assert.deepEqual(core.calls.filter((c) => c.method === "terminal.kill").map((c) => c.params.terminal), ["vps/t1", "vps/t2"]);
@@ -383,10 +394,10 @@ test("closeRoom: ends the space's live terminals first, then removes only that s
 });
 
 test("rename: sets herdr.display, renames the agent's own tab in its machine's doc (retrying a conflict), \"\" clears", async () => {
-  const world = new World();
-  world.terminals = new Map([
-    ["vps/t7", { address: "vps/t7", state: "live", labels: { "herdr.space": "sp1", "herdr.tab": "tb1" } }],
-    ["vps/t8", { address: "vps/t8", state: "live", labels: { "herdr.space": "sp1", "herdr.tab": "tb1" } }],
+  const world = newWorld();
+  feedRaw(world, [
+    { address: "vps/t7", state: "live", labels: { "herdr.space": "sp1", "herdr.tab": "tb1" } },
+    { address: "vps/t8", state: "live", labels: { "herdr.space": "sp1", "herdr.tab": "tb1" } },
   ]);
   const doc = { spaces: [{ id: "sp1", name: "S", tabs: [{ id: "tb1", name: "", root: { type: "row", children: [{ type: "block", content: { terminal: "t7" } }] } }], keep: 1 }], other: 2 };
   let version = 3, conflicts = 1, written = null;
@@ -395,7 +406,7 @@ test("rename: sets herdr.display, renames the agent's own tab in its machine's d
     "doc.get": () => ({ value: structuredClone(written ?? doc), version }),
     "doc.set": (p) => { if (conflicts-- > 0) { version++; throw Object.assign(new Error("conflict"), { kind: "conflict" }); } written = p.value; return {}; },
   });
-  const a = new Actions({ core, world });
+  const a = new Actions({ terminals: overHerdr(core, { world }), world });
   assert.deepEqual(await a.rename({ address: "vps/t7", name: "  Ann   Lee " }), { name: "Ann Lee", tab: true });
   assert.deepEqual(core.calls[0], { method: "terminal.label", params: { terminal: "vps/t7", labels: { "herdr.display": "Ann Lee" } } });
   const sets = core.calls.filter((c) => c.method === "doc.set");
@@ -441,7 +452,7 @@ if (args[0] === "app-server") {
   await mk(core).hire({ room: room(), app: "codex", resume: "abc-1" });
   const [cmd, ...args] = core.calls[0].params.argv;
   const run = (extra) => execFileSync(cmd, args, {
-    env: { HOME: home, PATH: home + ":/usr/bin:/bin", ...extra }, timeout: 10000, encoding: "utf8",
+    env: { HOME: home, PATH: home + ":/usr/bin:/bin", ...extra }, timeout: 40000, encoding: "utf8",   // a server that stalls takes the launcher most of 10 s by itself
     stdio: ["ignore", "pipe", "pipe"],
   }).split("\n");
   const [line, result] = run({});
@@ -467,7 +478,17 @@ test("Codex opt-out keeps standalone resume on SSH", async (t) => {
   process.env.SHINAZABU_CODEX_SERVER = "0";
   t.after(() => { delete process.env.SHINAZABU_CODEX_SERVER; });
   const core = stubCore({ "terminal.run": { address: "t1" }, ...hireDoc() });
-  await mk(core).hire({ room: room({ machine: "remote" }), app: "codex", resume: "abc-1" });
+  await mk(core).hire({ room: room({ id: "remote/sp1", machine: "remote" }), app: "codex", resume: "abc-1" });
   assert.deepEqual(core.calls[0].params.argv,
     agentArgv(["codex", "--no-daemon", "-c", "check_for_update_on_startup=false", "resume", "abc-1"]));
+});
+
+test("theme_review: a Claude that can only read, in a space of its own, and only in a folder the office prepared", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shinazabu-checks-")), checks = path.join(dir, "theme-checks"), folder = path.join(checks, "bamboo-0123abcd"); fs.mkdirSync(folder, { recursive: true }); fs.writeFileSync(path.join(folder, "REVIEW.md"), "x");
+  fs.mkdirSync(path.join(dir, "elsewhere-0123abcd")); fs.writeFileSync(path.join(dir, "elsewhere-0123abcd", "REVIEW.md"), "x"); fs.symlinkSync(path.join(dir, "elsewhere-0123abcd"), path.join(checks, "linked-0123abcd"));
+  const made = [], a = new Actions({ terminals: { createRoom: async (r) => { made.push(r); return { room: "sp9", address: "t9" }; } }, world: newWorld(), checksDir: checks });
+  assert.deepEqual(await a.reviewTheme({ folder }), { room: "sp9", address: "t9" }); assert.equal(made[0].folder, folder); assert.equal(made[0].machine, null); assert.match(made[0].name, /bamboo/);
+  assert.deepEqual(made[0].argv, agentArgv(["claude", "Read REVIEW.md in this folder and follow it.", "--restricted", "--strict-mcp-config", "--tools", "Read,Glob,Grep"])); assert.deepEqual(made[0].marks, {});
+  for (const bad of [checks, path.join(checks, ".."), path.join(dir, "elsewhere-0123abcd"), path.join(folder, "x-0123abcd"), `${checks}/../elsewhere-0123abcd`, path.join(checks, "linked-0123abcd"), path.join(checks, "none-0123abcd"), "", null, 5]) await assert.rejects(async () => a.reviewTheme({ folder: bad }), undefined, String(bad));
+  assert.equal(made.length, 1); fs.rmSync(dir, { recursive: true });
 });

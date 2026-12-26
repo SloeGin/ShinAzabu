@@ -217,3 +217,9 @@ test("allowFrameNav: a panel frame may only move within its own mod; a fresh fra
   no(null, "shinazabu-mod://fax/panel/index.html");
   no("", null);
 });
+
+test("a theme's frame: into its page from a blank frame only, and never anywhere from there", () => {
+  const at = `shinazabu-scene://${"a".repeat(64)}/scene.html`; assert.equal(allowFrameNav("", at), true); assert.equal(allowFrameNav("about:blank", at), true);
+  for (const to of [at, at.replace("aaaa", "bbbb"), "about:blank", "https://example.com/?data", "shinazabu-mod://x/panel/index.html", "file:///etc/passwd", "data:text/html,x"]) assert.equal(allowFrameNav(at, to), false, to);
+  for (const to of [`${at}?x`, at.replace("scene.html", "scene.js"), "shinazabu-scene://x/scene.html"]) assert.equal(allowFrameNav("", to), false, to); assert.equal(allowFrameNav("shinazabu-mod://m/panel/index.html", at), false);
+});

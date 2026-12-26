@@ -4,14 +4,15 @@
 // format.js toHtml (escaped, then Chat's simple formatting); every other string goes in with textContent. Links never
 // navigate the frame: the page asks the process to open them (https only).
 //   to the mod:     parent.postMessage({ type: "shinazabu", msg }, "*")
-//                     msg: ready | signIn | signOut | show { conv } | earlier { conv, before } | send { conv, text, thread? }
+//                     msg: ready | signIn | signOut | show { conv } | earlier { conv, before } | send { conv, text, thread?, quote?, ref?, files? }
+//                          | upload { id, conv, name, mime, part, parts, data }
 //                          | thread { conv, thread } | react { conv, id, emoji, on } | image { key }
 //                          | openLink { url }
 //                     after ready, and when the process asks (opened), show for the conversation the page has: the page
 //                     is the truth for what is shown
 //   to the office:  parent.postMessage({ type: "shinazabu-face", face }, "*")   ask for a face
 //                   parent.postMessage({ type: "shinazabu-key", seq, handled }, "*")   the answer to a key question
-//   from the office: { type: "shinazabu", msg } (status, list, conv, thread, sent, reactions, reacted, image, avatar, opened), shinazabu-open { entryId, lang,
+//   from the office: { type: "shinazabu", msg } (status, list, conv, thread, sent, uploaded, reactions, reacted, image, avatar, opened), shinazabu-open { entryId, lang,
 //                    theme, face, faces }, shinazabu-face { face, index }, shinazabu-visible { visible },
 //                    shinazabu-key { key, shift, seq } ((Shift+)Cmd+← / Cmd+→ / Esc while the page has the focus: used
 //                    here or not)
@@ -46,6 +47,8 @@ const TEXT = {
     convError: (c) => `This conversation could not be loaded (${c}).`,
     notSent: (c) => `Not sent (${c}).`, notReacted: (c) => `Reaction not saved (${c}).`,
     react: (e) => `React with ${e}`, moreEmoji: "More emoji", findEmoji: "Search emoji", enlarge: "Enlarge",
+    quote: "Quote", remove: "Remove", picture: "Picture", misplaced: "Sent, but Google Chat put it in the conversation, not in the thread.",
+    refused: { type: "Only PNG, JPEG, GIF and WebP pictures can be attached.", size: "Pictures can be 20 MB at most.", many: "10 pictures a message at most." },
     muted: "Muted", mute: "Mute: only messages that mention you count", unmute: "Muted: only messages that mention you count. Unmute",
   },
   zh: {
@@ -67,6 +70,8 @@ const TEXT = {
     convError: (c) => `无法加载这个会话（${c}）。`,
     notSent: (c) => `未发送（${c}）。`, notReacted: (c) => `表情未保存（${c}）。`,
     react: (e) => `用 ${e} 回应`, moreEmoji: "更多表情", findEmoji: "搜索表情", enlarge: "放大",
+    quote: "引用", remove: "移除", picture: "图片", misplaced: "已发送，但 Google Chat 把它放在了会话里，没有放进话题。",
+    refused: { type: "只能添加 PNG、JPEG、GIF 和 WebP 图片。", size: "图片最大 20 MB。", many: "一条消息最多 10 张图片。" },
     muted: "已静音", mute: "静音：只有 @你 的消息才算未读", unmute: "已静音：只有 @你 的消息才算未读。点击取消静音",
   },
 };
@@ -74,6 +79,14 @@ const SIGNED_IN = new Set(["ok", "offline", "error"]);
 const ENDED = new Set(["signedOut", "noClient", "badClient"]); // no session: what the old one showed goes
 const PRESS_MS = 300;       // a window focus this soon after a press in the page came from that press
 const SEND_WAIT_MS = 20000; // a send with no reply by then gives its text back
+const FILES_WAIT_MS = 180000; // … one with pictures
+const FILE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const FILE_MAX = 20 * 1024 * 1024;
+const FILES_MAX = 10;
+const PART = 135000; // bytes of a picture in one message (a multiple of 3): 180 000 characters of base64
+const PARTS_AHEAD = 3; // parts sent before the process says it has them, …
+const PARTS_PAUSE_MS = 200; // … so often at most: the office lets 50 messages a second through
+const FLASH_MS = 1600;
 const QUICK = ["👍", "❤️", "😂", "🎉", "👀", "✅"]; // the reactions one press away
 const AVATAR = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/;
 const isHttps = (u) => typeof u === "string" && /^https:\/\//i.test(u);
@@ -105,10 +118,13 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
   // Per conversation not on the chat face: what its composer held, { text, error }: a draft left when switching,
   // or text a failed send gave back (error: its code). Restored when that conversation is shown again.
   const drafts = new Map();
-  // Sends waiting for their answer, by conversation and thread (sendKey), oldest first: { text, timer }. The text is kept
+  // Sends waiting for their answer, by conversation and thread (sendKey), oldest first: { text, quote, files, ref?, timer }. All is kept
   // until the answer says sent; a failure or no answer in SEND_WAIT_MS gives it back.
   const pending = new Map();
   const sendKey = (conv, thread) => `${conv}\n${thread || ""}`;
+  // What goes with the text in a field, by sendKey: { quote: a message or null, files: [{ file, url: a blob: URL }] }.
+  const adds = new Map();
+  let refs = 0; // sends with pictures so far
   // Threads, by conversation, until the session ends: open (threads unfolded), fresh (thread → ids of replies that came
   // unread and were not opened yet), drafts (thread → text), notes (thread → as note above), extra (thread → messages read
   // by name), asked (threads asked for since the conversation was shown).
@@ -329,7 +345,7 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
   }
 
   /** One message: its avatar and name (not when it continues the one before), text, files, and what can be done with it. */
-  function messageEl(m, cont, canReply) {
+  function messageEl(m, cont, canReply, canQuote) {
     const t = T();
     const box = mk("div", "msg");
     box.dataset.id = str(m.id);
@@ -343,6 +359,15 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
       at.title = fullTime(m.at);
       head.append(mk("span", "sender", str(m.sender) || t.unknown), at);
       col.append(head);
+    }
+    if (m.quote) {
+      const q = quoted(m.quote);
+      const b = mk("button", "quote");
+      b.type = "button";
+      b.disabled = !q.here;
+      b.dataset.quote = str(m.quote.id);
+      b.append(mk("span", "who", q.sender), mk("span", "what", q.text));
+      col.append(b);
     }
     const body = mk("div", "text");
     if (cont) body.title = fullTime(m.at);
@@ -376,8 +401,28 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
       col.append(row);
     }
     col.append(mk("div", "extras"));
-    box.append(col, actionsEl(m, canReply));
+    box.append(col, actionsEl(m, canReply, canQuote));
     return box;
+  }
+
+  const line = (m) => str(m?.text).replace(/\s+/g, " ").trim();
+  /** A quoted message as it is shown: as the page has it, else as it came with the quoting one. here: it can be gone to. */
+  function quoted(q) {
+    const m = messagesWith(q.id)[0];
+    const sender = str(m?.sender) || str(q.sender) || str(current?.messages.find((x) => q.user && x.user === q.user)?.sender) || T().unknown;
+    return { sender, text: line(m) || str(q.text) || T().picture, here: !!m };
+  }
+
+  /** Goes to a message and marks it for a moment; a folded thread it is in opens. */
+  function goTo(id) {
+    const m = messagesWith(id)[0];
+    if (!m) return;
+    if (m.inThread && m.thread && !threadState(current.id).open.has(m.thread)) setThread(m.thread, true);
+    const el = [...$("msgs").querySelectorAll(".msg")].find((x) => x.dataset.id === id);
+    if (!el) return;
+    el.scrollIntoView?.({ block: "center" });
+    el.classList.add("flash");
+    timers.setTimeout(() => el.classList.remove("flash"), FLASH_MS);
   }
 
   /** A picture's tile as its state is: waiting, the picture, or (it cannot be shown) a file button with its link. */
@@ -423,7 +468,7 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
   }
 
   /** What can be done with a message, shown on hover and while something in it has the focus. */
-  function actionsEl(m, canReply) {
+  function actionsEl(m, canReply, canQuote) {
     const t = T();
     const bar = mk("div", "acts");
     const add = (cls, text, label) => {
@@ -440,6 +485,10 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
       const b = add("act reply", null, t.reply);
       b.append(mk("span", "sr", t.reply));
       b.dataset.thread = m.thread;
+    }
+    if (canQuote) {
+      const b = add("act do-quote", null, t.quote);
+      b.append(mk("span", "sr", t.quote));
     }
     return bar;
   }
@@ -461,10 +510,10 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
   }
 
   /** What a message's node is drawn from: while it is the same the node stays. */
-  const sigOf = (m, cont, canReply) => JSON.stringify([lang, cont, canReply, m.sender, m.user, m.initials, m.at, m.text, m.formattedText, m.mentions, m.attachments, m.images]);
-  const messageItem = (m, cont, canReply = false) => ({ key: `m:${str(m.id)}`, sig: sigOf(m, cont, canReply), make: () => messageEl(m, cont, canReply),
+  const sigOf = (m, cont, canReply, canQuote) => JSON.stringify([lang, cont, canReply, canQuote, m.quote && quoted(m.quote), m.sender, m.user, m.initials, m.at, m.text, m.formattedText, m.mentions, m.attachments, m.images]);
+  const messageItem = (m, cont, canReply, canQuote) => ({ key: `m:${str(m.id)}`, sig: sigOf(m, cont, canReply, canQuote), make: () => messageEl(m, cont, canReply, canQuote),
     update: (box) => updateExtras(box, m) });
-  const withCont = (list) => list.map((m, i) => messageItem(m, continues(list[i - 1], m)));
+  const withCont = (list, canQuote) => list.map((m, i) => messageItem(m, continues(list[i - 1], m), false, canQuote));
 
   /** The timeline: a row (li) per first message, with its thread folded under it; kept over refreshes. */
   function renderTimeline() {
@@ -487,9 +536,9 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
     const canReply = !!r.thread && !!current.canThread;
     const open = !!r.thread && st.open.has(r.thread);
     const items = [];
-    if (r.root) items.push(messageItem(r.root, cont, canReply && !r.replies.length));
+    if (r.root) items.push(messageItem(r.root, cont, canReply, true));
     if (r.replies.length) items.push({ key: "row", make: () => threadRowEl(r.thread), update: (b) => updateThreadRow(b, r, st, open) });
-    if (open && r.replies.length) items.push({ key: "replies", make: () => mk("div", "replies"), update: (box) => reconcile(box, withCont(r.replies)) });
+    if (open && r.replies.length) items.push({ key: "replies", make: () => mk("div", "replies"), update: (box) => reconcile(box, withCont(r.replies, canReply)) });
     if (open && canReply) items.push({ key: "box", make: () => threadBoxEl(r.thread, st), update: (box) => updateThreadBox(box, r.thread, st) });
     reconcile(li, items);
     li.classList.toggle("fresh", (st.fresh.get(r.thread)?.size ?? 0) > 0);
@@ -527,7 +576,7 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
     go.type = "button";
     const row = mk("div", "row");
     row.append(text, go);
-    box.append(row, mk("p", "note"));
+    box.append(mk("div", "adds"), row, mk("p", "note"));
     return box;
   }
 
@@ -536,6 +585,7 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
     box.querySelector(".thread-text").setAttribute("aria-label", T().composeThread);
     box.querySelector(".thread-send").textContent = T().send;
     drawNote(box.querySelector(".note"), st.notes.get(thread));
+    drawAdds(box.querySelector(".adds"), adds.get(sendKey(current.id, thread)));
   }
 
   /** The thread's field on the page, or undefined. */
@@ -708,7 +758,7 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
     return true;
   }
 
-  /** Esc: the emoji picker or the large picture closes, else the thread whose field has the focus folds, else the search goes; nothing to undo lets the office fold. */
+  /** Esc: the emoji picker or the large picture closes, else the quote over the field with the focus goes, else the thread whose field has the focus folds, else the search goes; nothing to undo lets the office fold. */
   function escape() {
     if (picker) {
       closePicker();
@@ -719,7 +769,12 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
       return true;
     }
     const field = doc.activeElement;
-    if (field?.classList.contains("thread-text")) {
+    const thread = field?.classList.contains("thread-text") ? field.dataset.thread : null;
+    if ((thread || field === $("text")) && current && adds.get(sendKey(current.id, thread))?.quote) {
+      setQuote(thread, null);
+      return true;
+    }
+    if (thread) {
       setThread(field.dataset.thread, false);
       focusComposer();
       return true;
@@ -758,11 +813,90 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
 
   function drawNote(n, what) {
     n.className = "note";
-    n.classList.toggle("bad", what?.kind === "error" || what?.kind === "reaction");
+    n.classList.toggle("bad", ["error", "reaction", "refused"].includes(what?.kind));
     n.textContent = what?.kind === "sending" ? T().sending : what?.kind === "error" ? T().notSent(what.code)
-      : what?.kind === "reaction" ? T().notReacted(what.code) : "";
+      : what?.kind === "reaction" ? T().notReacted(what.code) : what?.kind === "refused" ? T().refused[what.code]
+      : what?.kind === "misplaced" ? T().misplaced : "";
   }
-  const renderNote = () => drawNote($("sendNote"), note);
+  /** Over a field: the message quoted and the pictures attached, each with a button that takes it away. */
+  function drawAdds(el, x) {
+    const t = T();
+    const off = (what) => {
+      const b = mk("button", "remove", "×");
+      b.type = "button";
+      b.dataset.what = what;
+      b.title = t.remove;
+      b.setAttribute("aria-label", t.remove);
+      return b;
+    };
+    const items = [];
+    if (x?.quote) {
+      const q = mk("div", "quote");
+      q.append(mk("span", "who", str(x.quote.sender) || t.unknown), mk("span", "what", line(x.quote) || t.picture), off("quote"));
+      items.push(q);
+    }
+    (x?.files ?? []).forEach((f, i) => {
+      const box = mk("div", "add-pic");
+      const img = mk("img");
+      img.alt = f.file.name;
+      img.src = f.url;
+      box.append(img, off(String(i)));
+      items.push(box);
+    });
+    el.replaceChildren(...items);
+  }
+
+  function renderNote() {
+    drawNote($("sendNote"), note);
+    drawAdds($("composer").querySelector(".adds"), current && adds.get(sendKey(current.id, null)));
+  }
+
+  /** Draws what is around the composer, or with a thread around that thread's field. */
+  function renderField(thread) {
+    if (!thread) return renderNote();
+    const box = threadField(thread)?.closest(".thread-box");
+    if (box) updateThreadBox(box, thread, threadState(current.id));
+  }
+
+  function addsOf(thread) {
+    const key = sendKey(current.id, thread);
+    if (!adds.has(key)) adds.set(key, { quote: null, files: [] });
+    return adds.get(key);
+  }
+
+  function setQuote(thread, m) {
+    addsOf(thread).quote = m;
+    renderField(thread);
+    (thread ? threadField(thread) : $("text"))?.focus();
+  }
+
+  /** Attaches dropped or pasted files to a field: pictures; the rest is refused with a note. */
+  function attach(thread, files) {
+    if (!current || current.error) return;
+    const x = addsOf(thread);
+    let refused = null;
+    for (const file of files) {
+      if (!FILE_TYPES.has(file.type)) refused = "type";
+      else if (file.size > FILE_MAX) refused = "size";
+      else if (x.files.length >= FILES_MAX) refused = "many";
+      else x.files.push({ file, url: win.URL.createObjectURL(file) });
+    }
+    const what = refused ? { kind: "refused", code: refused } : null;
+    if (!thread) note = what;
+    else if (what) threadState(current.id).notes.set(thread, what);
+    else threadState(current.id).notes.delete(thread);
+    renderField(thread);
+    (thread ? threadField(thread) : $("text"))?.focus();
+  }
+
+  function removeAdd(thread, what) {
+    const x = addsOf(thread);
+    if (what === "quote") x.quote = null;
+    else dropUrls(x.files.splice(Number(what), 1));
+    renderField(thread);
+    (thread ? threadField(thread) : $("text"))?.focus();
+  }
+  const dropUrls = (files) => { for (const f of files) win.URL.revokeObjectURL(f.url); };
 
   function renderAll() {
     renderLabels();
@@ -803,15 +937,22 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
   function send(thread = null) {
     const box = thread ? threadField(thread) : $("text");
     const text = box?.value ?? "";
-    if (!current || current.error || !text.trim()) return;
+    if (!current || current.error) return;
     const conv = current.id;
     const key = sendKey(conv, thread);
-    const p = { text, timer: null };
+    const { quote = null, files = [] } = adds.get(key) ?? {};
+    if (!text.trim() && !files.length) return;
+    adds.delete(key);
+    const p = { text, quote, files, timer: null };
     p.timer = timers.setTimeout(() => {
-      if (settle(key, p)) notSent(conv, thread, "timeout", p.text);
-    }, SEND_WAIT_MS);
+      if (settle(key, p)) notSent(conv, thread, "timeout", p);
+    }, files.length ? FILES_WAIT_MS : SEND_WAIT_MS);
     pending.set(key, [...(pending.get(key) ?? []), p]);
-    toMod({ type: "send", conv, text, ...(thread ? { thread } : {}) });
+    const m = { type: "send", conv, text, ...(thread ? { thread } : {}), ...(quote ? { quote: { id: quote.id, time: quote.updated ?? quote.time } } : {}) };
+    if (files.length) {
+      p.ref = `s${++refs}`;
+      sendFiles(key, p, m).catch(() => { if (settle(key, p)) notSent(conv, thread, "unreadable", p); });
+    } else toMod(m);
     box.value = "";
     if (thread) {
       const st = threadState(conv);
@@ -821,6 +962,47 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
     } else {
       note = { kind: "sending" };
       renderNote();
+    }
+  }
+
+  /** Gives the process a send's pictures in parts, then the message (m); stops when the send is given up meanwhile. */
+  async function sendFiles(key, p, m) {
+    const waits = () => pending.get(key)?.includes(p);
+    const ids = p.files.map((f, i) => `${p.ref}-${i}`);
+    for (const [i, { file }] of p.files.entries()) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const parts = Math.max(1, Math.ceil(bytes.length / PART));
+      for (let part = 0; part < parts; part++) {
+        if (!waits()) return;
+        toMod({ type: "upload", id: ids[i], conv: m.conv, name: file.name, mime: file.type, part, parts,
+          data: base64(bytes.subarray(part * PART, (part + 1) * PART)) });
+        const last = part + 1 === parts;
+        if (!last && (part + 1) % PARTS_AHEAD) continue;
+        await new Promise((done) => { p.wait = { id: ids[i], next: part + 1, done }; });
+        if (!last) await new Promise((done) => { timers.setTimeout(done, PARTS_PAUSE_MS); });
+      }
+    }
+    if (waits()) toMod({ ...m, ref: p.ref, files: ids });
+  }
+
+  function base64(bytes) {
+    let s = "";
+    for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    return win.btoa(s);
+  }
+
+  /** The process has a picture's parts so far, or will not take it: then the send is given back. */
+  function onUploaded(m) {
+    for (const [key, list] of pending) {
+      const p = list.find((x) => x.wait?.id === m.id);
+      if (!p) continue;
+      if (!m.error) {
+        if (m.next >= p.wait.next) p.wait.done();
+        return;
+      }
+      const [conv, thread] = key.split("\n");
+      if (settle(key, p)) notSent(conv, thread || null, str(m.error), p);
+      return;
     }
   }
 
@@ -834,8 +1016,11 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
     return true;
   }
 
-  /** A send that did not go: its text back in its field, or its draft, with the code. */
-  function notSent(conv, thread, code, back) {
+  /** A send (p) that did not go: its text, quote and pictures back in its field, or its draft, with the code. */
+  function notSent(conv, thread, code, p) {
+    const back = p.text;
+    const x = adds.get(sendKey(conv, thread));
+    if (p.quote || p.files.length) adds.set(sendKey(conv, thread), { quote: x?.quote ?? p.quote, files: [...p.files, ...(x?.files ?? [])] });
     const join = (now) => (now ? (back ? `${back}\n${now}` : now) : back);
     if (thread) {
       const st = threadState(conv);
@@ -970,6 +1155,8 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
     avatars.clear();
     lastRow.clear();
     threadStates.clear();
+    for (const x of [...adds.values(), ...[...pending.values()].flat()]) dropUrls(x.files);
+    adds.clear();
     for (const mine of reacting.values()) for (const c of mine.values()) timers.clearTimeout(c.timer);
     reacting.clear();
     if (viewing) closeViewer();
@@ -1049,10 +1236,15 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
     if (typeof m.conv !== "string") return;
     const thread = typeof m.thread === "string" ? m.thread : null;
     const key = sendKey(m.conv, thread);
-    const p = pending.get(key)?.[0];
+    const p = pending.get(key)?.find((x) => x.ref === m.ref);
     if (!p) return; // no send waits for it: given back already (timed out), or from before this page
     settle(key, p);
-    if (!m.ok) return notSent(m.conv, thread, str(m.error) || "unknown", str(m.text) || p.text);
+    if (!m.ok) return notSent(m.conv, thread, str(m.error) || "unknown", p);
+    dropUrls(p.files);
+    if (m.misplaced && current?.id === m.conv) {
+      note = { kind: "misplaced" };
+      renderNote();
+    }
     if (pending.has(key)) return; // another send still on its way: "Sending…" stays
     if (thread) {
       const st = threadState(m.conv);
@@ -1091,6 +1283,7 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
       case "conv": onConv(m); break;
       case "thread": onThread(m); break;
       case "sent": onSent(m); break;
+      case "uploaded": onUploaded(m); break;
       case "reacted": reacted(m); break;
       case "reactions":
         if (current?.id !== m.conv || !Array.isArray(m.reactions)) return;
@@ -1242,6 +1435,16 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
     if (emoji) return react(emoji.closest(".msg").dataset.id, emoji.dataset.emoji);
     const more = e.target.closest?.(".act.more");
     if (more) return openPicker(more.closest(".msg").dataset.id, more);
+    const off = e.target.closest?.(".remove");
+    if (off) return removeAdd(threadOfBox(off), off.dataset.what);
+    const q = e.target.closest?.(".quote");
+    if (q?.dataset.quote) return goTo(q.dataset.quote);
+    const quote = e.target.closest?.(".do-quote");
+    if (quote) {
+      const m = messagesWith(quote.closest(".msg").dataset.id)[0];
+      if (m) setQuote(m.inThread ? m.thread : null, m); // Chat quotes a reply only in its own thread
+      return;
+    }
     const reply = e.target.closest?.(".reply");
     if (reply) setThread(reply.dataset.thread, true, { focus: true });
   });
@@ -1254,6 +1457,39 @@ export function startPanel(win, office = win.parent, { timers = win } = {}) {
     if (!e.target.classList?.contains("thread-text") || !sends(e)) return;
     e.preventDefault();
     send(e.target.dataset.thread);
+  });
+  $("composer").addEventListener("click", (e) => {
+    const off = e.target.closest?.(".remove");
+    if (off) removeAdd(null, off.dataset.what);
+  });
+  // Files dragged in: to the open thread they are over, else to the composer. Dropped anywhere they never replace the page.
+  const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
+  const dropThread = (el) => el.closest?.(".thread-box, .replies")?.parentElement.querySelector(".thread-text")?.dataset.thread ?? null;
+  const markDrop = (el) => {
+    for (const x of doc.querySelectorAll(".drop")) if (x !== el) x.classList.remove("drop");
+    el?.classList.add("drop");
+  };
+  doc.addEventListener("dragover", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    const ok = face === "chat" && !!current && !current.error;
+    e.dataTransfer.dropEffect = ok ? "copy" : "none";
+    const thread = ok ? dropThread(e.target) : null;
+    markDrop(!ok ? null : thread ? threadField(thread).closest(".thread-box") : $("composer"));
+  });
+  doc.addEventListener("dragleave", (e) => { if (!e.relatedTarget) markDrop(null); });
+  doc.addEventListener("drop", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    markDrop(null);
+    if (face === "chat") attach(dropThread(e.target), [...e.dataTransfer.files]);
+  });
+  doc.addEventListener("paste", (e) => {
+    const thread = e.target.classList?.contains("thread-text") ? e.target.dataset.thread : null;
+    const files = [...(e.clipboardData?.files ?? [])];
+    if ((!thread && e.target !== $("text")) || !files.length || e.clipboardData.getData("text/plain")) return;
+    e.preventDefault();
+    attach(thread, files);
   });
   $("viewer").addEventListener("click", closeViewer);
   $("pickerSearch").addEventListener("input", () => { if (emojis) drawPicker(); });

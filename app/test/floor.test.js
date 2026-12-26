@@ -5,12 +5,13 @@ import "./zh.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { planFloor, checkLightBudget, FLOOR_LIGHTS, FLOOR, MIN_FLOOR, DAYLIGHT_SCALE, overlaps, inside, gap, segments, rectW, rectD, modBox } from "../renderer/scene/floorplan.js";
-import { monsteraOutline, fiddleOutline, snakeOutline, checkOutline, polyArea, LEAF_OUTLINES } from "../renderer/scene/plants.js";
-import { clockAngles } from "../renderer/scene/props.js";
-import { planSkyline, planTokyoTower, towerHalfWidth, TOKYO_TOWER, RING_GAP, WindowBlinker, CITY, WINDOW_SHARE, fogVeil } from "../renderer/scene/skyline.js";
+import { planFloor, checkLightBudget, FLOOR_LIGHTS, FLOOR, MIN_FLOOR, overlaps, inside, gap, segments, rectW, rectD, modBox } from "../renderer/themes/azabu/floorplan.js";
+import { monsteraOutline, fiddleOutline, snakeOutline, checkOutline, polyArea, LEAF_OUTLINES } from "../renderer/themes/shared/plants.js";
+import { receptionChair, secretarySpot } from "../renderer/themes/azabu/reception.js";
+import { clockAngles } from "../renderer/themes/azabu/props.js";
+import { planSkyline, planTokyoTower, towerHalfWidth, TOKYO_TOWER, RING_GAP, WindowBlinker, CITY, WINDOW_SHARE, fogVeil } from "../renderer/themes/azabu/skyline.js";
 import { LightRegistry, POINT_LIGHT_RULES, POINT_LIGHT_MAX, SHOP_TIMING, Fader, Batches } from "../renderer/scene/style.js";
-import { PRESET_NAMES } from "../renderer/scene/weather.js";
+import { PRESET_NAMES, DAYLIGHT_SCALE } from "../renderer/themes/azabu/look.js";
 
 const SIZES = [[MIN_FLOOR.w, MIN_FLOOR.d], [20, 20], [32, 24], [40, 30], [24, 32]];
 
@@ -132,6 +133,18 @@ for (const [w, d] of SIZES) {
     const p = planFloor(w, d), box = modBox(p.plots.meeting, "meeting");
     assert.ok(!overlaps(box, p.columns.find((c) => c.name === "col-corner")));
     assert.ok(box.x1 <= p.meeting.door.x0 - 0.1 + 1e-6, `box.x1 ${box.x1} vs door ${p.meeting.door.x0}`);
+  });
+
+  test(`plan ${w}×${d}: the secretary sits on reception's chair and stands clear of counter, desk and chair`, () => {
+    const p = planFloor(w, d), r = p.reception, c = receptionChair(r), center = { x: 3, z: -2 };
+    const s = secretarySpot({ floor: { w, d }, center });
+    assert.ok(Math.abs(s.pos[0] - c.x - 3) < 1e-9 && Math.abs(s.pos[1] - c.z + 2) < 1e-9, "on the chair, in world coordinates");
+    assert.equal(s.facing, c.ry);
+    const x = s.stand[0] - 3 - r.x0, z = s.stand[1] + 2 - r.z0, feet = 0.17;   // reception-local, as props.reception builds it
+    assert.ok(x >= feet && x <= rectW(r) - feet && z >= feet && z <= rectD(r) - feet, `inside: ${x}, ${z}`);
+    const from = (q) => Math.hypot(Math.max(q.x0 - x, 0, x - q.x1), Math.max(q.z0 - z, 0, z - q.z1));
+    for (const q of [{ name: "counter", x0: 0, x1: 0.58, z0: 0, z1: 2.4 }, { name: "return", x0: 0, x1: 2.27, z0: 0, z1: 0.58 }, { name: "desk", x0: 0.55, x1: 1.95, z0: 0.5, z1: 1.1 }]) assert.ok(from(q) >= feet, `${q.name} ${from(q)}`);
+    assert.ok(Math.hypot(s.stand[0] - s.pos[0], s.stand[1] - s.pos[1]) >= 0.33 + feet, "the chair's turned corners");
   });
 
   test(`plan ${w}×${d}: columns only in gaps, heights ≤ 7, four corners filled`, () => {
@@ -278,7 +291,7 @@ for (const [w, d] of [[MIN_FLOOR.w, MIN_FLOOR.d], [20, 20], [32, 24]]) {
 
 test("leaf outlines pass the §12 check and triangulate to the shoelace area within 1%", async () => {
   const T = await loadThree();
-  const { leafGeometry } = await import("../renderer/scene/plants.js");
+  const { leafGeometry } = await import("../renderer/themes/shared/plants.js");
   for (const [k, f] of Object.entries(LEAF_OUTLINES)) {
     const pts = f();
     assert.deepEqual(checkOutline(pts), [], k);
@@ -349,7 +362,7 @@ test("Tokyo Tower: 7 equal orange/white bands above Main Deck, Top Deck in white
   assert.ok(towerHalfWidth(0) > towerHalfWidth(0.25) && towerHalfWidth(0.25) > towerHalfWidth(0.45) && towerHalfWidth(0.45) > towerHalfWidth(0.75));
   const T = await loadThree();
   stubDocument();
-  const { buildTokyoTower } = await import("../renderer/scene/skyline.js");
+  const { buildTokyoTower } = await import("../renderer/themes/azabu/skyline.js");
   const root = new T.Group();
   const built = buildTokyoTower(root, { s: 1, detail: 3 });
   const tris = built.meshes.reduce((a, m) => a + m.geometry.index.count / 3, 0);
@@ -378,7 +391,7 @@ test("fogVeil: none without fog, growing with the level; the tower (further out)
 test("Tokyo Tower: setFog veils it and dims its night lights; clearing the fog brings them back", async () => {
   const T = await loadThree();
   stubDocument();
-  const { buildTokyoTower } = await import("../renderer/scene/skyline.js");
+  const { buildTokyoTower } = await import("../renderer/themes/azabu/skyline.js");
   const built = buildTokyoTower(new T.Group(), { s: 1, detail: 3 });
   built.setPreset("night");
   const ops = () => built.lights.map((x) => x.mat.opacity);
@@ -449,7 +462,7 @@ test("Batches.dispose removes and frees every InstancedMesh it built", async () 
 test("buildFloor: 5 point lights, world-space interface; dispose frees everything; rebuild at 32×24", async () => {
   const T = await loadThree();
   stubDocument();
-  const { buildFloor } = await import("../renderer/scene/floor.js");
+  const { buildFloor } = await import("../renderer/themes/azabu/floor.js");
   const scene = new T.Scene();
   const lights = new LightRegistry(), fader = new Fader();
   const weather = { name: "rainNight", roofs: [] };
@@ -472,7 +485,7 @@ test("buildFloor: 5 point lights, world-space interface; dispose frees everythin
   const box = new T.Box3();
   for (const o of f.group.children) if (o.name !== "backdrop" && o.name !== "glass-rain" && !o.isSprite) { box.setFromObject(o); if (!box.isEmpty()) assert.ok(box.max.y <= 7 + 1e-6, `${o.type} ${box.max.y}`); }
   f.update(0.016, 1);
-  f.setElevatorOpen(0, true); for (let i = 0; i < 80; i++) f.update(0.016, 1 + i * 0.016);
+  f.setDoorOpen(0, true); for (let i = 0; i < 80; i++) f.update(0.016, 1 + i * 0.016);
 
   // collect every resource the build made, spy on dispose
   const geos = new Set(), mats = new Set(), texs = new Set();
@@ -504,12 +517,12 @@ test("buildFloor: 5 point lights, world-space interface; dispose frees everythin
   tiny.dispose();
 });
 
-// ---------------------------------------------------------------- swappable plots (setArea)
+// ---------------------------------------------------------------- swappable plots (setModSlot)
 
 async function plotFloor(opts = {}) {
   const T = await loadThree();
   stubDocument();
-  const { buildFloor } = await import("../renderer/scene/floor.js");
+  const { buildFloor } = await import("../renderer/themes/azabu/floor.js");
   const scene = new T.Scene();
   const lights = new LightRegistry(), fader = new Fader();
   const weather = { name: "clear", roofs: [] };
@@ -520,7 +533,7 @@ async function plotFloor(opts = {}) {
 const meshesOf = (root) => { const out = []; root.traverse((o) => { if (o.isMesh && !o.userData.outline) out.push(o); }); return out; };
 const topOf = (T, m) => { m.updateWorldMatrix(true, false); return new T.Box3().setFromObject(m).max.y; };
 
-test("setArea: near taken → tiles + empty group at the mod box centre; null → plants back", async () => {
+test("setModSlot: near taken → tiles + empty group at the mod box centre; null → plants back", async () => {
   const { T, f, center } = await plotFloor();
   const P = planFloor(20, 20), box = modBox(P.plots.near, "near");
   const tall = () => meshesOf(f.group.getObjectByName("plot-near")).some((m) => topOf(T, m) > 1);
@@ -532,8 +545,8 @@ test("setArea: near taken → tiles + empty group at the mod box centre; null �
     const bb = new T.Box3().setFromObject(m), e = 1.0;
     assert.ok(bb.min.x >= np.x0 + center.x - e && bb.max.x <= np.x1 + center.x + e && bb.min.z >= np.z0 + center.z - e && bb.max.z <= np.z1 + center.z + e, `default content outside the plot: ${JSON.stringify([bb.min, bb.max])}`);
   }
-  const g = f.setArea("near", { glass: true });
-  assert.equal(f.areaGroup("near"), g);
+  const g = f.setModSlot("near", { glass: true });
+  assert.equal(f.modSlotGroup("near"), g);
   assert.equal(g.children.length, 0);
   g.updateWorldMatrix(true, false);
   const wp = new T.Vector3().setFromMatrixPosition(g.matrixWorld);
@@ -548,20 +561,20 @@ test("setArea: near taken → tiles + empty group at the mod box centre; null �
   const ms = meshesOf(plot);
   assert.ok(ms.length >= 1, "tiles");
   for (const m of ms) assert.ok(topOf(T, m) <= 0.02 + 1e-9, `mesh top ${topOf(T, m)}`);
-  assert.equal(f.setArea("near", null), null);
-  assert.equal(f.areaGroup("near"), null);
+  assert.equal(f.setModSlot("near", null), null);
+  assert.equal(f.modSlotGroup("near"), null);
   assert.ok(meshesOf(f.group.getObjectByName("plot-near")).some((m) => topOf(T, m) > 1), "plants are back");
   f.dispose();
 });
 
-test("setArea: meeting taken keeps glass by default, glass:false removes it, point light count unchanged", async () => {
+test("setModSlot: meeting taken keeps glass by default, glass:false removes it, point light count unchanged", async () => {
   const { T, f, lights, weather } = await plotFloor();
   const { glassMaterial } = await import("../renderer/scene/style.js");
   const gm = glassMaterial();
   const count = () => { let n = 0; f.group.traverse((o) => { if (o.isMesh && o.material === gm) n++; }); return n; };
   const c0 = count();
   assert.equal(lights.pointCount, 5); assert.equal(weather.roofs.length, 3);
-  const g = f.setArea("meeting", { glass: true });
+  const g = f.setModSlot("meeting", { glass: true });
   assert.equal(g.children.length, 0);
   assert.equal(g.rotation.y, 0, "the meeting room's door is on +z: not turned");
   assert.ok(Math.abs(g.position.y - 0.012) < 1e-9, "stands on the tiles too");
@@ -569,19 +582,19 @@ test("setArea: meeting taken keeps glass by default, glass:false removes it, poi
   assert.equal(lights.pointCount, 5); assert.equal(weather.roofs.length, 3);
   const plot = f.group.getObjectByName("plot-meeting");
   for (const m of meshesOf(plot)) if (m.material !== gm && !(m.material.transparent)) assert.ok(topOf(T, m) <= 3.4, "no furniture over the frame");
-  f.setArea("meeting", { glass: false });
+  f.setModSlot("meeting", { glass: false });
   assert.ok(count() < c0 && count() > 0, `curtain wall glass stays: ${count()} of ${c0}`);
   assert.equal(lights.pointCount, 5); assert.equal(weather.roofs.length, 2);
-  assert.equal(f.areaGroup("meeting"), g, "the mod's group survives a glass change");
+  assert.equal(f.modSlotGroup("meeting"), g, "the mod's group survives a glass change");
   assert.equal(f.group.getObjectByName("ceil-meeting")?.parent ?? null, null, "ceiling gone");
   for (const m of meshesOf(f.group.getObjectByName("plot-meeting"))) assert.ok(topOf(T, m) <= 0.02 + 1e-9, "only tiles remain");
-  f.setArea("meeting", null);
+  f.setModSlot("meeting", null);
   assert.equal(count(), c0); assert.equal(weather.roofs.length, 3); assert.equal(lights.pointCount, 5);
   assert.ok(f.group.getObjectByName("ceil-meeting"));
   f.dispose();
 });
 
-test("setArea frees what it replaces and nothing the rest of the floor still uses", async () => {
+test("setModSlot frees what it replaces and nothing the rest of the floor still uses", async () => {
   const { f, scene } = await plotFloor();
   const { isSharedMaterial, isSharedTexture } = await import("../renderer/scene/style.js");
   const resOf = (o, geos, mats, texs) => {
@@ -599,7 +612,7 @@ test("setArea frees what it replaces and nothing the rest of the floor still use
     const disposed = new Set();
     for (const x of [...geos, ...mats, ...texs, ...og, ...om, ...ot]) x.addEventListener("dispose", () => disposed.add(x));
     const batchesBefore = scene.children.filter((c) => c.isInstancedMesh).length;
-    f.setArea(which, { glass: true });
+    f.setModSlot(which, { glass: true });
     assert.ok(ownGeos.length > 0);
     for (const x of ownGeos) assert.ok(disposed.has(x), `${which}: own geometry not disposed`);
     for (const t of ownTexs) assert.ok(disposed.has(t), `${which}: own texture not disposed`);

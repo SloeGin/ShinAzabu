@@ -254,13 +254,13 @@ test("panel: a rejected approve (connection closed / timeout) never claims no ke
 });
 
 test("panel: a send lost in transport (closed / timeout) says it may have been sent and offers the terminal; a backend error says it was not sent", async () => {
-  for (const err of [new Error("connection closed"), new Error("closed"), new Error("timeout: send")]) {
+  for (const err of [new Error("connection closed"), new Error("closed"), new Error("timeout: send"), new Error("terminal.send timed out"), new Error("core connection lost")]) {
     const { panel, calls, switched } = await panelWith(world([], "idle"), { send: err });
     panel.open("t1"); await tick();
     panel.input.value = "你好"; panel.sendBtn.click(); await tick(); await tick();
     assert.equal(calls.filter((c) => c[0] === "send").length, 1);
-    assert.match(panel.noteEl.textContent, /连接中断，不确定是否已发出，请在终端里确认/);
-    assert.doesNotMatch(panel.noteEl.textContent, /没有发出/);
+    assert.match(panel.noteEl.textContent, /timed out/.test(err.message) ? /没有等到回应，不确定是否已发出，请在终端里确认/ : /连接中断，不确定是否已发出，请在终端里确认/);
+    assert.doesNotMatch(panel.noteEl.textContent, /没有发出/); assert.equal(panel.input.value, "你好");
     const b = panel.noteEl.querySelector("button");
     assert.equal(b?.textContent, "切到终端");
     b.click(); await tick();
@@ -1799,6 +1799,19 @@ test("name tags: Space-safe targets, colours, and tags placed over drawn agents 
   assert.ok(d.querySelector(".tag-glyph") == null && d.querySelector("img.tag-img"), "Codex keeps its colours too");
   tags.hide();
   assert.equal(tags.shown, false);
+  // the secretary at reception is in no list of heads or people, but wears a name tag like everyone
+  state.secretary = { enabled: true, person: { address: "tsec", room: null, name: "Secretary", app: "codex", state: "idle" } };
+  let head = { address: "secretary", x: 2, y: 0, z: 0 };
+  const office0 = tags.getOffice;
+  tags.getOffice = () => { const o = office0(); return { ...o, people: { ...o.people, secretaryHead: () => head } }; };
+  tags.show();
+  assert.deepEqual([...d.querySelectorAll(".tag-name")].map((e) => e.textContent).sort(), ["Bo", "Secretary"]);
+  // high only above the "!": they have no bubble when they are done
+  const lift = (st) => { state.secretary.person.state = st; tags.frame(); return tags.tags.get("secretary").w.y; };
+  assert.equal(lift("done"), lift("idle")); assert.ok(lift("blocked") > lift("idle"));
+  head = null; tags.frame();
+  assert.deepEqual([...d.querySelectorAll(".tag-name")].map((e) => e.textContent), ["Bo"], "gone with the figure");
+  tags.hide(); delete state.secretary; tags.getOffice = office0;
   // pinned (the quick radial pointing at someone): only that tag, an office terminal included, until unpinned
   state.shells = [{ address: "ts9", room: "r1", title: "zsh", embedded: true }];
   heads.push({ address: "t1", x: 0, y: 0, z: 0 });
@@ -2025,4 +2038,27 @@ test("panel: a working Codex shows progress and the running tool, never its sess
   panel.update();
   assert.equal(live(), undefined);
   panel.close();
+});
+
+test("a waiting plan: its own box without buttons, and its own inbox line", () => {
+  const e = { ...UNREADABLE, plan: true };
+  const v = approvalView(e);
+  assert.equal(v.mode, "plan");
+  assert.deepEqual([v.buttons, v.askId], [[], null]);
+  assert.deepEqual(approveRequest("t1", "1", null, e), { refuse: "no-ask-id" });
+  assert.equal(inboxItems({ people: [], rooms: [], inbox: [e] })[0].line, "计划写好了，等你批准");
+});
+
+test("panel: while herdr holds a message back it says why, keeps what is typed meanwhile, and another agent can be written to", async () => {
+  const { panel, calls, ref } = await panelWith(world([], "idle")); ref.state.people.push({ ...ref.state.people[0], address: "t2", name: "B" });
+  const kept = new Map(); panel.drafts = { get: (a) => kept.get(a) ?? "", set: (a, v) => kept.set(a, v) }; panel.holdMs = 5;
+  const waiting = new Map(), plain = panel.request; panel.request = (op, args) => (op === "send" ? new Promise((r) => { calls.push([op, args]); waiting.set(args.address, r); }) : plain(op, args));
+  const type = (v) => { panel.input.value = v; panel.input.dispatchEvent(new (panel.input.ownerDocument.defaultView.Event)("input")); };
+  panel.open("t1"); await tick(); type("one"); panel.sendBtn.click(); await new Promise((r) => setTimeout(r, 20));
+  assert.match(panel.noteEl.textContent, /草稿/); assert.equal(panel.noteEl.querySelector("button").textContent, "切到终端"); assert.equal(panel.sendBtn.disabled, true);
+  type("one and more"); waiting.get("t1")(null); await tick(); await tick();
+  assert.match(panel.noteEl.textContent, /已发送/); assert.equal(panel.input.value, "one and more", "typed since: stays"); assert.equal(kept.get("t1"), "one and more");
+  type("two"); panel.sendBtn.click(); await tick(); panel.open("t2"); await tick(); assert.equal(panel.sendBtn.disabled, false, "B is not held up"); type("hi"); panel.sendBtn.click(); await tick();
+  waiting.get("t1")(null); await tick(); await tick(); assert.equal(kept.get("t1"), "", "sent while away: not offered again"); assert.equal(panel.input.value, "hi");
+  assert.deepEqual(calls.filter((c) => c[0] === "send").map((c) => c[1].address), ["t1", "t1", "t2"]);
 });

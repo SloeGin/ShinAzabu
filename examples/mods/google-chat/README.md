@@ -60,10 +60,16 @@ clears the inbox and the unread count.
   them.
 - Replies in a thread are folded under its first message, which says how many there are; click that line to read them and
   to reply. Replies that came since you last opened the thread are marked as new until you do (or close the panel).
-  Replying in threads is offered in Spaces that have them: the Chat API takes it nowhere else.
+  Point at a first message for **Reply in thread**. It is offered in Spaces that have threads, and in direct messages and
+  group chats, where Google does not say whether it works: when Google puts such a reply in the conversation instead, the
+  panel says so and offers it there no more until you sign in again or the mod restarts.
+- **Quote** (the ” by a message) puts a message over the field, and it goes with what you write; × or Esc takes it away. A
+  reply in a thread is quoted in that thread (Chat allows it nowhere else). Click a quoted message to go to it.
 - Point at a message to react to it; click a reaction to add or take away your own. Custom emoji are shown by name only.
 - Pictures uploaded to Chat and GIFs show in the conversation; click one to enlarge it. PNG, JPEG, GIF and WebP up to
-  10 MB. Anything else, and files in Drive, are buttons that open in your browser. The panel cannot send pictures.
+  10 MB. Anything else, and files in Drive, are buttons that open in your browser.
+- Drag pictures onto the chat, or paste one, to attach them: they wait over the field until you send. Dropped on an open
+  thread they go into it. PNG, JPEG, GIF and WebP, 20 MB each, 10 a message.
 
 ## How it works
 

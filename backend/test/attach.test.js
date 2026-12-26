@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
-import { AttachStream } from "../src/core/attach.js";
+import { AttachStream } from "../src/sources/herdr/attach.js";
 
 const fake = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-hc-framed.js");
 
@@ -25,7 +25,7 @@ const exited = (s) => until(() => s.proc.exitCode !== null || s.proc.signalCode 
 
 test("attach: hello framed, attach with size, paint arrives as data", async () => {
   const { s, datas, lines } = setup();
-  const r = await s.open({ terminal: "t9", cols: 100, rows: 30, display: { bg: "#101418" } });
+  const r = await s.open({ address: "t9", cols: 100, rows: 30, display: { bg: "#101418" } });
   assert.equal(r.channel, 5);
   await until(() => datas.length);
   assert.equal(datas[0], "$ ");
@@ -38,7 +38,7 @@ test("attach: hello framed, attach with size, paint arrives as data", async () =
 
 test("attach: input is echoed; resize, focus and credit go out as their frames", async () => {
   const { s, datas, lines } = setup();
-  await s.open({ terminal: "t9", cols: 100, rows: 30 });
+  await s.open({ address: "t9", cols: 100, rows: 30 });
   s.write("ls\r");
   await until(() => datas.includes("ls\r"));
   s.resize(120, 40); s.focus(true); s.credit(2);
@@ -53,7 +53,7 @@ test("attach: input is echoed; resize, focus and credit go out as their frames",
 
 test("attach: the shell exiting ends the stream with its reason", async () => {
   const { s, ends } = setup();
-  await s.open({ terminal: "t9", cols: 100, rows: 30 });
+  await s.open({ address: "t9", cols: 100, rows: 30 });
   s.write("exit\r");
   await until(() => ends.length);
   await exited(s);
@@ -62,7 +62,7 @@ test("attach: the shell exiting ends the stream with its reason", async () => {
 
 test("attach: close() detaches", async () => {
   const { s, ends } = setup();
-  await s.open({ terminal: "t9", cols: 100, rows: 30 });
+  await s.open({ address: "t9", cols: 100, rows: 30 });
   s.close();
   await until(() => ends.length);
   await exited(s);
@@ -71,26 +71,26 @@ test("attach: close() detaches", async () => {
 
 test("attach: a missing terminal rejects with its kind", async () => {
   const { s } = setup("missing");
-  await assert.rejects(s.open({ terminal: "nope", cols: 80, rows: 24 }), (e) => e.kind === "not_found");
+  await assert.rejects(s.open({ address: "nope", cols: 80, rows: 24 }), (e) => e.kind === "not_found");
   s.close();
   await exited(s);
 });
 
 test("attach: a child that exits before the reply rejects as down", async () => {
   const s = new AttachStream({ command: process.execPath, args: ["-e", "process.exit(1)"] });
-  await assert.rejects(s.open({ terminal: "t1", cols: 80, rows: 24 }), (e) => e.kind === "down");
+  await assert.rejects(s.open({ address: "t1", cols: 80, rows: 24 }), (e) => e.kind === "down");
 });
 
 test("attach: a corrupt frame before the reply rejects as down and kills the child", async () => {
   const { s } = setup("oversize");
-  await assert.rejects(s.open({ terminal: "t1", cols: 80, rows: 24 }), (e) => e.kind === "down");
+  await assert.rejects(s.open({ address: "t1", cols: 80, rows: 24 }), (e) => e.kind === "down");
   await exited(s);
 });
 
 test("attach: close arriving with the process exit still ends with the core's reason", async () => {
   for (let i = 0; i < 5; i++) {
     const { s, ends, datas } = setup();
-    await s.open({ terminal: "t9", cols: 100, rows: 30 });
+    await s.open({ address: "t9", cols: 100, rows: 30 });
     s.write("exit\r");
     await until(() => ends.length);
     assert.deepEqual(ends, [{ reason: "exited", exit_code: 0, signal: null }]);
@@ -100,13 +100,13 @@ test("attach: close arriving with the process exit still ends with the core's re
 
 test("attach: a malformed attach reply rejects as a protocol error and kills the child", async () => {
   const { s } = setup("malformed");
-  await assert.rejects(s.open({ terminal: "t9", cols: 80, rows: 24 }), (e) => e.kind === "protocol");
+  await assert.rejects(s.open({ address: "t9", cols: 80, rows: 24 }), (e) => e.kind === "protocol");
   await exited(s);
 });
 
 test("attach: a core that does not speak framed is refused as unsupported", async () => {
   const { s } = setup("old");
-  await assert.rejects(s.open({ terminal: "t9", cols: 80, rows: 24 }), (e) => e.kind === "unsupported" && /too old/.test(e.message));
+  await assert.rejects(s.open({ address: "t9", cols: 80, rows: 24 }), (e) => e.kind === "unsupported" && /too old/.test(e.message));
   await exited(s);
 });
 
@@ -114,13 +114,13 @@ test("attach: an unanswered attach times out and kills the child", async () => {
   const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "attach-")), "log");
   process.env.FAKE_HC_LOG = log;
   const s = new AttachStream({ command: process.execPath, args: [fake, "silent"], openTimeoutMs: 200 });
-  await assert.rejects(s.open({ terminal: "t9", cols: 80, rows: 24 }), (e) => e.kind === "timeout");
+  await assert.rejects(s.open({ address: "t9", cols: 80, rows: 24 }), (e) => e.kind === "timeout");
   await exited(s);
 });
 
 test("attach: the child exiting after our close still ends as detached", async () => {
   const { s, ends } = setup("closeexit");
-  await s.open({ terminal: "t9", cols: 100, rows: 30 });
+  await s.open({ address: "t9", cols: 100, rows: 30 });
   s.close();
   await until(() => ends.length);
   await exited(s);

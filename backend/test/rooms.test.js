@@ -2,7 +2,7 @@ import "./zh.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { roomsFrom } from "../src/model/rooms.js";
+import { roomsFromRaw as roomsFrom } from "./over-herdr.js";
 
 const fx = (n) => JSON.parse(fs.readFileSync(new URL(`./fixtures/${n}`, import.meta.url), "utf8"));
 const terminals = fx("core-snapshot.json");
@@ -117,6 +117,19 @@ test("room name: no terminal and empty folder is ~; folder basename otherwise", 
   assert.equal(nameOf(sp(), []), "~");
   assert.equal(nameOf(sp({ folder: "/a/b/folder-name" }), []), "folder-name");
 });
+test("room folder: a closed first terminal gives way to the next live one, not to the folder the space was made in", () => {
+  const block = (terminal) => ({ type: "block", content: { terminal } });
+  const space = sp({ folder: "/w/renamed-away", tabs: [
+    { id: "tb1", name: "", root: { type: "row", children: [block("t1"), block("t2")] } },
+    { id: "tb2", name: "", root: { type: "row", children: [block("t3")] } },
+  ] });
+  const room = (terms) => roomsFrom({ docs: { "": { spaces: [space] } }, terminals: terms }).rooms[0];
+  const closed = { ...term("t1", "/w/old"), state: "finished" };
+  assert.equal(room([closed, term("t3", "/w/now")]).folder, "/w/now", "another tab");
+  assert.equal(room([closed, term("t3", "/w/now")]).name, "now");
+  assert.equal(room([term("t3", "/w/now"), term("t2", "/w/split")]).folder, "/w/split", "the same tab first");
+  assert.equal(room([closed]).folder, "/w/renamed-away", "none live");
+});
 test("room name: remote first-terminal lookup uses machine prefix", () => {
   const terms = [term("t1", "/local/wrong"), term("vps/t1", "/home/u/code/right")];
   assert.equal(nameOf(sp(), terms, "vps"), "right");
@@ -141,4 +154,55 @@ test("rooms: every shell in a space is an office terminal, except a starting age
   const embedded = Object.fromEntries(shells.map((s) => [s.address, s.embedded]));
   assert.deepEqual(embedded, { t1: true, t2: true, t4: false, t5: false }, "t6 is in no space");
   assert.ok(people.some((p) => p.address === "t3") && !shells.some((s) => s.address === "t3"));
+});
+
+test("a person carries when their terminal was made, null when the core does not say", () => {
+  assert.equal(run().people.find((p) => p.address === "t7").created, terminals.find((x) => x.address === "t7").created_ms);
+  const old = terminals.map(({ created_ms, ...x }) => x);
+  assert.ok(run({ terminals: old }).people.every((p) => p.created === null));
+});
+
+// the secretary's terminal is its own part of the world: counts, floors and lists never see it
+const SEC = "shinazabu.secretary";
+const sec = (over = {}) => ({ address: "s1", state: "live", labels: { [SEC]: "abc123def456" }, status: { app: "claude-code", state: "idle" }, turn: 2, status_ms: 10, created_ms: 5, title: "Claude Code", ...over });
+
+test("secretary: the labelled terminal with this office's key is in no list", () => {
+  const r = run({ terminals: [sec()], secretaryKey: "abc123def456" });
+  assert.deepEqual([r.people, r.shells], [[], []]);
+  assert.deepEqual(r.secretary, {
+    address: "s1", room: null, tab: null, name: "秘书", app: "claude-code", state: "idle", seenTurn: 0, turn: 2,
+    since: 10, created: 5, parent: null, activity: null, title: "Claude Code", background: null, kind: "secretary",
+  });
+  // seen and background turns count for it as for anyone
+  assert.equal(run({ terminals: [sec({ status: { app: "claude-code", state: "done" } })], secretaryKey: "abc123def456" }).secretary.state, "done");
+  assert.equal(run({ terminals: [sec({ labels: { [SEC]: "abc123def456", "herdr.seen": "2" }, status: { app: "claude-code", state: "done" } })], secretaryKey: "abc123def456" }).secretary.state, "idle");
+});
+
+test("secretary: another office's is in no list and is not this one's; a shell or none at all is null", () => {
+  for (const secretaryKey of ["000000000000", undefined]) {
+    const r = run({ terminals: [sec()], secretaryKey });
+    assert.deepEqual([r.people, r.shells, r.secretary], [[], [], null]);
+  }
+  const shell = run({ terminals: [sec({ status: null, labels: { [SEC]: "abc123def456", "herdr.space": local.spaces[0].id } })], secretaryKey: "abc123def456" });
+  assert.deepEqual([shell.people, shell.shells, shell.secretary], [[], [], null]);
+  assert.equal(run().secretary, null);
+});
+
+test("secretary: its child agents and shells, at any depth, are in none of the lists", () => {
+  const space = { "herdr.space": local.spaces[0].id };
+  const terms = [
+    sec(), sec({ address: "c1", parent: "s1", labels: space }),
+    sec({ address: "c2", parent: "c1", labels: space }), sec({ address: "c3", parent: "s1", labels: space, status: null }),
+  ];
+  for (const secretaryKey of ["abc123def456", "000000000000"]) {
+    const r = run({ terminals: terms, secretaryKey });
+    assert.deepEqual([r.people, r.shells], [[], []]);
+    assert.equal(r.secretary?.address ?? null, secretaryKey === "abc123def456" ? "s1" : null);
+  }
+});
+
+test("secretary: one on another machine with the same key is not this office's; what an ended one started is still in no list", () => {
+  assert.equal(run({ terminals: [sec({ address: "vps/s1" })], secretaryKey: "abc123def456" }).secretary, null);
+  const child = { address: "c1", state: "live", parent: "s1", labels: {}, status: { app: "codex", state: "working" }, turn: 1 };
+  assert.deepEqual(run({ terminals: [sec({ state: "finished" }), child], secretaryKey: "abc123def456" }).people, []);
 });

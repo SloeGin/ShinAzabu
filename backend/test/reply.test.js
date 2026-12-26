@@ -413,6 +413,44 @@ test("answeredPrompt: AskUserQuestion answers as question → answer lines; anyt
   assert.equal(answeredPrompt({ type: "assistant" }), "");
 });
 
+// Claude Code's plan panel (cc-plugin-plan): the plan is a file under plans/<session>-drafts/, the reply only says that it is open
+const DRAFT = "/home/me/.claude/plans/07e5407e-b8be-4db6-a2d7-7bfefc0a4fef-drafts/plan-for-review.md";
+const planTurns = () => {
+  const user = (content, extra = {}) => L({ type: "user", message: { content }, ...extra });
+  const text = (t) => L({ type: "assistant", message: { content: [{ type: "text", text: t }] } });
+  const tool = (name, toolUseResult) => [L({ type: "assistant", message: { content: [{ type: "tool_use", name }] } }), user([{ type: "tool_result", content: "ok" }], { toolUseResult })];
+  const END = L({ type: "system", subtype: "turn_duration" });
+  return {
+    write: [user("plan it"), ...tool("Write", { type: "create", filePath: DRAFT, content: "# Plan\n\n1. use dense\n", originalFile: null }), text("The draft is open in the sidebar."), END],
+    ask: [user("what is dense?"), text("A grid mode."), END],
+    edit: [user("drop it"), ...tool("Edit", { filePath: DRAFT, oldString: "use dense", newString: "no dense, $& kept", originalFile: "# Plan\n\n1. use dense\n", replaceAll: false }), text("Changed."), END],
+    other: [user("fix"), ...tool("Write", { type: "create", filePath: "/home/me/app/docs/plans/a.md", content: "# Not a draft" }), text("Fixed."), END],
+    notice: [user("<task-notification>x</task-notification>", { origin: { kind: "task-notification" } })],
+    text,
+  };
+};
+test("lastReply: a plan drafted for the plan panel follows the reply that says it is open", () => {
+  const t = planTurns();
+  const shown = "The draft is open in the sidebar.\n\n---\n\n# Plan\n\n1. use dense";
+  assert.equal(lastReply(t.write.join("\n")), shown);
+  assert.equal(lastReply([...t.write, ...t.notice].join("\n")), shown, "a notice after the turn leaves it");
+  assert.equal(lastReply([...t.write, ...t.edit].join("\n")), "Changed.\n\n---\n\n# Plan\n\n1. no dense, $& kept", "an edited plan is shown whole, as it is now");
+});
+test("lastReply: the plan belongs to the turn that wrote it, and only drafts count", () => {
+  const t = planTurns();
+  assert.equal(lastReply([...t.write, ...t.ask].join("\n")), "A grid mode.");
+  assert.equal(lastReply([...t.write, ...t.notice, t.text("The task finished.")].join("\n")), "The task finished.", "a turn a notice started");
+  assert.equal(lastReply(t.other.join("\n")), "Fixed.");
+});
+test("history: each turn that wrote or changed the plan carries it", () => {
+  const t = planTurns();
+  assert.deepEqual(history([...t.write, ...t.ask, ...t.edit].join("\n"), 10).map((x) => x.reply), [
+    "Changed.\n\n---\n\n# Plan\n\n1. no dense, $& kept",
+    "A grid mode.",
+    "The draft is open in the sidebar.\n\n---\n\n# Plan\n\n1. use dense",
+  ]);
+});
+
 test("lastReply: a compaction's summary after the reply is no turn boundary — the reply is still the transcript's, not the screen's", () => {
   const J = (o) => JSON.stringify(o);
   const jsonl = [

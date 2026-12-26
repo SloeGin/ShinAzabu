@@ -1,5 +1,5 @@
 // How this launch runs (pure: unit-tested in test/nav.test.js).
-// - --world demo|busy|welcome: fake world and fake ops, no backend at all.
+// - --world demo|busy|welcome|sizes:…: fake world and fake ops, no backend at all.
 // - --shot / --perf against the real backend: a passive backend (SHINAZABU_PASSIVE=1): it never reaps forwards,
 //   never stops forwards on exit, never notifies and refuses live actions, so it is safe next to a running office.
 // - first launch (no onboarded flag, no tool flag): a normal run whose window opens on the welcome tour.
@@ -7,10 +7,25 @@
 
 import path from "node:path";
 
-export const FAKE_WORLDS = ["demo", "busy", "welcome"]; // must match renderer/fakeworld.js fakeWorld()
+import { knownWorld, WORLD_NAMES, USAGE_NAMES } from "./renderer/worldname.js";
+
+/** The value of --name in argv, written "--name value" or "--name=value"; "" when the value is missing, null without the option. */
+export function optionOf(argv, name) {
+  for (let i = 0; i < argv.length; i++) { if (argv[i] === name) return argv[i + 1] ?? ""; if (argv[i].startsWith(`${name}=`)) return argv[i].slice(name.length + 1); }
+  return null;
+}
+/** Why this launch must not go on, or null. A wrong world name would otherwise open the person's real office. */
+export function launchError({ world = null, themeDir = null, usage = null } = {}) {
+  if (world !== null && !knownWorld(world)) return `--world ${world}: no such fake world (${WORLD_NAMES.join(", ")}, sizes:<people>,<people>…)`;
+  if (usage !== null && !USAGE_NAMES.includes(usage)) return `--usage ${usage}: one of ${USAGE_NAMES.join(", ")}`;
+  if (usage !== null && world === null) return "--usage: only with a fake world (--world demo, busy or sizes:…)";
+  if (themeDir === "") return "--theme-dir: which folder?";
+  if (themeDir !== null && (world === null || world === "welcome")) return "--theme-dir: only with a fake world (--world demo, busy or sizes:…)";
+  return null;
+}
 
 export function launchMode({ world = null, shot = false, perf = false } = {}) {
-  const fake = FAKE_WORLDS.includes(world);
+  const fake = knownWorld(world);
   const tool = !!shot || !!perf;
   return {
     backend: !fake,

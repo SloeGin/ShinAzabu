@@ -1,8 +1,14 @@
 // Fake `hc connect` for tests. Usage: node fake-hc.js <scenario>
 // scenarios: basic | ooo (answers id 2 before id 1) | exit-once:<markerFile>
+// office:<file>: keeps its terminals and the local document in <file> ({ terminals, doc, screen? }), which the test edits too;
+// it may also hold machines (machine.list), docs (by machine), version (then doc.set works, tells who watches documents, and
+// refuses an old version) and exec (what every machine.exec prints);
+// a framed connection (a terminal drawer) is answered by fake-hc-framed.js
 // hold-snapshot (events snapshot after 1.2 s) | slow-machines (machine.list never answers)
 import fs from "node:fs";
 import readline from "node:readline";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 const scenario = process.argv[2] || "basic";
 const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
@@ -21,8 +27,59 @@ if (scenario.startsWith("die-after-first:")) {
   fs.writeFileSync(f, "1");
 }
 
+const officeFile = scenario.startsWith("office:") ? scenario.slice(7) : null;
+/** The answer of the office scenario, or undefined for a method it does not know. */
+function office({ method, params: p = {} }) {
+  const s = JSON.parse(fs.readFileSync(officeFile, "utf8")), x = s.terminals.find((y) => y.address === p.terminal);
+  const save = (result) => { fs.writeFileSync(`${officeFile}.tmp`, JSON.stringify(s)); fs.renameSync(`${officeFile}.tmp`, officeFile); return result; };
+  switch (method) {
+    case "events.subscribe": return { channel: "c1", seq: 1, terminals: s.terminals };
+    case "terminal.list": return { terminals: s.terminals.filter((y) => p.all || y.state === "live") };
+    case "doc.get": return { value: p.on ? s.docs?.[p.on] : s.doc, version: (p.on ? s.versions?.[p.on] : s.version) ?? 1 };
+    case "doc.set": {
+      if (s.version == null) return undefined;
+      const now = p.on ? (s.versions ??= {})[p.on] ?? 1 : s.version;
+      if (p.version !== now) return { error: { code: -1, message: "version conflict", data: { kind: "conflict" } } };
+      if (p.on) { s.docs[p.on] = p.value; s.versions[p.on] = now + 1; } else { s.doc = p.value; s.version = now + 1; }
+      return save({ version: now + 1 });
+    }
+    case "machine.list": return s.machines ? { machines: s.machines } : undefined;
+    case "terminal.get": return s.version == null ? undefined : x;
+    case "terminal.run": {
+      const address = `${p.on ? `${p.on}/` : ""}new${s.terminals.length + 1}`;
+      s.terminals.push({ address, state: "live", labels: p.labels ?? {}, argv: p.argv, cwd: p.cwd, parent: null, status: null, turn: 0, foreground: { pid: 1, name: "node", cwd: p.cwd }, created_ms: Date.now() });
+      return save({ address });
+    }
+    case "terminal.kill": x.state = "finished"; return save({});
+    case "terminal.rm": s.terminals = s.terminals.filter((y) => y !== x); return save({});
+    case "terminal.label": Object.assign(x.labels, p.labels); return save({});
+    case "terminal.send": return { turn: x.turn, status: x.status?.state };
+    case "terminal.read": return { text: s.screen ?? "" };
+    case "machine.exec": return s.exec == null ? { code: 1, stdout: "" } : { code: 0, stdout: Buffer.from(s.exec).toString("base64") };
+  }
+}
+
+/** An event for each change of the document, as the core sends to whoever subscribed to it. */
+function watchDoc() {
+  const version = () => JSON.parse(fs.readFileSync(officeFile, "utf8")).version;
+  let last = version();
+  if (last == null) return;
+  setInterval(() => {
+    const now = version();
+    if (now !== last) { last = now; send({ jsonrpc: "2.0", method: "event", params: { type: "doc", data: { name: "herdr-app" } } }); }
+  }, 30).unref();
+}
+
 rl.on("line", (line) => {
   const msg = JSON.parse(line);
+  if (first && officeFile && msg.params?.framed) {
+    rl.close();   // nothing more is in it: the client waits for the hello's answer
+    const framed = spawn(process.execPath, [fileURLToPath(new URL("./fake-hc-framed.js", import.meta.url)), "basic"], { stdio: ["pipe", "inherit", "inherit"] });
+    framed.stdin.write(line + "\n");
+    process.stdin.pipe(framed.stdin);
+    framed.on("exit", () => process.exit(0));
+    return;
+  }
   if (log) fs.appendFileSync(log, line + "\n");
   if (first) {
     first = false;
@@ -32,6 +89,12 @@ rl.on("line", (line) => {
     }
   }
   const ok = (result) => send({ jsonrpc: "2.0", id: msg.id, result });
+  const known = officeFile ? office(msg) : undefined;
+  if (known?.error) return send({ jsonrpc: "2.0", id: msg.id, error: known.error });
+  if (known !== undefined) {
+    if (msg.method === "events.subscribe" && msg.params?.docs) watchDoc();
+    return ok(known);
+  }
   switch (msg.method) {
     case "hello":
       return ok({ core: "fake", features: [], methods: [], framed: false, generation: 1 });

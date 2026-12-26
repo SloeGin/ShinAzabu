@@ -5,7 +5,7 @@ try {
   const a = process.argv.find((x) => x.startsWith("--shinazabu-scene="));
   if (a) {
     const o = JSON.parse(decodeURIComponent(a.slice("--shinazabu-scene=".length)));
-    for (const k of ["time", "weather", "view", "floor", "probes", "perf", "perfload", "world", "dev", "onboard", "weatherNotice", "machine", "focus", "walkin", "realweather", "open", "inbox", "form", "tags", "radial", "mod", "modstate", "modunread"]) if (typeof o[k] === "string") sceneOverrides[k] = o[k];
+    for (const k of ["time", "weather", "view", "theme", "floor", "probes", "perf", "perfload", "world", "dev", "onboard", "weatherNotice", "machine", "focus", "walkin", "realweather", "usage", "modslot", "themedir", "idle", "open", "inbox", "form", "tags", "radial", "mod", "modstate", "modunread"]) if (typeof o[k] === "string") sceneOverrides[k] = o[k];
   }
 } catch {}
 Object.freeze(sceneOverrides);
@@ -28,6 +28,13 @@ contextBridge.exposeInMainWorld("shinazabu", {
   onOpenPerson: (cb) => { ipcRenderer.on("shinazabu:open-person", (_e, a, entryId) => { if (typeof a === "string") cb(a, typeof entryId === "string" || typeof entryId === "number" ? entryId : undefined); }); },   // a notification was clicked
   finishWelcome: () => ipcRenderer.invoke("shinazabu:finish-welcome"),   // the tour ended: reopen in the real office
   replayWelcome: () => ipcRenderer.invoke("shinazabu:replay-welcome"),   // Settings: reopen on the welcome tour
+  // imported themes: main reads the folder, asks the person and remembers the answer; the page never can (theme-library.js)
+  themeList: () => ipcRenderer.invoke("shinazabu:theme-list"),
+  themePick: (id) => ipcRenderer.invoke("shinazabu:theme-pick", String(id)),
+  themeStart: (id) => ipcRenderer.invoke("shinazabu:theme-start", String(id)),
+  themeUp: (hash) => ipcRenderer.invoke("shinazabu:theme-up", String(hash)),
+  themeFailed: (hash, why) => ipcRenderer.invoke("shinazabu:theme-failed", String(hash), String(why)),
+  themeFolder: () => ipcRenderer.invoke("shinazabu:theme-folder"),
   // a dropped File's local path (Electron 32+ no longer puts it on the File); "" for things that are not local files
   pathForFile: (file) => { try { return webUtils.getPathForFile(file) || ""; } catch { return ""; } },
 });

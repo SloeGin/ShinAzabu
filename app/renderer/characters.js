@@ -8,7 +8,7 @@
 //             palettes: [{ id, name, hair, clothes }] }                              → named combos, R/G only
 // Fallback for a missing pose or facing: the same pose in the other facing → idle (same facing, then the other)
 // → the first frame of the first pose that has any.
-import { hash32 } from "./layout.js";
+import { hash32 } from "./hash.js";
 
 export const FACINGS = Object.freeze(["front", "back"]);
 export const FRAME_PATTERN = "{pose}_{facing}_{frame:02}.png";

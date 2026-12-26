@@ -503,7 +503,7 @@ test("toasts: a stack at the top left under the dock, newest on top, at most fou
   globalThis.document = doc;
   try {
     const { Toasts } = await import("../renderer/ui/dock.js");
-    const ts = new Toasts({ host: doc.body, ms: 60000 });
+    const ts = new Toasts({ host: doc.body, ms: 3000 });
     for (const n of [1, 2, 3, 4, 5]) ts.show({ title: `t${n}` });
     assert.deepEqual([...ts.root.children].map((e) => e.textContent), ["t5", "t4", "t3", "t2"], "newest first; the oldest goes");
     const css = readFileSync(new URL("../renderer/ui/styles.css", import.meta.url), "utf8");
@@ -588,6 +588,19 @@ test("cardRoom: the docked card's left margin, its widest and the same margin ag
 });
 
 // ---- the off-screen arrow ----
+test("the arrow stays between the secretary's panel on the left and the drawers on the right", () => {
+  let bounds; const locate = Object.assign(() => null, { offscreen: (_, b) => { bounds = b; return null; } });
+  const { doc, c } = coach({ locate });
+  const box = (cls, l, r) => { const e = doc.createElement("aside"); e.className = cls; e.getBoundingClientRect = () => ({ left: l, right: r, width: r - l }); doc.body.append(e); return e; };
+  c.show(bubbleFor({ step: "camera", page: 0 }, ctx()));
+  c.current = { ...c.current, mode: "hands", target: { person: "p" } };
+  c.update(); const free = bounds;
+  box("convo", 800, 1188); c.update();
+  assert.deepEqual([bounds.left, bounds.right], [free.left, 800 - free.left]);
+  box("convo secretary", 12, 400); c.update();
+  assert.deepEqual([bounds.left, bounds.right], [400 + free.left, 800 - free.left]);
+});
+
 test("locate.offscreen: a scene target off the canvas → the window edge (24 px in) toward it and the angle; on screen, behind flipped", () => {
   const doc = dom();
   class V3 { constructor() { this.x = 0; this.y = 0; this.z = 0; } set(x, y, z) { Object.assign(this, { x, y, z }); return this; } project() { this.x /= 10; this.y /= 10; return this; } }
