@@ -2,7 +2,7 @@
 // camera, mods) reads only what is declared here; a theme's own data travels in the `own` fields, which nobody else reads.
 //
 // Positions are world [x, z] in metres. Facing is a yaw: φ looks along (sin φ, cos φ), 0 = +z.
-// A paper person is always an agent or the secretary: a theme draws nothing else shaped like a person.
+// A paper person is always an agent, the secretary or "you" (you.js): a theme draws nothing else shaped like a person.
 
 export type XZ = [number, number];
 export interface Rect { name?: string; x0: number; x1: number; z0: number; z1: number }

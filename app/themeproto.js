@@ -4,7 +4,7 @@ import { join } from "node:path";
 const TYPES = { js: "text/javascript; charset=utf-8", json: "application/json; charset=utf-8", png: "image/png", webp: "image/webp" };
 
 // What the scene's frame may read beside the theme: the scene, the themes' shared parts, three.js, pictures. Not the page's own files.
-const SCENE_FILE = /^(scene\.html|frame\/(scene|shut)\.js|(scene|themes|assets|vendor\/three)\/[\w-][\w./-]*|(layout|seating|walk|characters|hash|agents|secretary|i18n|i18n-en|floor-plans)\.js)$/;
+const SCENE_FILE = /^(scene\.html|frame\/(scene|shut)\.js|(scene|themes|assets|vendor\/three)\/[\w-][\w./-]*|(layout|seating|walk|characters|hash|agents|secretary|you|i18n|i18n-en|floor-plans)\.js)$/;
 const SCENE_TYPES = { ...TYPES, html: "text/html; charset=utf-8", svg: "image/svg+xml" };
 /**
  * shinazabu-scene://<hash>/…: a page of its own per theme version. /theme/<path>: the theme's files as they were hashed

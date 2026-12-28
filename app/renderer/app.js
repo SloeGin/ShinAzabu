@@ -22,6 +22,7 @@ import { SettingsForm, formValues } from "./ui/settings.js";
 import { NameTags, typingTarget, takesSpace } from "./ui/nametags.js";
 import { QuickRadial } from "./ui/radial.js";
 import { Dock, Toasts } from "./ui/dock.js";
+import { youId } from "./you.js";
 import { SECRETARY, secretaryFigure, secretaryPick } from "./secretary.js";
 import { t, lang, saveLang } from "./i18n.js";
 import { tourOps } from "./tour/ops.js";
@@ -183,7 +184,10 @@ const ui = (() => {
   // the view (chat / terminal) an agent never opened before starts in: Settings, read when the backend connects
   // and the chat history kept (a change re-reads the open chats' posts)
   let agentView = "chat", chatHistory = null;
-  const loadAgentView = () => Promise.resolve(request("settings_get", {})).then((c) => { ({ agentView, chatHistory } = formValues(c)); }, () => {});
+  const loadAgentView = () => Promise.resolve(request("settings_get", {})).then((c) => { let you; ({ agentView, chatHistory, you } = formValues(c)); showYou(you); }, () => {});
+  /** The person at the keyboard on the floor (Settings → You); never on the welcome tour, which knows only agents. */
+  const showYou = (id) => { if (!welcome) window.__office?.setYou?.(youId(ov.you) || youId(id) || null); };
+  if (ov.you) showYou();
   if (connected()) loadAgentView();   // a fake world, or a backend that connected before this ran
   backend.on("status", (s) => { if (s === "connected" && !fakeState()) loadAgentView(); });
   /** Whom a drawer's address is in the scene: a mod nobody (null), the secretary (their terminal's address in the chat) their figure. */
@@ -307,7 +311,7 @@ const ui = (() => {
   }
   const replay = !fakeState() && window.shinazabu.replayWelcome ? () => window.shinazabu.replayWelcome() : null;
   const settings = new SettingsForm({ host, theme, imports, request, connected, getState, replay, weather: () => getState()?.weather ?? null, mods: () => getState()?.mods ?? [], areaResults: () => areaResults, onSaved: (v) => {
-    agentView = v.agentView;
+    agentView = v.agentView; showYou(v.you);
     if (v.chatHistory !== chatHistory) { chatHistory = v.chatHistory; panel.refreshPosts(); }
     toasts.show({ title: t("设置已保存") });
   } });

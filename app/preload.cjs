@@ -5,7 +5,7 @@ try {
   const a = process.argv.find((x) => x.startsWith("--shinazabu-scene="));
   if (a) {
     const o = JSON.parse(decodeURIComponent(a.slice("--shinazabu-scene=".length)));
-    for (const k of ["time", "weather", "view", "theme", "floor", "probes", "perf", "perfload", "world", "dev", "onboard", "weatherNotice", "machine", "focus", "walkin", "realweather", "usage", "modslot", "themedir", "idle", "open", "inbox", "form", "tags", "radial", "mod", "modstate", "modunread"]) if (typeof o[k] === "string") sceneOverrides[k] = o[k];
+    for (const k of ["time", "weather", "view", "theme", "floor", "probes", "perf", "perfload", "world", "dev", "onboard", "weatherNotice", "machine", "focus", "walkin", "realweather", "you", "usage", "modslot", "themedir", "idle", "open", "inbox", "form", "tags", "radial", "mod", "modstate", "modunread"]) if (typeof o[k] === "string") sceneOverrides[k] = o[k];
   }
 } catch {}
 Object.freeze(sceneOverrides);

@@ -43,6 +43,9 @@
    [Secretary] setSecretary({ state, attention }) puts one more figure at reception (reception.js) on whatever floor is shown, kept apart from
    the agents' records: no count, list, walk, wandering or cheer. working → sit_type, else sit_idle; blocked → stands and waves + "!"; attention (a list or report
    not looked at yet) → stands and waves without it. Body SECRETARY_BODY, never an agent's; until its art is packed SECRETARY_STAND_IN in fixed colours.
+   [You] setYou(id) puts the person at the keyboard on the floor (you.js), kept apart like the secretary: no count, list or pick. It stands in
+   the waiting area; while someone is selected (their panel is open) it walks over and stands beside them. It is told from the agents by what it
+   wears (one more instanced layer, made when first needed), its gold ring and the star above it.
    [Light budget] 0 new PointLights. [Sound] none.
    ===================================================================== */
 
@@ -50,10 +53,12 @@ import { standHeight } from "./stands.js";
 import {
   normalizeCharacter, frameKey, FACINGS, resolvePose, frameAt, poseDuration, facingFor, flipWidth, FLIP_S, lookFor, hexRgb,
 } from "../characters.js";
-import { walkGrid, findPath, waitingSpots, idleSpots } from "../walk.js";
+import { walkGrid, findPath, waitingSpots, idleSpots, isFree, pathLength } from "../walk.js";
 import { layoutKey } from "../layout.js";
 import { hash32 } from "../hash.js";
 import { SECRETARY } from "../secretary.js";
+import { YOU, characterOfYou, HATS, HAT_CELL, HAT_AT, HAT_SCALE, drawHat } from "../you.js";
+import HEADS from "../assets/characters/heads.js";
 import { ctex, mulberry32 } from "./style.js";
 
 const R = () => globalThis.THREE;
@@ -213,13 +218,13 @@ void main() {
   gl_FragColor = vec4(mix(uShade, uRing, ring), max(a, ring * 0.85));
 }`;
 const BUBBLE_VS = `
-attribute vec3 iPos; attribute vec2 iCell;   // cell index, size
+attribute vec3 iPos; attribute vec2 iCell;   // cell index (of 3), size
 uniform vec3 uRight; uniform vec3 uUp;
 varying vec2 vUv;
 void main() {
   vec2 q = position.xy - vec2(0.5, 0.0);
   vec3 wp = iPos + (uRight * q.x + uUp * q.y) * iCell.y;
-  vUv = vec2((iCell.x + position.x) * 0.5, position.y);
+  vUv = vec2((iCell.x + position.x) / 3.0, position.y);
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
 }`;
 const BUBBLE_FS = `
@@ -231,9 +236,9 @@ void main() {
   gl_FragColor = vec4(c.rgb * min(vec3(1.0), uLight * 1.06), c.a);
 }`;
 
-/** Bubble art: cell 0 = "！" (amber, approval needed), cell 1 = speech bubble with a green check (done). */
+/** Bubble art: cell 0 = "！" (amber, approval needed), cell 1 = speech bubble with a green check (done), cell 2 = a gold star (you). */
 function bubbleTexture() {
-  return ctex(256, 128, (g) => {
+  return ctex(384, 128, (g) => {
     if (!g.beginPath) return;   // node canvas stub
     const cell = (cx, draw) => { g.save(); g.translate(cx, 0); draw(); g.restore(); };
     const round = (x, y, w, h, r) => { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); };
@@ -257,8 +262,21 @@ function bubbleTexture() {
       g.strokeStyle = "#1c9c8c"; g.lineWidth = 11; g.lineCap = "round"; g.lineJoin = "round";
       g.beginPath(); g.moveTo(44, 50); g.lineTo(58, 64); g.lineTo(86, 34); g.stroke();
     });
+    cell(256, () => {
+      g.beginPath();
+      for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? 19 : 40; g.lineTo(64 + Math.cos(a) * r, 66 + Math.sin(a) * r); }
+      g.closePath(); g.lineJoin = "round";
+      for (const [lw, col] of [[22, "#ffffff"], [10, "#2a2230"]]) { g.lineWidth = lw; g.strokeStyle = col; g.stroke(); }
+      g.fillStyle = "#ffd36e"; g.fill();
+    });
   });
 }
+
+/** What "you" can wear, one cell each, in the order of HATS. */
+const hatTexture = () => ctex(HAT_CELL * HATS.length, HAT_CELL, (g) => {
+  if (!g.beginPath) return;   // node canvas stub
+  HATS.forEach((h, i) => { g.save(); g.translate(i * HAT_CELL, 0); drawHat(g, h); g.restore(); });
+});
 
 let _blackMask = null;
 /** 1×1 black mask for bodies without masks (no recolour); shared, never disposed. */
@@ -312,7 +330,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     uLight: { value: new T.Vector3(...STICKER_LIGHT) },
   };
   const fogU = () => ({ fogColor: { value: new T.Color() }, fogNear: { value: 1 }, fogFar: { value: 2000 }, fogDensity: { value: 0.00025 } });
-  const layers = bodies.map((b) => {
+  const stickerLayer = (b) => {
     const material = new T.ShaderMaterial({
       uniforms: { ...fogU(), uRight: U.uRight, uK: U.uK, uLight: U.uLight, uBase: { value: b.base }, uMask: { value: b.mask ?? blackMask() } },
       vertexShader: STICKER_VS, fragmentShader: STICKER_FS, side: T.DoubleSide, fog: true,
@@ -322,7 +340,9 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     mesh.frustumCulled = false; mesh.name = `people:${b.id}`; mesh.raycast = () => {};
     group.add(mesh);
     return { body: b, material, mesh, ...L, n: 0 };
-  });
+  };
+  const layers = bodies.map(stickerLayer);
+  let hats = null;                 // what "you" wears: a layer of its own, made when first needed
   const shadowMat = new T.ShaderMaterial({
     uniforms: { uRight: U.uRight, uShade: { value: new T.Color(0x15111f) }, uRing: { value: new T.Color(0xffd36e) } },
     vertexShader: SHADOW_VS, fragmentShader: SHADOW_FS, side: T.DoubleSide, transparent: true, depthWrite: false,
@@ -363,6 +383,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
   let lastFloor = null, selected = null, opened = new Set(), hovered = null, pickAt = null, cursor = "";
   let sec = null;                  // the secretary's record: not in recs / list, so no count, list or walk knows them
   const secSpot = { kind: "secretary", pos: [0, 0], facing: 0, stand: [0, 0] };
+  let me = null;                   // "you": likewise apart from everyone
   const known = (address) => (address === SECRETARY ? sec : recs.get(address)) ?? null;
   const face = { facing: "front", mirror: false };
   const v = { right: new T.Vector3(), toCam: { x: 0, z: 1 }, camR: { x: 1, z: 0 }, hd: { x: 0, z: 1 } };
@@ -467,6 +488,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     if (reset || pageChanged) for (const r of [...recs.values()]) remove(r);
     const instant = reset || pageChanged || first || clock < replaceUntil;
     if (floorChanged || !plan) spotSecretary(p);
+    if (me && (floorChanged || instant || planKey !== me.planKey)) { me.placed &&= !(floorChanged || instant); me.beside = undefined; me.planKey = planKey; }
     plan = p;
     const ovIx = new Map((p.overflow ?? []).map((a, i) => [String(a), i]));
     const spots = ovIx.size ? waitingSpots(p, ovIx.size, grid) : [];
@@ -540,6 +562,52 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     // waving: to the viewer, as agents do
     if (stand) drawSticker(sec, sec.x, PERSON.footY, sec.z, v.toCam.x + dx * 0.35, v.toCam.z + dz * 0.35, false, sec.state === "blocked" ? 1 : 0, PERSON.shadowStand[0], PERSON.shadowStand[1]);
     else drawSticker(sec, sec.x, secSpot.seatY, sec.z, dx, dz, true, 0, PERSON.shadowSeat[0], PERSON.shadowSeat[1]);
+  }
+
+  // ---------------------------------------------------------------- you
+  /** The id of a character of you.js | null: gone at once. Another character takes over where the last one stands. */
+  function setYou(id) {
+    const ch = characterOfYou(id), bi = ch ? bodies.findIndex((b) => b.id === ch.body) : -1;
+    if (bi < 0) { me = null; return; }
+    if (me?.character === ch.id) return;
+    if (!hats) { hats = stickerLayer({ id: "you-hats", base: hatTexture(), mask: null }); all.push(hats); }
+    me ??= Object.assign(makeRec(YOU, null), { kind: "you", placed: false, beside: undefined, planKey: null, greetUntil: -1 });
+    Object.assign(me, { character: ch.id, bi, hair: hexRgb(ch.hair), cloth: hexRgb(ch.clothes), hat: HATS.indexOf(ch.hat) });
+  }
+  /** Where "you" waits: the last of the waiting places, else in front of a door. */
+  function ownPlace() {
+    const w = waitingSpots(plan, Infinity, grid).pop();
+    return w ? { kind: "you", pos: w.pos, facing: w.facing } : { kind: "you", pos: doors[0]?.outside ?? [plan.center.x, plan.center.z], facing: 0 };
+  }
+  /** A free place beside someone's desk, near them, on nobody's chair or way, and not between them and the camera; null: none. */
+  function besideThem(address) {
+    const r = known(address), at = address === SECRETARY ? secSpot.pos : (r?.home ?? r?.target)?.pos;
+    if (!at) return null;
+    const others = [...Object.values(plan.seats ?? {}).flatMap((s) => [s.pos, s.stand]), secSpot.pos, secSpot.stand];
+    let best = null, least = Infinity;
+    for (const d of [0.9, 1.15, 1.4, 1.75]) for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2, dx = Math.sin(a), dz = Math.cos(a), pos = [at[0] + dx * d, at[1] + dz * d];
+      if (!isFree(grid, pos[0], pos[1]) || others.some((o) => Math.hypot(o[0] - pos[0], o[1] - pos[1]) < 0.62)) continue;
+      const cost = d + Math.max(0, dx * v.toCam.x + dz * v.toCam.z - 0.6) * 2 + Math.hypot(pos[0] - me.x, pos[1] - me.z) * 0.02;
+      if (cost < least) { least = cost; best = { kind: "you", pos, facing: Math.atan2(-dx, -dz), visit: true }; }
+    }
+    return best;
+  }
+  /** Goes to whoever is selected, else back to its own place; at once when it is new on this floor. */
+  function moveYou() {
+    me.beside = selected;
+    const to = (selected && besideThem(selected)) || ownPlace();
+    if (me.placed) routeTo(me, to); else { place(me, to); me.placed = true; }
+    me.hurry = me.route ? Math.max(1, pathLength(me.route) / 7) : 1;      // a long way takes no more than about five seconds
+  }
+  function drawYou(dt) {
+    if (me.beside !== selected) moveYou();
+    const walking = me.mode === "walk";
+    step(me, walking ? dt * me.hurry : dt);
+    if (walking && me.mode === "here" && me.target.visit) me.greetUntil = clock + 1.5;
+    setPose(me, me.mode === "walk" ? "walk" : clock < me.greetUntil ? "wave" : "idle");
+    if (me.mode === "here") { me.hx = Math.sin(me.target.facing); me.hz = Math.cos(me.target.facing); }
+    drawSticker(me, me.x, PERSON.footY, me.z, me.hx, me.hz, false, 3, PERSON.shadowStand[0] * 1.25, PERSON.shadowStand[1] * 1.25);
   }
 
   // ---------------------------------------------------------------- per frame
@@ -642,7 +710,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     const entry = body.table[rec.pose]?.[facing] ?? body.table.idle[facing];
     const fr = entry.frames, spec = entry.spec;
     const loop = spec.loop !== false || rec.pose === "cheer";   // cheer is only drawn while done (or held after it): it loops
-    const rc = fr[frameAt(rec.poseT, spec.fps, fr.length, loop)];
+    const at = frameAt(rec.poseT, spec.fps, fr.length, loop), rc = fr[at];
     const [ax, ay] = seat ? ch.seat : ch.foot;
     // sticker instance
     const L = layers[rec.bi], i = L.n++;
@@ -659,13 +727,25 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     // shadow
     const s = shadow.n++, SA = shadow.attrs;
     put(SA.iPos.array, s * 3, x, 0.03, z);
-    put(SA.iShadow.array, s * 4, sx, sz, PERSON.shadowAlpha, rec.address === selected ? 1 : rec.address === hovered ? 0.55 : 0);
+    put(SA.iShadow.array, s * 4, sx, sz, PERSON.shadowAlpha, rec === me || rec.address === selected ? 1 : rec.address === hovered ? 0.55 : 0);
+    if (rec === me) drawWorn(x, y, z, body.id, frameKey(entry.pose, entry.facing, at), ax, ay, sgn);
     // bubble above the head
     if (bub && bubble.n < bubble.cap) {
       const b = bubble.n++, BA = bubble.attrs;
-      put(BA.iPos.array, b * 3, x, y + (ay - rc.y0) * k + 0.06 + 0.025 * Math.sin(clock * 3 + rec.phase * 3), z);
+      put(BA.iPos.array, b * 3, x, y + (ay - rc.y0) * k + (rec === me ? 0.36 : 0.06) + 0.025 * Math.sin(clock * 3 + rec.phase * 3), z);
       BA.iCell.array[b * 2] = bub - 1; BA.iCell.array[b * 2 + 1] = PERSON.bubble;
     }
+  }
+
+  /** What "you" wears, on the head of the frame just drawn and a little before it. */
+  function drawWorn(x, y, z, body, key, ax, ay, sgn) {
+    const head = HEADS[body]?.[key];
+    if (!head) return;
+    const A = hats.attrs, i = hats.n++, s = HAT_SCALE, x0 = head[0] - ax - HAT_AT[0] * s, y1 = ay - head[1] + HAT_AT[1] * s;
+    put(A.iPos.array, i * 3, x + v.toCam.x * 0.03, y, z + v.toCam.z * 0.03);
+    put(A.iRect.array, i * 4, x0, y1 - HAT_CELL * s, x0 + HAT_CELL * s, y1);
+    put(A.iUv.array, i * 4, me.hat / HATS.length, 0, (me.hat + 1) / HATS.length, 1);
+    A.iMisc.array[i * 2] = sgn;
   }
 
   function update(dt) {
@@ -682,14 +762,14 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     const li = ctx.look?.sticker[ctx.weather?.name] ?? STICKER_LIGHT;
     U.uLight.value.set(li[0], li[1], li[2]);
 
-    for (const L of layers) L.n = 0;
-    shadow.n = 0; bubble.n = 0;
+    for (const L of all) L.n = 0;
     // capacity: everyone can be in one body, plus their shadows and bubbles
-    const n = recs.size + (sec ? 1 : 0);
+    const n = recs.size + (sec ? 1 : 0) + (me ? 1 : 0);
     for (const L of layers) ensure(L, n, ATTRS);
     ensure(shadow, n, { iPos: 3, iShadow: 4 }); ensure(bubble, n, { iPos: 3, iCell: 2 });
     for (let j = list.length - 1; j >= 0; j--) { const rec = list[j]; rec.drawn = false; step(rec, dt); if (!rec.removed) draw(rec); }
     if (sec && plan) drawSecretary(dt);
+    if (me && plan) drawYou(dt);
     for (const L of all) {
       L.geometry.instanceCount = L.n;
       for (const key in L.attrs) L.attrs[key].needsUpdate = true;
@@ -779,7 +859,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     get plan() { return plan; },
     get grid() { return grid; },
     get selected() { return selected; },
-    sync, update, pick, target, setSecretary,
+    sync, update, pick, target, setSecretary, setYou,
     /** Next full world (a reconnect / backend restart): people arriving within PERSON.replaceGrace sit down at once. */
     expectReplace() { replaceUntil = clock + PERSON.replaceGrace; },
     /** An office terminal printed output just now: its robot types for TERMINAL_ACTIVE_S (no robot art: nothing shows). */
@@ -818,6 +898,8 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     /** Where each wanderer is (tests, debug): address → spot kind | null. */
     get wandering() { const o = {}; for (const r of recs.values()) if (r.target?.kind === "spot") o[r.address] = r.target.what; return o; },
     get spots() { return idlePts; },
+    /** "You": { character, x, z, mode, beside } | null (tests, debug). */
+    get you() { return me && { character: me.character, x: me.x, z: me.z, mode: me.mode, beside: me.beside ?? null }; },
     /** Everyone drawn in the last frame, with the world point just above their head: [{ address, x, y, z }] (Space name tags). */
     heads() {
       const out = [];
@@ -851,11 +933,11 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
         if (cursor) canvas.style.cursor = "";
       }
       for (const r of [...recs.values()]) remove(r);
-      setSecretary(null);
+      setSecretary(null); setYou(null);
       for (let i = 0; i < holds.length; i++) if (doorOpen[i]) lastFloor?.setDoorOpen?.(i, false);
       ctx.scene.remove(group);
       for (const L of all) { L.geometry.dispose(); L.material.dispose(); }
-      bubbleTex.dispose();
+      bubbleTex.dispose(); hats?.body.base.dispose();
       for (const b of bodies) { b.base?.dispose(); b.mask?.dispose(); }
     },
   };

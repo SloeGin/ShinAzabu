@@ -28,7 +28,7 @@ async function open({ options, manifest }) {
   const plans = new FloorPlans({ theme, office, minFloor: fb ? { w: fb.maxX - fb.minX, d: fb.maxZ - fb.minZ } : null, selection: () => selected });
   const tellPlan = () => { const plan = plans.digest(), now = JSON.stringify([gen, plan]); if (now !== told) { told = now; say({ k: "plan", gen, plan }); } };
   plans.onChange(tellPlan);
-  const on = { office: { ...Object.fromEntries(["setView", "glideBy", "modEvent", "setSecretary", "setMods", "setUsage", "setRealWeather"].map((k) => [k, (...a) => office[k](...a)])), seek: (address, ring, size) => seekHead(office, address, ring, size) }, people: office.people, plans };
+  const on = { office: { ...Object.fromEntries(["setView", "glideBy", "modEvent", "setSecretary", "setYou", "setMods", "setUsage", "setRealWeather"].map((k) => [k, (...a) => office[k](...a)])), seek: (address, ring, size) => seekHead(office, address, ring, size) }, people: office.people, plans };
   // the pointer, as the page tells it (remote.js): this page never gets a real press
   const canvas = office.core.canvas; let cursor = "";
   const input = ({ k, type, ...e }) => canvas.dispatchEvent(new (type === "wheel" ? WheelEvent : PointerEvent)(type, { bubbles: type !== "pointerleave", cancelable: true, isPrimary: true, ...e }));

@@ -75,7 +75,7 @@ mods. So a change of theme moves the desks, not the desk numbers. A theme's priv
 
 Two rules hold in every theme:
 
-- A paper person is an agent (the secretary is one too). A theme draws nothing else shaped like a person.
+- A paper person is an agent (the secretary is one too), or the person at the keyboard, who always has a gold star above them (`renderer/you.js`, Settings → You; off until picked). A theme draws nothing else shaped like a person.
 - No roof or near wall that hides the inside.
 
 To add a theme, write its folder, list it in `themes/index.js` and run `node --test test/themes.test.js` in `app/`: every

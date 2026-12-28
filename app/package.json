@@ -16,7 +16,7 @@
     "test": "node --test test/*.test.js",
     "test:window": "node --test --test-concurrency=1 test-window/*.mjs",
     "typecheck": "tsc -p ../backend/tsconfig.json && tsc -p tsconfig.json",
-    "sync-characters": "node scripts/sync-characters.mjs",
+    "sync-characters": "node scripts/sync-characters.mjs && node scripts/you-characters.mjs",
     "build-web": "node scripts/build-web.mjs",
     "dist": "electron-builder --mac --arm64",
     "dist:linux": "electron-builder --linux --x64"

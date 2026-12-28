@@ -55,6 +55,7 @@ let sceneOverrides = Object.fromEntries([
   ["focus", argOf("--focus") ?? process.env.SHINAZABU_FOCUS],       // F5: close camera on this person's seat (address)
   ["walkin", argOf("--walkin") ?? undefined],
   ["realweather", argOf("--real-weather") ?? undefined],               // fake world only: rain|snow|fog[:light|medium|heavy] as if from the backend
+  ["you", argOf("--you") ?? undefined],                                // this character of yours, whatever Settings says (you.js)
   ["usage", argOf("--usage") ?? undefined],                            // fake world only: made-up subscriptions (0 | 1 | 3 | low | stale)
   ["open", argOf("--open") ?? undefined],                              // F6: open this person's conversation after load (address)
   ["form", argOf("--form") ?? undefined],                              // F7: open a form after load (new[:folder] | hire:<room> | ports[:<room>] | settings | spaces)

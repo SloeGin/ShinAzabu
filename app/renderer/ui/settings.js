@@ -6,6 +6,8 @@
 import { Dialog, mk, btn, field, segmented } from "./dialog.js";
 import { t, lang, saveLang, said } from "../i18n.js";
 import { themePicker } from "./theme-picker.js";
+import { youPicker } from "./you-picker.js";
+import { youId } from "../you.js";
 import { THEMES, DEFAULT_THEME } from "../themes/index.js";
 import { themeId, saveTheme } from "../theme-choice.js";
 import { SecretarySettings } from "./secretary-settings.js";
@@ -46,10 +48,10 @@ export function historyTurns(v) {
 }
 
 /** Form values → { error } | { args } (the exact settings_set args). */
-export function settingsArgs({ agentView, chatHistory, notifications, sound, realWeather = true, weatherCity = "", language = "en", theme = DEFAULT_THEME }) {
+export function settingsArgs({ agentView, chatHistory, notifications, sound, realWeather = true, weatherCity = "", language = "en", theme = DEFAULT_THEME, you = "" }) {
   const c = validateCity(weatherCity);
   if (!c.ok) return { error: c.error };
-  return { args: { settings: { agentView: view(agentView), chatHistory: historyTurns(chatHistory), notifications: !!notifications, sound: !!sound, realWeather: !!realWeather, weatherCity: String(weatherCity ?? "").trim(), language: language === "zh" ? "zh" : "en", theme: String(theme) } } };
+  return { args: { settings: { agentView: view(agentView), chatHistory: historyTurns(chatHistory), notifications: !!notifications, sound: !!sound, realWeather: !!realWeather, weatherCity: String(weatherCity ?? "").trim(), language: language === "zh" ? "zh" : "en", theme: String(theme), you: youId(you) } } };
 }
 
 /** The backend's config → form values (absent = on, as the notifier reads them). */
@@ -62,6 +64,7 @@ export const formValues = (cfg) => ({
   weatherCity: typeof cfg?.weatherCity === "string" ? cfg.weatherCity : "",
   language: cfg?.language === "zh" ? "zh" : "en", // absent = English
   theme: themeId({ themes: THEMES, saved: cfg?.theme }),
+  you: youId(cfg?.you),                            // absent = no figure
 });
 
 /** Shown under the language choice once another language is picked, written in that language. */
@@ -157,7 +160,7 @@ export class SettingsForm extends Dialog {
     this.tabs = new Map();
     this.panes = new Map();
     const themed = !!imports || Object.keys(themes).length > 1;
-    for (const [key, label] of [["general", t("通用")], ...(themed ? [["theme", t("主题")]] : []), ["agent", "Agent"], ["secretary", t("秘书")], ["mods", t("模组")], ["keys", t("快捷键")]]) {
+    for (const [key, label] of [["general", t("通用")], ...(themed ? [["theme", t("主题")]] : []), ["you", t("你")], ["agent", "Agent"], ["secretary", t("秘书")], ["mods", t("模组")], ["keys", t("快捷键")]]) {
       const b = mk("button", "dlg-tab", label);
       Object.assign(b, { type: "button" });
       b.setAttribute("role", "tab");
@@ -192,6 +195,8 @@ export class SettingsForm extends Dialog {
     this.themeSeg = themed ? themePicker({ themes, value: theme.id, imports, onChange: () => this._themeHint() }) : null;
     this.themeHelp = mk("div", "dlg-help dlg-theme-help", t("保存后窗口会用新主题重新加载；正在运行的 agent 不受影响"));
     if (this.themeSeg) { this.panes.get("theme").append(this.themeHelp, this.themeSeg.el); this._themeHint(); }
+    this.youPick = youPicker({ onChange: () => this.update() });
+    this.panes.get("you").append(mk("div", "dlg-help", t("你在办公室里的样子。打开一个 agent 的会话窗，你会走到他身边。")), this.youPick.el);
     general.append(mk("div", "dlg-section", t("提醒")));
     this.notifications = sw(t("系统通知"), t("有人等你批准、或做完了的时候，弹一条系统通知"));
     this.sound = sw(t("声音"), t("同时响一声（等批准和做完是两种声音）"));
@@ -323,19 +328,20 @@ export class SettingsForm extends Dialog {
     this.city.value = v.weatherCity;
     this.langSeg.set(v.language ?? "en");
     this.themeSeg?.set(v.theme ?? this.theme.id);
+    this.youPick.set(v.you ?? "");
     this._themeHint();
     this._langHint();
     this.refreshWeather();
   }
   /** The status line under Weather (also called by app.js when state.weather changes). */
   refreshWeather() { if (this.weatherEl) this.weatherEl.textContent = weatherLine(this.weather(), this.realWeather.checked); }
-  values() { return { agentView: this.viewSeg.value, chatHistory: Number(this.history.value), notifications: this.notifications.checked, sound: this.sound.checked, realWeather: this.realWeather.checked, weatherCity: this.city.value, language: this.langSeg.value, theme: this.themeSeg?.value ?? this.theme.id }; }
+  values() { return { agentView: this.viewSeg.value, chatHistory: Number(this.history.value), notifications: this.notifications.checked, sound: this.sound.checked, realWeather: this.realWeather.checked, weatherCity: this.city.value, language: this.langSeg.value, theme: this.themeSeg?.value ?? this.theme.id, you: this.youPick.value }; }
   blocked() { return !this.loaded; }
   update() {
     super.update();
     if (!this.realWeather) return;
     this.secretary?.render();
-    for (const el of [this.notifications, this.sound, this.realWeather, this.history, ...this.viewSeg.buttons.values(), ...this.langSeg.buttons.values()]) el.disabled = !this.loaded || this.busy;
+    for (const el of [this.notifications, this.sound, this.realWeather, this.history, ...this.viewSeg.buttons.values(), ...this.youPick.buttons.values(), ...this.langSeg.buttons.values()]) el.disabled = !this.loaded || this.busy;
     this.city.disabled = !this.loaded || this.busy || !this.realWeather.checked;
     this.renderMods();
   }

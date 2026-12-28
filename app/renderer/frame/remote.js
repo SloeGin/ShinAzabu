@@ -3,6 +3,7 @@
 // (frame/scene.js); here stand objects with createOffice's and FloorPlans' members, so the rest of the page does not know. All words
 // between them pass protocol.js.
 import { forFrame, fromFrame, knownOf } from "./protocol.js";
+import { youId } from "../you.js";
 
 /** What the scene hears of a pointer event. */
 const INPUT = ["clientX", "clientY", "button", "buttons", "ctrlKey", "metaKey", "shiftKey", "altKey", "deltaX", "deltaY", "deltaMode", "pointerType", "pointerId"];
@@ -80,6 +81,7 @@ export function overPort(port, { canvas, onClick, onCursor, onFail, onSteady = (
   /** @type {any} */ const office = {
     camera, core: { canvas }, people, get plan() { return plan; },
     setSecretary: (/** @type {any} */ s) => tell("office", "setSecretary", s ? { state: s.state ?? null, attention: s.attention === true } : null),
+    setYou: (/** @type {any} */ id) => tell("office", "setYou", youId(id) || null),
     setMods(/** @type {any} */ list) { mods = list; learn(); tell("office", "setMods", forFrame({ mods: list }).mods); },
     setUsage: (/** @type {any} */ list) => tell("office", "setUsage", forFrame({ usage: list }).usage), setRealWeather: (/** @type {any} */ w) => tell("office", "setRealWeather", forFrame({ weather: w }).weather),
     onAreaResult(/** @type {(r: any) => void} */ f) { areas.add(f); return () => areas.delete(f); },

@@ -254,6 +254,8 @@ export function createOffice(host, overrides = {}, theme = THEMES[DEFAULT_THEME]
     get people() { return people; },
     /** The secretary at reception: { state, attention } | null. The people layer keeps it across floors and rebuilds. */
     setSecretary(spec) { people?.setSecretary(spec); },
+    /** The person at the keyboard as a figure: the id of a character of you.js | null. Kept as the secretary is. */
+    setYou(id) { people?.setYou(id); },
     /** World corners of a tour target, for its outline box: { person } the sticker as drawn, { computer } the monitor,
      *  { sign } the space's sign → [{ x, y, z }] | null. */
     outline(target) {
