@@ -325,7 +325,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
   });
   const shadowMat = new T.ShaderMaterial({
     uniforms: { uRight: U.uRight, uShade: { value: new T.Color(0x15111f) }, uRing: { value: new T.Color(0xffd36e) } },
-    vertexShader: SHADOW_VS, fragmentShader: SHADOW_FS, transparent: true, depthWrite: false,
+    vertexShader: SHADOW_VS, fragmentShader: SHADOW_FS, side: T.DoubleSide, transparent: true, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
   const shadow = { material: shadowMat, ...layerGeometry(T, { iPos: 3, iShadow: 4 }, 16), n: 0 };
