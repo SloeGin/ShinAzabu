@@ -28,6 +28,8 @@ test("Claude asks, the window answers; with a part broken Claude is let go", { t
   const button = (text, inside = "document") => a.page.eval(`(() => { const b = [...${inside}.querySelectorAll("button")].find((x) => x.offsetParent && !x.disabled && x.textContent.includes(${JSON.stringify(text)})); b?.click(); return !!b; })()`);
   const says = (text) => a.page.eval(`!!document.querySelector(".hub-settings")?.textContent.includes(${JSON.stringify(text)})`);
   await until(() => a.page.eval("__office.people.heads().length > 0"), 20000, "the person");
+  // Without a GPU one picture takes up to a second, as long as a window has to say that it shows an ask. How it draws is tested in packed.mjs.
+  if (process.env.SHINAZABU_ARGS?.includes("swiftshader")) await a.page.eval("void (__office.core.render = () => {})");
   for (const b of ["Settings", "Agent", "Turn on"]) await until(() => button(b), 5000, b);
   assert.ok(await says("PermissionRequest"), "what will be written"); assert.equal(existsSync(join(home, ".claude/settings.json")), false);
   assert.ok(await button("Write it")); await until(() => says("Turn off"), 10000, "the hook"); await until(() => says("Running"), 10000, "the hub");
