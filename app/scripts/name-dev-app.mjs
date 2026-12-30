@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { putUuid, uuidOf } from "./own-identity.mjs";
 
 const KEYS = ["CFBundleName", "CFBundleDisplayName"];
 const LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
@@ -23,9 +24,24 @@ export function nameBundle(app, name) {
   return true;
 }
 
+/** Whether its program got a UUID of our own (see own-identity.mjs). An office that runs keeps the file it was started from. Never throws. @param {string} app @param {string} id */
+export function ownProgram(app, id) {
+  const file = path.join(app, "Contents/MacOS/Electron"), tmp = `${file}.${process.pid}.new`;
+  try {
+    const program = fs.readFileSync(file);
+    if (!putUuid(program, uuidOf(id))) return false;
+    fs.writeFileSync(tmp, program, { mode: 0o755 });
+    execFileSync("codesign", ["--force", "--sign", "-", "--identifier", id, tmp], quiet);   // macOS starts nothing whose signature is void
+    fs.renameSync(tmp, file); return true;
+  } catch { fs.rmSync(tmp, { force: true }); return false; }
+}
+
 if (process.platform === "darwin" && process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { productName } = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const { productName, build } = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   /** @type {any} */
   let electron = null; try { electron = createRequire(import.meta.url)("electron"); } catch { /* not installed: `electron .` says so */ }
-  if (typeof electron === "string" && electron.includes(".app/")) nameBundle(electron.slice(0, electron.indexOf(".app/") + 4), productName);
+  if (typeof electron === "string" && electron.includes(".app/")) {
+    const app = electron.slice(0, electron.indexOf(".app/") + 4);
+    ownProgram(app, `${build.appId}.dev`); nameBundle(app, productName);
+  }
 }

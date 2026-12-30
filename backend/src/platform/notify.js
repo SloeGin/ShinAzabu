@@ -56,6 +56,13 @@ export function notifier({ platform = process.platform, exec = defaultExec, sett
     return Promise.all(jobs).then(() => undefined);
   }
 
+  const needs = (p, rooms) => notify({ title: p.plan ? t("{name} 的计划等你批准", { name: p.name }) : t("{name} 需要你", { name: p.name }), body: roomName(rooms, p.room), sound: "blocked", address: p.address });
+  /** An ask came back from the remote: its person was blocked before, so observe() sees no change. */
+  function called(state, address) {
+    const p = agentsIn(state).find((x) => x.address === address);
+    if (p) needs(p, state?.rooms ?? []);
+  }
+
   function observe(state) {
     const people = agentsIn(state);
     const rooms = state?.rooms ?? [];
@@ -68,7 +75,7 @@ export function notifier({ platform = process.platform, exec = defaultExec, sett
       if (prev === undefined || prev === now) continue;
       if (prev === "plan" && p.state === "done") continue;   // its panel was closed: no turn finished
       if (p.state === "blocked") {
-        notify({ title: p.plan ? t("{name} 的计划等你批准", { name: p.name }) : t("{name} 需要你", { name: p.name }), body: roomName(rooms, p.room), sound: "blocked", address: p.address });
+        needs(p, rooms);
       } else if (p.state === "done" && p.kind !== "secretary") {   // its finished turns are no news
         notify({ title: t("{name} 完成了", { name: p.name }), body: roomName(rooms, p.room), sound: "done", address: p.address });
       }
@@ -76,7 +83,7 @@ export function notifier({ platform = process.platform, exec = defaultExec, sett
     for (const addr of [...last.keys()]) if (!seen.has(addr)) last.delete(addr);
   }
 
-  return { notify, observe };
+  return { notify, observe, called };
 }
 
 const roomName = (rooms, id) => rooms.find((r) => r.id === id)?.name ?? "";

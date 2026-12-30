@@ -10,6 +10,7 @@
 
 import { ConversationPanel } from "./conversation.js";
 import { TerminalDrawer } from "./terminal.js";
+import { can } from "../source.js";
 import { AgentViews } from "./views.js";
 import { SecretaryPanel } from "./standup.js";
 import { SECRETARY, isSecretaryAddress, secretaryNews, secretaryOn, secretaryPerson } from "../secretary.js";
@@ -113,9 +114,9 @@ export class Conversations {
    * and Esc for the office to ask the page (pageFocus, ModPanel#askKey, modKey). win: the window (its focus event).
    * onSpaces(): show the Spaces list (the Standup tab offers it when the secretary may read no space).
    */
-  constructor({ host, getState, request, connected, markdown, onActivate, onClose, onOpen = null, onModFocus = null, win = globalThis.window, drafts = new Drafts(), term = null, onTermActive = null, views = new AgentViews(), defaultView = () => "chat", motion = motionOk, localLabel = null, storage = globalThis.localStorage, minLeftFree = 0, onSpaces = null }) {
+  constructor({ host, getState, request, connected, markdown, onActivate, onClose, onOpen = null, onModFocus = null, win = globalThis.window, drafts = new Drafts(), term = null, onTermActive = null, views = new AgentViews(), defaultView = () => "chat", motion = motionOk, localLabel = null, storage = globalThis.localStorage, minLeftFree = 0, onSpaces = null, onGroup = null }) {
     this._minLeftFree = minLeftFree;
-    Object.assign(this, { host, getState, request, connected, markdown, onActivate, onCloseCb: onClose, onOpen, onModFocus, win, drafts, term, onTermActive, views, defaultView, motion, localLabel, storage, onSpaces });
+    Object.assign(this, { host, getState, request, connected, markdown, onActivate, onCloseCb: onClose, onOpen, onModFocus, win, drafts, term, onTermActive, views, defaultView, motion, localLabel, storage, onSpaces, onGroup });
     this.panels = [];            // left to right: a new one is put first (left of the open ones), the last stands at the right edge; the pinned one is before them all
     this.order = [];             // the same, most recently used first
     this.active = null;
@@ -142,6 +143,11 @@ export class Conversations {
   get addresses() { return this.panels.map((p) => p.address); }
   has(address) { return !!this._find(address); }
   _find(address) { return this.panels.find((p) => p.address === address) ?? (this.pinned && this.isSecretary(address) ? this.pinned : null); }
+  /** What is open of an agent, not folded into a strip: "chat" | "terminal" | null. */
+  viewOf(address) {
+    const p = this._find(address);
+    return !p || p.root.classList.contains("folded") ? null : p instanceof TerminalDrawer ? "terminal" : p === this.front && p.tab !== "chat" ? null : "chat";
+  }
   /** Whether this address is the secretary's: the fixed one, their terminal's now, or one they had since the office started. */
   isSecretary(address) {
     const st = this.getState();
@@ -175,6 +181,8 @@ export class Conversations {
     if (!address) return null;
     if (isModAddress(address)) return this._openMod(address, entryId);
     if (this.isSecretary(address)) return this.openSecretary({ conversation: "chat", terminal: "terminal" }[kind]);
+    const terminals = can(this.getState(), "terminal");
+    if (!terminals) kind = "conversation";
     if (!kind) {
       const isAgent = (this.getState()?.people ?? []).some((x) => x.address === address);
       const shown = this.panels.find((x) => x.address === address);
@@ -192,13 +200,15 @@ export class Conversations {
     this._layout();
     return p;
   }
+  /** One chat of somebody whose drawer is open. */
+  showChat(address, chat) { this.panels.find((x) => x.address === address)?.showChat?.(chat); }
   /**
    * An agent's drawer switches to "chat" or "terminal" in its place: the new drawer stands where the old one stood,
    * active (so first in the recency order), unfolded and focused. The view is remembered for next time.
    */
   switchView(address, view) {
     if (this.isSecretary(address)) return this.pinned ? this.openSecretary(view) : null;
-    if ((view !== "chat" && view !== "terminal") || isModAddress(address)) return null;
+    if ((view !== "chat" && view !== "terminal") || isModAddress(address) || (view === "terminal" && !can(this.getState(), "terminal"))) return null;
     this.views.set(address, view);
     const old = this.panels.find((x) => x.address === address);
     if (!old || (old instanceof TerminalDrawer) === (view === "terminal")) return old ?? null;
@@ -332,7 +342,7 @@ export class Conversations {
       ? new SecretaryPanel({ ...common, request: this.request, connected: this.connected, markdown: this.markdown, win: this.win, drafts: this.drafts, memo: this.standup, onSpaces: () => this.onSpaces?.(), ...more })
       : term
       ? new TerminalDrawer({ ...common, term: this.term, request: this.request, connected: this.connected, onActive: (a) => this.onTermActive?.(a), onResize: () => this._layout(), storage: this.storage, ...more })
-      : new ConversationPanel({ ...common, request: this.request, connected: this.connected, markdown: this.markdown, drafts: this.drafts, localLabel: this.localLabel, ...more });
+      : new ConversationPanel({ ...common, request: this.request, connected: this.connected, markdown: this.markdown, drafts: this.drafts, localLabel: this.localLabel, onGroup: this.onGroup, onLeft: (name) => this.onLeft?.(name), ...more });
     // a click anywhere on a strip (its name, its icon) opens it with the focus in it; the secretary's glowing for a list or
     // a report opens on that tab
     p.root.addEventListener("click", () => {

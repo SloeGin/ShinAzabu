@@ -12,7 +12,7 @@ export const OPEN_SPACE = "Open Space";
 
 /**
  * What the rest of the office needs of a plan, as plain data of its own: { machine, center, page, pages, seats: { address: { pos } },
- * zones: { id: { rect, color } }, modSlots: { near, meeting: { plot } } } | null.
+ * zones: { id: { rect, color } }, groups?: { id: { rect } }, modSlots: { near, meeting: { plot } } } | null.
  */
 export function digestOf(p, machine) {
   if (!p) return null;
@@ -20,6 +20,7 @@ export function digestOf(p, machine) {
   return {
     machine, center: { x: p.center.x, z: p.center.z }, page: p.page, pages: p.pages,
     seats: each(p.seats, (s) => ({ pos: [s.pos[0], s.pos[1]] })), zones: each(p.zones, (z) => ({ rect: rect(z.rect), color: z.color })),
+    ...(Object.keys(p.groups ?? {}).length ? { groups: each(p.groups, (g) => ({ rect: rect(g.rect) })) } : {}),
     modSlots: { near: { plot: rect(p.modSlots.near.plot) }, meeting: { plot: rect(p.modSlots.meeting.plot) } },
   };
 }
@@ -45,6 +46,11 @@ export class FloorPlans {
   /** Show a machine's floor now. */
   show(machine, opts = {}) { this.current = machine ?? null; this._apply(opts); this.changed(); }
   hold(on) { this.held = on; }
+  /** The next world is of other people altogether: no seats, closed spaces or floors of the last one. */
+  anew() {
+    for (const m of [this.plans, this.pages, this.inputs, this.missing, this.lastRooms, this.ghosts, this.forgotten]) m.clear();
+    clearTimeout(this.graceTimer); clearInterval(this.ghostTimer); this.graceTimer = this.ghostTimer = null; this.current = null;
+  }
   /** Past the cap a floor has pages (layout.js): the next one, round and round. */
   turnPage() { const p = this.plan; if (!p) return; this.pages.set(this.current, (p.page + 1) % p.pages); this.setWorld(this.world); }
   /** An agent / office terminal dismissed from Manage: drop the desk kept for it and replan (the pod may shrink). */
@@ -84,10 +90,10 @@ export class FloorPlans {
     for (const m of names) {
       const fw = floorWorld(this.world, m), people = [...fw.people, ...terminalMembers(fw.terminals)], { rooms, takeovers } = this._ghostRooms(m, fw.rooms);
       const page = this.pages.get(m) ?? 0;
-      const key = planInputsKey(rooms, people, { page, minFloor: this.minFloor });
+      const key = planInputsKey(rooms, people, { page, minFloor: this.minFloor, groups: fw.groups });
       if (this.plans.has(m) && this.inputs.get(m) === key) continue;
       const prev = takeOver(this.plans.get(m) ?? null, takeovers);
-      this.plans.set(m, planFloorLayout(rooms, people, prev, { theme: this.theme, minFloor: this.minFloor, page, now: Date.now(), forget: this._forgotten() }));
+      this.plans.set(m, planFloorLayout(rooms, people, prev, { theme: this.theme, minFloor: this.minFloor, page, groups: fw.groups, now: Date.now(), forget: this._forgotten() }));
       this.inputs.set(m, key); this.replans++;
     }
     const t = this.now();

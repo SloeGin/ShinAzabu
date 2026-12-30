@@ -2,7 +2,7 @@
   "name": "shinazabu-app",
   "productName": "Shin Azabu",
   "description": "A miniature 3D office for your AI agents, powered by herdr-core.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "license": "MIT",
   "homepage": "https://github.com/SloeGin/ShinAzabu",
@@ -12,7 +12,7 @@
   "scripts": {
     "prestart": "node scripts/name-dev-app.mjs",
     "start": "electron .",
-    "postinstall": "npm --prefix ../backend install --no-audit --no-fund",
+    "postinstall": "npm --prefix ../backend install --no-audit --no-fund && npm --prefix ../hub install --omit=dev --no-audit --no-fund",
     "test": "node --test test/*.test.js",
     "test:window": "node --test --test-concurrency=1 test-window/*.mjs",
     "typecheck": "tsc -p ../backend/tsconfig.json && tsc -p tsconfig.json",
@@ -71,11 +71,33 @@
         ]
       },
       {
+        "from": "../hub",
+        "to": "hub",
+        "filter": [
+          "package.json",
+          "src/**",
+          "hook/**",
+          "bin/**",
+          "!**/*.d.ts"
+        ]
+      },
+      {
+        "from": "../hub/node_modules",
+        "to": "hub/node_modules",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
         "from": "../skills",
         "to": "skills"
       }
     ],
+    "afterPack": "scripts/own-identity.mjs",
     "mac": {
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "Reaches your message broker for the remote control, when it is on your network."
+      },
       "icon": "icons/icon.icns",
       "category": "public.app-category.developer-tools",
       "target": [

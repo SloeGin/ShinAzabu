@@ -12,9 +12,58 @@
   built from. It is not in this repository; the header of `app/renderer/scene/office.js` explains how the comments
   use it, and the deviations from it are listed there and at the top of `themes/azabu/floor.js`, `themes/azabu/zones.js` and `scene/people.js`.
 
+## Sources: herdr or Orca
+
+Where the office's people come from is a `Source` (`backend/src/contracts/source.d.ts`): a board of rooms and people, the operations
+the page may ask for, and `can`, what a person can do with it. `backend/src/sources/index.js` makes the one that `source` in the config
+names (`herdr` when it names none); switching writes that and starts the backend anew. The page hides what `can` leaves out and the
+backend refuses it. `SHINAZABU_SOURCE` chooses for one run and locks the setting.
+
+`sources/orca/` talks to Orca through its command line only (`cli.js`, one short process a question, no shell):
+
+- `orca status` comes first, and nothing else is asked while Orca does not run, because other commands could start it.
+- `internal.cjs` asks Orca's own client for two lists its command line does not give: the bots' projects (`bots.list`) and the groups
+  (`bots.groups.list`). When they fail, everybody sits at "No project" and the groups come from the chats' titles.
+- `world.js` keeps the last answers, `bots.js` makes the scene of them, `talk.js` reads and sends, `seen.js` remembers what was looked at
+  (`orca-seen.json`). `serve.js` runs `orca serve` when the person presses the button, and only then; it is noted in `orca-serve.json`,
+  so that the next backend can end it when this one dies.
+- `manage.js` reads a group's room (`bots.groups.read`, made plain by `room.cjs`), writes to it (`bots.groups.send`: a message id is taken once, so a lost answer is
+  asked for again with the same id) and changes groups (`bots.groups.create`, `update`, `delete`). Orca takes that from its owner only, so the person pastes a
+  link made in Orca's settings for this computer; it is kept in `orca-link.json` (0600), refused when it is for any other address, and
+  given to `manage.cjs`, a process of its own, on stdin. The members and the revision are read right before a change, one change at a time,
+  and nothing is repeated when no answer comes. Never run `orca pair`: it makes Orca listen on every network. Bots cannot be made or deleted
+  from here, since Orca refuses that to its command line; the buttons open Orca. Closing a project is `orca repo hide`.
+- A Claude bot's asks come through the hub, which tells the chat they belong to.
+
+`SHINAZABU_ORCA` is the path of another `orca`. `backend/test/fake-orca.js` is a stand-in for it. `--world bots` shows Orca's bots without either.
+
+### What a source fills in
+
+The office knows five things and no source's words. A source (`backend/src/contracts/source.d.ts`) says what they are:
+
+| In the office | herdr | Orca |
+|---|---|---|
+| a space: desks with computers (`rooms`) | a space | a project |
+| a person (`people`) | an agent | a bot |
+| a group's place: a table without computers (`groups`) | none | a group chat |
+| working buddies (`people[].buddies`) | none yet | meant for workers; not connected yet |
+| a small robot at a desk (`shells`) | a terminal | none |
+
+**Working buddies** are helpers of a person that are too many or too short-lived to be people. A source gives two numbers,
+`buddies: { working: 23, failed: 1 }`, and nothing else is needed: the state goes to the page as it is, the theme draws it, and the person
+stays at the desk while `working` is above 0. The person's own `state` is not touched; a source that wants somebody who only waits for
+their buddies to look busy sets it to `working`. For Orca the place to fill it in is `sceneOf` in `sources/orca/bots.js`. A finished one is
+simply not counted any more (it is seen leaving); how long a failed one stays is the source's choice. `--world bots` shows some.
+
+**A list of them** is prepared, not built. A source that also gives `buddies.list` (`[{ id, name, state, note? }]`, `Buddy` in
+`contracts/source.d.ts`) makes the balloons and cylinders clickable: the page then gets the window event `buddies-click`
+(`{ address, x, y }`), also from an imported theme, which never sees the list itself. Nothing listens to it yet. To build the panel, listen in
+`app.js` beside `group-click` and show `buddyList(person)` (`renderer/buddies.js`); the list of members in `ui/group-panel.js` is a model.
+Without `list` a click goes to whatever is behind, as if they were not there.
+
 ## Terminals and agents
 
-The backend reaches its core through two interfaces, joined by a terminal's address:
+The herdr source reaches its core through two interfaces, joined by a terminal's address:
 
 | Interface | What it gives | Now |
 |---|---|---|
@@ -22,15 +71,39 @@ The backend reaches its core through two interfaces, joined by a terminal's addr
 | `Agents` (`backend/src/contracts/agents.d.ts`) | which agent runs in a terminal, its state, what it asks, answering | `backend/src/services/screen-agents.js`: the core's own report, and the ask read off the screen |
 
 `sources/herdr/` holds the connection (`hc connect`, stdio JSON-RPC), herdr's events and re-reads, its label names and the
-`herdr-app` documents. Outside it only `main.js` imports from there; `backend/test/boundary.test.js` fails when herdr's
+`herdr-app` documents. Outside it only `sources/index.js` imports from there; `backend/test/boundary.test.js` fails when herdr's
 requests or names appear in other backend code.
 
 To put another core in its place, write a class that implements `Terminals`, run `contract(…)` of
-`backend/test/terminals-contract.js` against it, and make it in `main.js`. Terminals already running carry the label names
+`backend/test/terminals-contract.js` against it, and make it in a source of its own. Terminals already running carry the label names
 in `sources/herdr/records.js`, so those must not change.
 
 `backend/test/behaviour.test.js` compares what herdr is asked and what the app is told with a recording. After a change that
 is meant to alter either, run `UPDATE_BEHAVIOUR=1 node --test test/behaviour.test.js` in `backend/` and read the diff.
+
+## Asks told by the agents (the hub)
+
+`hub/` is a small background program of its own. Agents tell it what they ask, and the office shows it and answers. It is developed and
+tested in [PSV_Agent_Remote](https://github.com/SloeGin/PSV_Agent_Remote), whose VS Code extension uses the same one. Here is a copy of what
+runs, never edited: change it there, commit, then `node tools/take-hub.mjs <checkout>`. `hub/FROM` names the commit, and a backend test
+fails when the files differ from it. Whoever needs it first copies it to `~/.local/share/agent-remote/` and
+starts it; it goes on when the office is closed.
+
+- **Claude Code:** two hooks in `~/.claude/settings.json` (`PermissionRequest`, and `PreToolUse` for questions) run `hub/hook/claude.sh`.
+  Settings → Agent shows the exact lines before it writes them, and takes out only its own. The script gives up by itself when the hub
+  does not answer; it then prints nothing and Claude asks in its own dialog. For an approval that dialog is open all the while
+  anyway. For a question it may not be, so a question is held only while the office's window can be seen.
+- **Codex:** one hired in the office has its own App Server (`backend/src/services/codex-pane.sh`); the hub joins that.
+- **Whose ask it is:** the terminal's id from the environment and, for Claude, the process in front of that terminal. An ask of nobody
+  in the office goes straight back.
+- **The remote:** `hub/src/remote/` is a layer of its own: the broker, the messages (`docs/remote-protocol.md` there), photos and voice. It imports
+  nothing of the hub. While a remote control is online in sofa mode, it is asked and the office only shows that;
+  **Answer here instead** moves the ask to the office. The broker and its login are in `broker.json` in the hub's folder, readable by you only.
+- **Codex elsewhere:** while the hub has the remote, Codex sessions on the shared App Server are on the remote as well, never in the office.
+- **What it does not guard against:** programs that run as the same person. They could answer as well, or change the settings.
+
+Tests use folders of their own: `AGENT_REMOTE_DIR` moves the hub, `SHINAZABU_APART=1` the app's data. In the fake world,
+`--ask told|tall|long|question|remote|terminal` shows one of each.
 
 ## Subscription usage
 
@@ -51,8 +124,8 @@ To add a subscription:
 
 ## Themes
 
-A theme is one office to look at: its floor plan, its furniture and what is outside the windows. There are two in
-`app/renderer/themes/`: `azabu/`, the office in Tokyo, and `ship/`, the work bay of a spaceship. `themes/index.js` lists them
+A theme is one office to look at: its floor plan, its furniture and what is outside the windows. There are three in
+`app/renderer/themes/`: `azabu/`, the office in Tokyo, `ship/`, the work bay of a spaceship, and `train/`, a train on the sea. `themes/index.js` lists them
 and names the default. The interface is `app/renderer/contracts/theme.d.ts`:
 
 | A theme gives | What for |
@@ -73,6 +146,13 @@ overrides it for one start. The welcome tour is always in `azabu`, because it ta
 Everything else is shared and reads only the plan: who has which desk (`seating.js`), walking (`walk.js`), people, camera and
 mods. So a change of theme moves the desks, not the desk numbers. A theme's private data goes in the `own` fields.
 
+**Places for groups:** Orca's bots can be in groups. `groups.js` decides which groups have a place and who has which seat there, the theme
+what the place is and where (`Theme.groups`, `Arrangement.groups`, `Desks.pickGroup`). Both themes have tables for up to four groups of
+twelve: round up to six, then a capsule (`themes/shared/capsule.js`); today's office gives one group of up to eight its long table.
+`--world bots:3,8,12` shows groups of these sizes. A theme without `groups` stays valid: a mark over the head then shows who is called to one.
+`gathered` (`groups.js`) says who is there: the members of the group whose chat is open, except those who work, have buddies at work or wait for an answer.
+When the chat is left they stay until they work or get bored (`people.js` sync `stays`): a stroll, then the desk; a click on one of them, or their panel, sends them there at once. The scene tells the theme who is there.
+
 Two rules hold in every theme:
 
 - A paper person is an agent (the secretary is one too). A theme draws nothing else shaped like a person.
@@ -83,6 +163,12 @@ listed theme is held to the rules in `tools/theme-kit/rules.mjs`. The rules toda
 sometimes moves other spaces when one opens or comes back. A new theme should need no exceptions. `examples/themes/corridor/`
 is a complete small theme to start from. Large surfaces should stay just under the glow threshold (`RENDER.bloom` in
 `scene/core.js`): a little lighter and whole walls glow.
+
+**Working buddies:** `buddies.js` reads the counts, `scene/buddies.js` tells the theme (`Theme.buildBuddies`) who has how many, by seat, and
+shows a plain number when the theme has no picture or its picture fails. Balloons at the chair in the office (`azabu/balloons.js`, six at
+most), small white cylinders that float on waves behind it on the ship, each on a dashed line from the head (`ship/drones.js`, four at most); with more, one of them carries the number of all. Both use
+`shared/flock.js`: one instanced mesh per part, whatever the number of people. One that is done leaves: a balloon rises and bursts, a cylinder
+rises through a portal; past the most that are drawn, one or two leave and others take their places.
 
 ### The spaceship
 
@@ -97,10 +183,28 @@ is a complete small theme to start from. Large surfaces should stay just under t
 - **Outside** (`ship/outside.js`): rain is a meteor shower, snow an aurora, fog cosmic dust. All of it is farther away than the
   camera gets, so nothing passes in front of people.
 
+### The sea train
+
+- **Places** (`train/places.js`, `train/arrange.js`). The first carriage always has the same length, with the rack, the dining corner and the
+  counter; spaces take the rest of it. Groups open the second carriage; there are at most three, then pages. Later carriages are 14, 19 or 23.8 m,
+  but the second keeps its full length while there is a third, or the third would move. The bookcase, gramophone and piano stand only
+  where nobody needs the room, so they are drawn with the desks, not with the shell.
+- **Only the line moves**, the sleepers and the gravel under them together (`train/sea.js`), 0.22 m/s: nothing near passes by, so nobody gets seasick. The torii never changes its place.
+- **The low sun** (`train/sun.js`, `train/mirror.js`): from 17:00 to 19:00, not in rain, snow or fog. Brass rail, gilt moulding and water mirror it toward the eye, so their light depends on where the camera is: on the water it is strongest when one looks toward the sun, as one narrow band that fades evenly, with short strokes of light on it; from the usual view, which has the sun behind it, only a few strokes are seen. The haze over the windows shines golden from everywhere. Keep what glows small: a larger surface over the glow's threshold becomes a white patch.
+- **The night sky** (`shared/stars.js`): the Spaceship's stars, here only above the horizon, at night, not behind rain, snow or fog. The water mirrors them.
+- **The water mirrors the scene** (`train/mirror.js`): the scene is drawn a second time, smaller. It is drawn before everything see-through.
+- **Patterns** (`train/patterns.js`) are drawn on canvases once and shared: haze, hemp leaf, sayagata, the milk glass.
+- **Furniture under the windows** must keep behind or before the curtains (z −2.73 to −2.66), or faces flicker where they meet.
+
 A theme can also be a folder outside the app (`examples/themes/corridor/`): `theme.json` and an `index.js` that exports
 `(sdk) => theme` and imports only its own files; `themes/sdk.js` is what it gets. Authors work from `docs/theme-prompt.md` with
 `tools/theme-kit/check.mjs` (the rules, in a process that may only read) and `tools/theme-kit/preview.mjs` (pictures). `--theme-dir` opens
 such a folder on a fake world. Neither tool says that a theme is safe to run.
+
+**What a theme supports.** Groups and working buddies are optional parts. `theme.json` lists those a theme has (`"supports": ["groups", "buddies"]`),
+`check` compares the list with the code, and `NEEDS` in `renderer/theme-supports.js` says which of them each source makes use of. When something is
+missing, Settings says so on the theme's card and on the Source page; nothing is refused. Orca needs only `groups` now: **who connects its workers adds
+`"buddies"` to that line.**
 
 **Imported themes** (Settings: "added by you") are what people have their own agent make, or get from elsewhere: programs the office knows nothing about. `theme-library.js` (main) reads `<configDir>/themes/`, asks in a native dialog, and remembers the yes for the hash of the files;
 the page can only list and pick. The theme, the 3D scene and the floor planning then run in `<iframe sandbox="allow-scripts">` on `shinazabu-scene://<hash>/`
@@ -140,6 +244,7 @@ In `app/`: `npm start -- <flags>` or `npx electron . <flags>`. Most flags also h
 | `--real-weather <w>` | Fake world only: pretend the backend reported `rain`, `snow` or `fog`, optionally with a fog level `:淡` `:中` `:浓` |
 | `--theme <id>` | This theme (`azabu`, `ship`), whatever Settings says. `SHINAZABU_THEME` |
 | `--theme-dir <folder>` | The theme in this folder, on a fake world only (`--world`) |
+| `--world bots` | Fake world: Orca's bots. their buddies come and go every 3 s. `bots:3,8,12`: groups of these sizes |
 | `--idle spots` | Fake world: every agent is idle and at one of the theme's idle spots from the start |
 | `--then <ms>` | With `--shot`: a second picture, `…-later.png`, that much later |
 | `--mod-slot meeting` | With `--mod-dir`: the mod in the meeting place instead of the near one |
@@ -293,6 +398,9 @@ The Electron version and the three.js, xterm.js 5.5.0, addon-fit 0.10.0 and addo
 upgrading means copying them again and checking sha256. The terminals draw with WebGL (the DOM renderer, xterm's
 fallback, lets rows with bold CJK or “ ” run past their columns) and fall back to the DOM renderer without it. Platform-specific notifications and sounds live in
 `backend/src/platform/`. The backend opens local files with `open` on macOS and `xdg-open` on Linux.
+
+`app/renderer/vendor/qrcode/qrcode.js` is `dist/qrcode.mjs` of the npm package `qrcode-generator` 2.0.4, sha256
+`ea91d7118a5395289170da848b7c6758b996163bfbccf312591ab65a4911b7c0`: it draws the code for pairing a remote.
 
 sha256 of the vendored three.js r128 files (`app/renderer/vendor/three/`):
 

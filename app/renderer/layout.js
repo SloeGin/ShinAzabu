@@ -4,6 +4,7 @@
 // colours and names, and the world split per machine. Deterministic: colours come from an FNV-1a hash of the id / address.
 
 import { seat } from "./seating.js";
+import { choose, groupsOfWorld, seatMembers } from "./groups.js";
 import { hash32 } from "./hash.js";
 export { hash32 };
 
@@ -35,14 +36,17 @@ export function roomName(r) {
 
 /**
  * plan(rooms, people, prev, opts) → Plan. rooms / people: this machine's only (the caller splits the world per machine).
- * opts: { theme, center = {x: 0, z: 0}, page = 0, minFloor?: {w, d}, now?, forget? } (see seating.js seat).
+ * opts: { theme, groups?: the floor's groups (floorWorld), center = {x: 0, z: 0}, page = 0, minFloor?: {w, d}, now?, forget? } (see seating.js seat).
  * @param {any[]} rooms @param {any[]} people @param {any} prev
- * @param {{ theme: import("./contracts/theme.d.ts").Theme, center?: { x: number, z: number }, page?: number, minFloor?: { w: number, d: number } | null, now?: number, forget?: Iterable<string> }} opts
+ * @param {{ theme: import("./contracts/theme.d.ts").Theme, center?: { x: number, z: number }, page?: number, minFloor?: { w: number, d: number } | null, now?: number, forget?: Iterable<string>, groups?: import("./groups.js").WorldGroup[] }} opts
  * @returns {import("./contracts/theme.d.ts").Plan}
  */
-export function plan(rooms, people, prev, { theme, center = { x: 0, z: 0 }, page = 0, minFloor = null, now, forget }) {
+export function plan(rooms, people, prev, { theme, center = { x: 0, z: 0 }, page = 0, minFloor = null, now, forget, groups = [] }) {
   const s = seat(rooms, people, prev, { theme: theme.id, slots: theme.slots, now, forget });
-  const a = theme.arrange(s.needs, prev?.theme === theme.id ? prev : null, { center, page, minFloor, away: s.away });
+  const byId = new Map(groups.map((g) => [g.id, g])), had = prev?.groups ?? {}, own = prev?.theme === theme.id;
+  const open = theme.groups ? choose(groups, people, Object.keys(had), theme.groups.most) : [];
+  const wants = open.map((id) => ({ id, members: Math.min(byId.get(id)?.members.length ?? 0, theme.groups?.seats ?? 0), own: own ? had[id]?.own : undefined }));
+  const a = theme.arrange(s.needs, own ? prev : null, { center, page, minFloor, away: s.away, groups: wants });
   /** @type {Record<string, any>} */ const seats = {};
   /** @type {Record<string, import("./contracts/theme.d.ts").Zone>} */ const zones = {};
   for (const [id, at] of Object.entries(a.zones)) {
@@ -55,7 +59,15 @@ export function plan(rooms, people, prev, { theme, center = { x: 0, z: 0 }, page
     }
   }
   for (const [id, r] of Object.entries(s.dealt.rooms)) r.own = a.places ? a.places[id] : a.zones[id]?.own;
-  return { ...a, zones, dealt: s.dealt, theme: theme.id, order: s.order, seats, overflow: s.overflow, gen: s.gen, retired: s.retired };
+  /** @type {Record<string, import("./contracts/theme.d.ts").Group>} */ const places = {}, who = new Map(people.map((p) => [String(p.address), p]));
+  for (const id of open) {
+    const g = byId.get(id), at = a.groups?.[id];
+    if (!g || !at) continue;
+    const was = Object.fromEntries((had[id]?.members ?? []).map((/** @type {any} */ m) => [m.address, m.seat])), busy = new Set(g.members.filter((m) => who.get(m)?.at === id));
+    const seatOf = seatMembers(g.members, at.seats.length, was, busy);
+    places[id] = { ...at, name: g.name, color: zoneColor(id).sign, members: g.members.map((m) => ({ address: m, name: who.get(m)?.name ?? "", seat: seatOf[m], here: busy.has(m) && seatOf[m] !== null })) };
+  }
+  return { ...a, zones, groups: places, dealt: s.dealt, theme: theme.id, order: s.order, seats, overflow: s.overflow, gen: s.gen, retired: s.retired };
 }
 
 /** Signature of what people walk by: equal keys ⇒ the walking grid, doors and idle spots can stay. */
@@ -64,15 +76,16 @@ export function layoutKey(p) {
   return JSON.stringify([p.theme, p.floor.w, p.floor.d, p.page, p.order.filter((id) => p.zones[id]).map((id) => {
     const z = p.zones[id];           // online is state (setState), not geometry
     return [id, z.name, z.color, z.rect, z.deskList.map((d) => [d.pos, d.facing, d.chair, d.approach])];
-  }), p.obstacles, p.doors, p.waiting, p.spots]);
+  }), p.obstacles, p.doors, p.waiting, p.spots, Object.values(p.groups ?? {}).map((g) => [g.id, g.rect, g.seats.map((/** @type {any} */ s) => s.chair)])]);
 }
 
 /** Signature of everything that can change a plan (rooms, people address/room/parent, page, minFloor); states excluded.
- * @param {any[]} rooms @param {any[]} people @param {{ page?: number, minFloor?: { w: number, d: number } | null }} [opts] */
-export function planInputsKey(rooms, people, { page = 0, minFloor = null } = {}) {
+ * @param {any[]} rooms @param {any[]} people @param {{ page?: number, minFloor?: { w: number, d: number } | null, groups?: import("./groups.js").WorldGroup[] }} [opts] */
+export function planInputsKey(rooms, people, { page = 0, minFloor = null, groups = [] } = {}) {
   return JSON.stringify([page, minFloor ? [minFloor.w, minFloor.d] : null,
     (rooms ?? []).map((r) => [r?.id, r?.name, r?.folder, r?.machine ?? null, r?.online !== false]),
-    (people ?? []).map((p) => [p?.address, p?.room, p?.parent ?? null])]);
+    (people ?? []).map((p) => [p?.address, p?.room, p?.parent ?? null, ...(groups.length ? [p?.at ?? null, p?.name ?? null] : [])]),
+    groups.map((g) => [g.id, g.name, g.members])]);
 }
 
 // ------------------------------------------------------------------ the world, per machine
@@ -84,19 +97,24 @@ export function machineList(world) {
   for (const r of world?.rooms ?? []) if (r?.machine != null) names.add(String(r.machine));
   return [null, ...[...names].sort((a, b) => a.localeCompare(b))];
 }
+/** A remote machine that is listed but not connected: its floor is grey. */
+export function machineDown(world, machine) {
+  const ms = (world?.machines ?? []).find((x) => x?.name === machine);
+  return Boolean(machine != null && ms && ms.state && ms.state !== "connected");
+}
 /**
- * One machine's rooms, people (agents only) and terminals (its office terminals: world.shells with embedded);
+ * One machine's rooms, people (agents only), groups and terminals (its office terminals: world.shells with embedded);
  * rooms of a machine that is not connected count as offline.
  */
 export function floorWorld(world, machine) {
   const m = machine ?? null;
-  const ms = (world?.machines ?? []).find((x) => x?.name === m);
-  const down = m != null && ms && ms.state && ms.state !== "connected";
+  const down = machineDown(world, m);
   const rooms = (world?.rooms ?? []).filter((r) => (r?.machine ?? null) === m).map((r) => (down ? { ...r, online: false } : r));
   const ids = new Set(rooms.map((r) => String(r.id)));
   const people = (world?.people ?? []).filter((p) => ids.has(String(p?.room)));
   const terminals = (world?.shells ?? []).filter((s) => s?.embedded === true && ids.has(String(s?.room)));
-  return { rooms, people, terminals };
+  // groups are the source's own, on this computer
+  return { rooms, people, terminals, groups: m === null ? groupsOfWorld(world) : [] };
 }
 /** Office terminals as desk members for plan() and the scene: kind "terminal", always "working" (the monitor runs code). */
 export function terminalMembers(terminals) {

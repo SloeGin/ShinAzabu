@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isAllowedNav, isExternalHttp, windowKey } from "./nav.js";
-import { launchError, launchMode, optionOf, backendEnv, backendArgs, hostMessage, isFirstRun, configFile, welcomeTransition } from "./mode.js";
+import { launchError, launchMode, optionOf, backendEnv, backendArgs, hostMessage, isFirstRun, configFile, welcomeTransition, restartDelay } from "./mode.js";
 import { readPackage } from "./theme-package.js";
 import { serveScene } from "./themeproto.js";
 import { ThemeLibrary, consentQuestion } from "./theme-library.js";
@@ -35,7 +35,7 @@ const modDir = argOf("--mod-dir") ? path.resolve(argOf("--mod-dir")) : null;
 // --theme-dir <folder> (fake world only, the theme kit's preview): the office in that theme, its files read once, here
 const themeDir = argOf("--theme-dir") ? path.resolve(argOf("--theme-dir")) : argOf("--theme-dir");
 const refuse = (why) => { console.error(why); app.exit(2); process.exit(2); };
-{ const why = launchError({ world: argOf("--world") ?? process.env.SHINAZABU_WORLD ?? null, themeDir, usage: argOf("--usage") }); if (why) refuse(why); }
+{ const why = launchError({ world: argOf("--world") ?? process.env.SHINAZABU_WORLD ?? null, themeDir, usage: argOf("--usage"), ask: argOf("--ask") }); if (why) refuse(why); }
 protocol.registerSchemesAsPrivileged(["shinazabu-mod", "shinazabu-scene"].map((scheme) => ({ scheme, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } })));
 const themePkg = themeDir ? await readPackage(themeDir) : null;
 if (themePkg && !themePkg.ok) refuse(themePkg.reasons.join("\n"));
@@ -56,6 +56,8 @@ let sceneOverrides = Object.fromEntries([
   ["walkin", argOf("--walkin") ?? undefined],
   ["realweather", argOf("--real-weather") ?? undefined],               // fake world only: rain|snow|fog[:light|medium|heavy] as if from the backend
   ["usage", argOf("--usage") ?? undefined],                            // fake world only: made-up subscriptions (0 | 1 | 3 | low | stale)
+  ["trouble", process.argv.includes("--trouble") ? "1" : undefined],  // fake world only: settings that need the person
+  ["ask", argOf("--ask") ?? undefined],                                // fake world only: the first ask as told by the agent (told | tall | long | question | remote | terminal)
   ["open", argOf("--open") ?? undefined],                              // F6: open this person's conversation after load (address)
   ["form", argOf("--form") ?? undefined],                              // F7: open a form after load (new[:folder] | hire:<room> | ports[:<room>] | settings | spaces)
   ["tags", argv.includes("--tags") ? "1" : undefined],                 // show the Space name tags after load (shots)
@@ -78,7 +80,7 @@ app.commandLine.appendSwitch("enable-blink-features", ["BlockingFocusWithoutUser
 // window only talks to 127.0.0.1; the backend is a process of its own and not concerned.
 app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1");
 // Only the person's own office uses its data folder: a second program in it, as for a picture or a test, rebuilds the caches the running one has open.
-if (!mode.singleInstance) {
+if (!mode.singleInstance || process.env.SHINAZABU_APART === "1") {   // SHINAZABU_APART: a test of the acting office (test-window/hub.mjs)
   const own = fs.mkdtempSync(path.join(os.tmpdir(), "shin-azabu-"));
   app.setPath("userData", own);
   // Chromium may still write a few small files after this: the system clears its temporary folder
@@ -163,16 +165,17 @@ function startBackend() {
   });
   child = c;
   let buf = "", got = false, startedAt = 0, scheduled = false;
-  const schedule = (why) => {
+  const schedule = (why, code = null) => {
     if (scheduled || quitting) return;
     scheduled = true;
     clearTimeout(firstTimer);
     if (child === c) { child = null; info = null; }
     // a run that lasted >= 30 s counts as healthy: restart fast again
     if (startedAt && Date.now() - startedAt >= STABLE_MS) delay = 1000;
-    console.error(`backend ${why}; restarting in ${delay} ms`);
-    retryTimer = setTimeout(startBackend, delay);
-    delay = Math.min(delay * 2, 10000);
+    const { wait, next } = restartDelay(code, delay);
+    console.error(`backend ${why}; restarting in ${wait} ms`);
+    retryTimer = setTimeout(startBackend, wait);
+    delay = next;
   };
   const firstTimer = setTimeout(() => {
     if (got) return;
@@ -202,7 +205,7 @@ function startBackend() {
   c.on("exit", (code, sig) => {
     clearTimeout(firstTimer);
     if (child === c) { child = null; info = null; }
-    schedule(`exited (${code ?? sig})`);
+    schedule(`exited (${code ?? sig})`, code);
   });
 }
 

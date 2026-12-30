@@ -2,6 +2,7 @@
 // first, then the mods' own entries (by mod, newest first). A badge on the button counts them (orange while any ask waits). Clicking an entry focuses that person in the
 // scene and opens their conversation. DOM text via textContent only (agent text is untrusted).
 import { t } from "../i18n.js";
+import { place } from "../source.js";
 import { agentsOf } from "../secretary.js";
 
 const machineOf = (address) => { const s = String(address ?? ""), i = s.indexOf("/"); return i < 0 ? null : s.slice(0, i); };
@@ -24,7 +25,7 @@ export function inboxItems(state, { localLabel = null } = {}) {
   const people = [...asks, ...dones].map((e) => {
     const d = describe(state, e.address);
     const first = String(e.question ?? "").split("\n").map((s) => s.trim()).filter(Boolean).slice(0, 2).join(" · ");
-    const line = e.kind === "done" ? t("完成了，有新回复") : e.plan ? t("计划写好了，等你批准") : e.readable && first ? first : e.readable ? t("请求权限") : t("无法读取，请在终端中处理");
+    const line = e.kind === "done" ? t("完成了，有新回复") : e.remote ? t("正在等 Remote 回答") : e.plan ? t("计划写好了，等你批准") : e.readable && first ? first : e.readable ? t("请求权限") : place(state).line;
     return { ...e, name: d.person?.name ?? e.address, roomName: d.roomName, machine: d.machine, floor: d.machine ?? localLabel ?? t("本机"), line };
   });
   // mods' own entries after them: enabled, valid mods in id order, each one's entries newest first

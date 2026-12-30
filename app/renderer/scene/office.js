@@ -43,6 +43,7 @@
 
 import { createCore } from "./core.js";
 import { createCamera } from "./camera.js";
+import { buddyLayer } from "./buddies.js";
 import { createPeople, makeBodies, atlasLoader } from "./people.js";
 import CHARACTERS from "../assets/characters/index.js";
 import { parseFloor, boundsOf } from "./bounds.js";
@@ -134,7 +135,9 @@ export function createOffice(host, overrides = {}, theme = THEMES[DEFAULT_THEME]
   const modPlots = createModPlots({ modPalette: look.modPalette, onResult: (r) => { for (const f of areaListeners) { try { f(r); } catch (e) { console.error(e); } } } });
   modPlots.attach(floor);
   // F4: the desk-pod zones of the shown machine (a sibling group of the frozen floor group)
-  let zones = null, zonePlan = null;
+  let zones = null, zonePlan = null, crowd = [], tablesSeen = 0;
+  /** The plan with those at a group's table marked as there who are: they stay a while after the group's chat was left. */
+  const withThere = (p) => (people && Object.keys(p.groups ?? {}).length ? { ...p, groups: Object.fromEntries(Object.entries(p.groups).map(([id, g]) => [id, { ...g, members: g.members.map((m) => ({ ...m, here: people.tableOf(m.address) === id })) }])) } : p);
   // F5: the sticker people of the shown floor (one instanced layer per body; textures shared by everyone)
   let people = null;
   try {
@@ -142,12 +145,15 @@ export function createOffice(host, overrides = {}, theme = THEMES[DEFAULT_THEME]
       camera: cam.camera, canvas: core.canvas, getFloor: () => floor, bodies: makeBodies(CHARACTERS, atlasLoader()),
       pickExtra: (ray) => zones?.pickScreen?.(ray) ?? null,      // a click on someone's computer = a click on them ({ address, distance })
       pickSign: (ray) => zones?.pickSign?.(ray) ?? null,        // a click on a space's sign: its quick radial ("sign-click", { room, distance })
+      pickGroup: (ray) => zones?.pickGroup?.(ray) ?? null,      // a click on a group's place: "group-click", { group, distance }
+      pickBuddies: (ray) => buddies.pick(ray),                 // a click on somebody's working buddies, when there is a list of them: "buddies-click"
       // a click on a mod's entry object ("mod:<id>") or the reception computer ("reception"): "thing-click". The
       // computer is only furniture in the welcome tour: its ring leads to Settings, which has nothing to set there
       pickThing: (ray) => { const r = overrides.world === "welcome" ? null : floor?.pickModEntry?.(ray); return nearestThing(modPlots.pick(ray), r ? { thing: "reception", distance: r.distance } : null); },
       onThingHover: (thing) => modPlots.hover(thing),
     });
   } catch (e) { console.error("people layer failed:", e); }
+  const buddies = buddyLayer(ctx, theme), headOf = (address) => people?.headOf(address) ?? null;
 
   // real weather from the backend (state.weather): rain / snow / fog on top of the time-of-day preset
   const choose = () => look.choose({ minutes: otm ?? minutesOf(new Date()), real: real.now, forced: ov.weather });
@@ -205,7 +211,8 @@ export function createOffice(host, overrides = {}, theme = THEMES[DEFAULT_THEME]
     floor?.update(dt, t);
     modPlots.update(dt);
     zones?.update(dt, t);
-    people?.update(dt);
+    people?.update(dt); buddies.update(dt, t, headOf);
+    if (people && zones && zonePlan && people.tablesVer !== tablesSeen) { tablesSeen = people.tablesVer; zones.setState(withThere(zonePlan), crowd); }
     weather.update(dt, t, cam.camera);
     core.render(dt);
     if (perf) { for (let k = 1; k < perfLoad; k++) core.render(0); perfFrame(t0, performance.now()); }
@@ -243,9 +250,9 @@ export function createOffice(host, overrides = {}, theme = THEMES[DEFAULT_THEME]
       if (reframe && ov.view) cam.setView(ov.view);      // keep the --view override across the first plan / floor switch
       // per-zone rebuilds: only zones whose geometry key changed are rebuilt; online and people are state
       if (!zones) { zones = theme.buildDesks(ctx, p, { detail: DETAIL }); force = false; }
-      zonePlan = p;
-      const r = zones.setState(p, persons, { force });
-      people?.sync(p, persons, { reset });
+      zonePlan = p; crowd = persons;
+      people?.sync(p, persons, { reset }); buddies.sync(p, persons, { reset });
+      const r = zones.setState(withThere(p), persons, { force }); tablesSeen = people?.tablesVer ?? 0;
       return r;
     },
     /** World-space seat anchor for F5: { position (y = seat top), facing, zone, slot, chair, desk, approach } | null. */
@@ -285,7 +292,7 @@ export function createOffice(host, overrides = {}, theme = THEMES[DEFAULT_THEME]
     dispose() {
       cancelAnimationFrame(raf); clearInterval(recheck);
       window.removeEventListener("resize", onResize);
-      people?.dispose(); people = null;
+      people?.dispose(); people = null; buddies.dispose();
       zones?.dispose(); zones = null;
       modPlots.dispose(); areaListeners.clear();
       floor?.dispose(); floor = null;

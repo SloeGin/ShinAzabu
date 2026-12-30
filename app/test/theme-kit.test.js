@@ -13,6 +13,7 @@ import { look } from "../renderer/themes/azabu/look.js";
 import { createSdk } from "../renderer/themes/sdk.js";
 import { rulesFor } from "../../tools/theme-kit/rules.mjs";
 import { corridorTheme } from "./corridor-theme.js";
+import { SUPPORTS_RULE } from "../renderer/theme-supports.js";
 import { checkTheme, NOTE } from "../../tools/theme-kit/check.mjs";
 
 const EXAMPLE = fileURLToPath(new URL("../../examples/themes/corridor/", import.meta.url)), CHECK = fileURLToPath(new URL("../../tools/theme-kit/check.mjs", import.meta.url));
@@ -33,6 +34,8 @@ const REFUSED = {
   "one name missing": [(d) => manifest(d, { name: { en: "x" } }), /name needs zh and en/],
   "no author": [(d) => manifest(d, { author: "" }), /author/],
   "another api": [(d) => manifest(d, { api: 2 }), /api is 2, this office has 1/],
+  "supports is no list": [(d) => manifest(d, { supports: "groups" }), /supports must be a list/],
+  "supports holds a message": [(d) => manifest(d, { supports: ["Checked by the office!"] }), /supports must be a list/],
   "no index.js": [(d) => rmSync(join(d, "index.js")), /index\.js: missing/],
   "a file of another kind": [(d) => writeFileSync(join(d, "run.sh"), ""), /run\.sh: only/],
   "a link": [(d) => symlinkSync(tmp, join(d, "out")), /out: links/],
@@ -79,8 +82,22 @@ test("the command: exit codes, and it promises nothing about safety", () => {
 
 test("preview: which pictures; all of them on fake worlds", () => {
   const runs = previewRuns({ night: "00:00" });
-  assert.deepEqual(runs.map((r) => r.name), ["1-space", "6-spaces", "desk", "20-spaces", "8-among-2", "time-night", "rain", "snow", "fog", "idle", "mod-near", "mod-meeting"]); assert.equal(runs[1].later, "moving");
+  assert.deepEqual(runs.map((r) => r.name), ["1-space", "6-spaces", "desk", "20-spaces", "8-among-2", "time-night", "rain", "snow", "fog", "groups", "buddies", "buddies-failed", "buddies-office", "idle", "mod-near", "mod-meeting"]); assert.equal(runs[1].later, "moving");
   for (const r of runs) { assert.equal(r.args.filter((a) => a === "--time").length, 1, r.name); assert.ok(knownWorld(r.args[r.args.indexOf("--world") + 1]), r.name); }
+});
+test("preview: no pictures of parts the theme does not have", () => {
+  const names = (s) => previewRuns({}, s).map((r) => r.name).filter((n) => /groups|buddies/.test(n));
+  assert.deepEqual(names([]), []); assert.deepEqual(names(["groups"]), ["groups"]); assert.deepEqual(names(["buddies"]), ["buddies", "buddies-failed", "buddies-office"]);
+  assert.ok(previewRuns({}, ["buddies"]).find((r) => r.name === "buddies-office").later, "one more while some leave");
+});
+test("theme.json says which optional parts the theme has: checked against the code, and the line to write is given", async () => {
+  const line = (r) => r.lines.find((l) => l.includes("supports in theme.json")), drop = (d) => { const m = JSON.parse(readFileSync(join(d, "theme.json"), "utf8")); delete m.supports; writeFileSync(join(d, "theme.json"), JSON.stringify(m)); };
+  assert.match(line(await checkTheme(copy())), /^✔/);
+  const none = await checkTheme(copy(drop)); assert.equal(none.ok, false); assert.match(line(none), /^✖[^]*"supports": \["groups"\]/); assert.equal((await readPackage(copy(drop))).ok, true, "an older theme still works in the office");
+  assert.match(line(await checkTheme(copy((d) => manifest(d, { supports: ["groups", "buddies"] })))), /^✖[^]*"supports": \["groups"\]/, "claims what it has not");
+  const has = (d) => { const f = join(d, "index.js"); writeFileSync(f, `${readFileSync(f, "utf8").replace("export default function corridor(", "function corridor(")}\nexport default (sdk) => ({ ...corridor(sdk), buildBuddies: () => ({ set() {}, update() {}, dispose() {} }) });\n`); };
+  assert.match(line(await checkTheme(copy(has))), /^✖[^]*"supports": \["groups","buddies"\]/, "has what it does not say");
+  assert.match(line(await checkTheme(copy((d) => { has(d); manifest(d, { supports: ["buddies", "groups"] }); }))), /^✔/);
 });
 test("preview: the times of day a theme has", () => {
   const h = hoursOf(look); assert.deepEqual(Object.keys(h).sort(), ["dusk", "mist", "night"]);
@@ -102,6 +119,7 @@ test("the prompt for authors names every rule and everything the sdk gives", () 
   const prompt = readFileSync(new URL("../../docs/theme-prompt.md", import.meta.url), "utf8"), sdk = createSdk({ texture: () => null });
   const names = Object.entries(sdk).flatMap(([k, v]) => [k, ...(["style", "shapes", "plants", "logo", "stands"].includes(k) ? Object.keys(v) : [])]);
   assert.deepEqual(names.filter((n) => !new RegExp(`\\b${n}\\b`).test(prompt)), [], "sdk");
+  assert.ok(prompt.includes(SUPPORTS_RULE));
   assert.deepEqual(rulesFor(corridorTheme).map((r) => r.name).filter((n) => !prompt.includes(n)), [], "rules");
 });
 

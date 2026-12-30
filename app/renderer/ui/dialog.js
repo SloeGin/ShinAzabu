@@ -22,6 +22,23 @@ export function field(labelText, control, hint) {
   return { row, label };
 }
 
+/** A thing that is on or off by itself, in one line: its name, how it is now, and what can be done. tone: "" | "ok" | "warn" | "err". */
+export function stateRow(name, state, tone, buttons) {
+  const row = mk("div", "set-row"), words = mk("div", "set-words"), now = mk("span", `set-state ${tone}`.trim(), state), bar = mk("div", "set-buttons");
+  now.setAttribute("role", "status");
+  words.append(mk("span", "set-name", name), now); bar.append(...buttons); row.append(words, bar);
+  return row;
+}
+
+/** An option in one line: its name (and a few words under it), and the control at the right. A checkbox is drawn as a switch, and the whole line presses it. */
+export function optionRow(name, control, words = null) {
+  const own = control.type === "checkbox", row = mk(own ? "label" : "div", "set-row"), text = mk("div", "set-words");
+  if (own) control.classList.add("set-switch");
+  text.append(mk("span", "set-name", name)); if (words) text.append(typeof words === "string" ? mk("span", "set-state", words) : words);
+  row.append(text, control);
+  return row;
+}
+
 /** A segmented choice (radio-like buttons). onChange(value). -> { el, value, set(v), buttons } */
 export function segmented(choices, value, onChange) {
   const el = mk("div", "dlg-seg");

@@ -786,12 +786,12 @@ test("settings: imported themes are listed with who made them; main is asked bef
     const imports = { list: async () => found, pick: async (id) => { calls.push(id); return answer; }, folder: () => { calls.push("folder"); } };
     const form = new SettingsForm({ host: dom().host, imports, themes: THEMES, theme: THEMES.azabu, reload: () => { reloads++; }, request: async (op, a) => (op === "settings_get" ? { ...cfg } : Object.assign(cfg, a.settings)) });
     await form.open(); await form.themeSeg.rescan(); const row = (id) => form.themeSeg.buttons.get(id);
-    assert.deepEqual([...form.themeSeg.buttons.keys()], ["azabu", "ship", "bamboo", "flaky", "trap"]); assert.match(row("bamboo").textContent, /竹林列车.*1\.2\.0.*<b>Someone<\/b>/); assert.equal(row("bamboo").querySelector("b"), null); assert.match(row("bamboo").querySelector("img").src, /^data:image\/png/);
+    assert.deepEqual([...form.themeSeg.buttons.keys()], ["azabu", "ship", "train", "bamboo", "flaky", "trap"]); assert.match(row("bamboo").textContent, /竹林列车.*1\.2\.0.*<b>Someone<\/b>/); assert.equal(row("bamboo").querySelector("b"), null); assert.match(row("bamboo").querySelector("img").src, /^data:image\/png/);
     assert.match(row("flaky").textContent, /没有反应/); assert.equal(row("flaky").disabled, false); assert.match(row("trap").textContent, /node:fs/); assert.equal(row("trap").disabled, true); row("trap").click(); assert.equal(form.themeSeg.value, "azabu");
     row("bamboo").click(); assert.equal(form.themeSeg.value, "bamboo"); await form.submit(); assert.deepEqual(calls, ["bamboo"]); assert.equal(cfg.theme, undefined, "nothing saved"); assert.equal(reloads, 0); assert.equal(form.isOpen, true); assert.equal(form.themeSeg.value, "azabu", "the old choice");
     row("bamboo").click(); answer = { refused: "index.js: imports node:fs" }; await form.submit(); assert.match(form.noteEl.textContent, /node:fs/); assert.equal(cfg.theme, undefined);
     row("bamboo").click(); answer = "use"; await form.submit(); assert.equal(cfg.theme, "bamboo"); assert.equal(reloads, 1);
-    await form.open(); assert.equal(form.themeSeg.value, "azabu", "what is on screen"); found = []; form.themeSeg.el.querySelector(".theme-rescan").click(); await new Promise((r) => setTimeout(r)); assert.deepEqual([...form.themeSeg.buttons.keys()], ["azabu", "ship"]); form.themeSeg.el.querySelector(".theme-folder").click(); assert.equal(calls.at(-1), "folder");
+    await form.open(); assert.equal(form.themeSeg.value, "azabu", "what is on screen"); found = []; form.themeSeg.el.querySelector(".theme-rescan").click(); await new Promise((r) => setTimeout(r)); assert.deepEqual([...form.themeSeg.buttons.keys()], ["azabu", "ship", "train"]); form.themeSeg.el.querySelector(".theme-folder").click(); assert.equal(calls.at(-1), "folder");
     const n = calls.length; row("ship").click(); await form.submit(); assert.equal(cfg.theme, "ship"); assert.equal(calls.length, n, "the office's own needs no question");
   } finally { globalThis.localStorage = before; }
 });
@@ -806,7 +806,7 @@ test("settings: a Shortcuts tab lists the keys with this platform's modifier, an
   for (const k of ["Esc", "Shift+⌘↓", "⌘↑", "⌘↓", "F11", "F1"]) assert.ok(keysOf(mac).includes(k), k);
   assert.ok(mac.mouse.length >= 5 && mac.mouse.every((r) => r.keys && r.what));
   const form = new SettingsForm({ host, request: async () => ({}) });
-  assert.deepEqual([...form.tabs.keys()], ["general", "theme", "agent", "secretary", "mods", "keys"]);
+  assert.deepEqual([...form.tabs.keys()], ["general", "theme", "agent", "remote", "secretary", "mods", "source", "keys"]);
   assert.equal(form.tabs.get("agent").textContent, "Agent");
   form.tabs.get("keys").click();
   const pane = form.panes.get("keys");
@@ -842,7 +842,7 @@ async function modsForm({ mods = modFixture(), results = new Map(), handlers = {
 test("settings: the weather line and the mod places are named by the theme", async () => {
   const { SettingsForm } = await import("../renderer/ui/settings.js"), { THEMES } = await import("../renderer/themes/index.js"), { setLang } = await import("../renderer/i18n.js");
   const said = { zh: "流星", en: "Meteors" }, theme = { slotNames: { near: { zh: "植物区", en: "Plants" }, meeting: { zh: "睡眠舱", en: "Pods" } }, weatherHint: said };
-  const hint = (f) => [...f.panes.get("general").querySelectorAll(".dlg-hint")].map((e) => e.textContent), areas = (th) => modRow(modFixture()[0], new Map(), th).areas.options.map((o) => o.label);
+  const hint = (f) => [...f.panes.get("general").querySelectorAll(".set-row")].map((e) => e.title), areas = (th) => modRow(modFixture()[0], new Map(), th).areas.options.map((o) => o.label);
   const { modRow } = await import("../renderer/ui/settings.js");
   assert.ok(hint(new SettingsForm({ host: dom().host, request: async () => ({}), theme })).includes("流星"));
   assert.ok(hint(new SettingsForm({ host: dom().host, request: async () => ({}), theme: THEMES.azabu })).includes("窗外的雨、雪、雾跟着所在地此刻的天气；天空和光照仍按本地时间"));
@@ -853,7 +853,7 @@ test("settings: the weather line and the mod places are named by the theme", asy
 test("settings mods tab: lists mods with status and reason", async () => {
   const results = new Map([["hello-fax", { error: "模型太高" }], ["ticker", { error: "stale" }], ["gone", { error: "gone too" }]]);
   const { form, row } = await modsForm({ results });
-  assert.deepEqual([...form.tabs.keys()], ["general", "theme", "agent", "secretary", "mods", "keys"]);
+  assert.deepEqual([...form.tabs.keys()], ["general", "theme", "agent", "remote", "secretary", "mods", "source", "keys"]);
   assert.equal(form.panes.get("mods").hidden, false);
   assert.deepEqual([...form.panes.get("mods").querySelectorAll(".mod-row")].map((r) => r.dataset.id), ["hello-fax", "broken", "ticker"]);
   const fax = row("hello-fax");
@@ -890,7 +890,7 @@ test("settings mods tab: first enable asks consent, then sends consent:true; lat
   box().click();
   assert.deepEqual(rec.ops("mod_set"), [], "nothing is sent before consent");
   assert.ok(consent(), "the consent text is shown inline");
-  assert.match(consent().textContent, /它自己的文件夹、网络（TCP/);
+  assert.match(consent().textContent, /以你的身份运行.*自己的文件夹.*任何网络地址/);
   assert.match(consent().textContent, /本机套接字.*模组进程里的一道检查.*不是系统沙箱/, "says plainly what keeps local sockets out");
   assert.equal(box().checked, false);
   consent().querySelector(".mod-consent-cancel").click();
@@ -990,7 +990,7 @@ test("settings: 中文 strings exist for every new key (every t() key in setting
   const keys = [...src.matchAll(/\bt\("((?:[^"\\]|\\.)*)"/g)].map((m) => JSON.parse(`"${m[1]}"`));
   assert.ok(keys.length > 70);
   assert.deepEqual(keys.filter((k) => !Object.hasOwn(EN, k)), []);
-  for (const k of ["打开模组文件夹", "重新扫描", "运行中", "已停止", "失败", "无效"]) assert.ok(keys.includes(k), k);
+  for (const k of ["模组文件夹", "重新扫描", "运行中", "已停止", "失败", "无效"]) assert.ok(keys.includes(k), k);
 });
 
 test("settings mods tab: a log line or status change from another mod updates its text in place; a focused select stays", async () => {
@@ -1104,4 +1104,11 @@ test("settings: every button that does something looks alike; only Save stands o
   const { SettingsForm } = await import("../renderer/ui/settings.js"); const form = new SettingsForm({ host: dom().host, replay: () => {}, imports: { list: async () => [], pick: async () => "cancel", folder: () => {} }, request: async () => ({}) }); await form.open();
   const choices = ".dlg-tab, .dlg-seg-btn, .theme-row, .dlg-x, .convo-x", acts = [...form.card.querySelectorAll("button")].filter((b) => !b.matches(choices) && b !== form.submitBtn);
   assert.ok(acts.length >= 10, String(acts.length)); assert.deepEqual([...new Set(acts.map((b) => [...b.classList].filter((c) => ["btn", "ghost", "primary", "dock-act", "mods-btn"].includes(c)).join(" ")))], ["btn ghost"]); assert.ok(form.submitBtn.classList.contains("primary"));
+});
+test("Settings: ↑ ↓ Home End go through the pages at the left, round and round; only the shown one is on the way of Tab", async () => {
+  const { host } = dom(), { SettingsForm } = await import("../renderer/ui/settings.js"), form = new SettingsForm({ host, request: async () => ({}) }), keys = [...form.tabs.keys()], bar = form.tabBar; form.showTab(keys[0]); form.root.hidden = false;
+  const press = (key, more = {}) => { const e = new (host.ownerDocument.defaultView.KeyboardEvent)("keydown", { key, bubbles: true, cancelable: true, ...more }); (host.ownerDocument.activeElement.closest(".dlg-tabs") ? host.ownerDocument.activeElement : bar).dispatchEvent(e); return form.tab; };
+  assert.equal(press("ArrowUp"), keys.at(-1)); assert.equal(press("ArrowDown"), keys[0]); assert.equal(press("ArrowDown"), keys[1]); assert.equal(press("End"), keys.at(-1)); assert.equal(press("Home"), keys[0]);
+  assert.equal(host.ownerDocument.activeElement, form.tabs.get(keys[0])); assert.equal(press("ArrowDown", { metaKey: true }), keys[0]); assert.equal(press("a"), keys[0]);
+  assert.deepEqual([...form.tabs.values()].filter((b) => b.tabIndex === 0).length, 1); assert.equal(bar.getAttribute("aria-orientation"), "vertical");
 });

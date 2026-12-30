@@ -9,6 +9,7 @@
 
 const LENGTHS = [24, 36, 48, 60], DEPTH = 14, LEFT = -12;          // the left end stays at x = −12
 const HEAD = 7.5, TAIL = 4, GAP = 0.8, DESK_W = 1.4, PAD = 0.4;     // before and after the desks; between spaces; a desk; a space's margin
+const GROUPS = { most: 2, seats: 6 };                               // groups meet at tables in the middle of the corridor, one behind the other
 const room = (len) => len - HEAD - TAIL;
 const LAST = room(LENGTHS[LENGTHS.length - 1]);
 
@@ -67,9 +68,21 @@ function arrange(needs, prev, opts) {
     return { box, plot: box, facing: side < 0 ? 0 : Math.PI };
   };
   const modSlots = { near: slot(1), meeting: slot(-1) };
+  /** @type {Record<string, import("../../../app/renderer/contracts/theme.d.ts").ArrangedGroup>} */ const groups = {};
+  const taken = opts.groups.map((g) => g.own);
+  for (const g of opts.groups) {
+    const i = /** @type {number} */ (g.own ?? [0, 1].find((k) => !taken.includes(k))); taken.push(i);       // the first or the second table, and that one for good
+    const x = left + 9.5 + i * 5;
+    const seats = Array.from({ length: GROUPS.seats }, (_, k) => {
+      const at = (/** @type {number} */ z, dx = 0) => /** @type {[number, number]} */ ([x + ((k >> 1) - 1) * 0.9 + dx, oz + (k % 2 ? -z : z)]);
+      return { chair: at(0.9), facing: k % 2 ? 0 : Math.PI, seatY: 0.5, stand: at(1.05, 0.45), approach: at(1.4) };
+    });
+    groups[g.id] = { id: g.id, rect: { x0: x - 2, x1: x + 1.6, z0: oz - 1.3, z1: oz + 1.3 }, sign: { pos: [x - 1.75, oz], facing: 0 }, seats, own: i };
+    obstacles.push({ name: `table:${g.id}`, x0: x - 1.4, x1: x + 1.4, z0: oz - 0.4, z1: oz + 0.4 }, { name: `sign:${g.id}`, x0: x - 2.1, x1: x - 1.4, z0: oz - 0.1, z1: oz + 0.1 });
+  }
   const far = 0.4 + w * 0.03;                   // the camera steps back as the bay grows
   return {
-    floor: { w, d: DEPTH }, center: { x: left + w / 2, z: oz }, page, pages, zones, obstacles, modSlots,
+    floor: { w, d: DEPTH }, center: { x: left + w / 2, z: oz }, page, pages, zones, groups, obstacles, modSlots,
     doors: [{ i: 0, inside: [right - 0.1, oz], outside: [right - 1, oz] }],
     waiting: Array.from({ length: 24 }, (_, i) => ({ pos: /** @type {[number, number]} */ ([right - 1.5 - 0.6 * (i % 4), oz + (i < 12 ? -1 : 1) * (1.5 + 0.6 * Math.floor((i % 12) / 4))]), facing: 0 })),
     spots: [], secretary: { pos: [left + 6, oz + 5], facing: Math.PI, seatY: 0.5, stand: [left + 6, oz + 4.2] },
@@ -117,16 +130,32 @@ export default function corridor(/** @type {any} */ sdk) {
     const T = sdk.THREE, group = new T.Group();
     ctx.scene.add(group);
     /** @type {Map<string, any>} */ const units = new Map(), crates = new Map();          // a terminal's robot stands on a crate, not on a chair
+    /** @type {Map<string, any>} */ const tables = new Map();
     let plan = first, desks = 0;
     const nearest = (/** @type {any} */ ray, /** @type {string} */ kind) => {
       const all = [...units.values()].flatMap((u) => u.children.filter((/** @type {any} */ o) => o.userData.kind === kind));
       return ray.intersectObjects(all, false)[0] ?? null;
     };
     const anchor = (/** @type {any} */ s) => ({ position: new T.Vector3(s.chair[0], s.seatY, s.chair[1]), facing: s.facing });
+    /** A table for each group, one block a seat: lit while its member is there. */
+    const showGroups = (/** @type {Record<string, import("../../../app/renderer/contracts/theme.d.ts").Group>} */ groups) => {
+      for (const [id, u] of tables) if (!groups[id] || u.userData.key !== JSON.stringify([groups[id].rect, groups[id].color])) { empty(u); tables.delete(id); }
+      for (const g of Object.values(groups)) {
+        let u = tables.get(g.id);
+        if (!u) {
+          u = new T.Group(); u.userData = { key: JSON.stringify([g.rect, g.color]) }; group.add(u); tables.set(g.id, u);
+          const x = (g.rect.x0 + g.rect.x1) / 2 + 0.2, z = (g.rect.z0 + g.rect.z1) / 2;
+          box(u, [2.8, 0.7, 0.8], [x, 0.35, z], 0x8a8478).userData = { group: g.id };
+          box(u, [0.6, 0.6, 0.1], [g.sign.pos[0], 0.6, g.sign.pos[1]], g.color).userData = { group: g.id };
+          g.seats.forEach((s, i) => { box(u, [0.3, 0.06, 0.1], [s.chair[0], 0.76, z + Math.sign(s.chair[1] - z) * 0.25]).userData = { seat: i }; });
+        }
+        for (const o of u.children) if (o.userData.seat != null) { const m = g.members.find((y) => y.seat === o.userData.seat); o.visible = !!m; o.material.color.setHex(m?.here ? g.color : 0x55524c); }
+      }
+    };
     return {
       detail, get desks() { return desks; },
       setState(p, people, { force = false } = {}) {
-        plan = p; desks = 0;
+        plan = p; desks = 0; showGroups(p.groups);
         const built = [], removed = [], state = new Map(people.map((x) => [String(x.address), x.state]));
         for (const [id, u] of units) if (force || JSON.stringify(p.zones[id]?.rect) !== u.userData.key || p.zones[id].desks !== u.userData.desks) { empty(u); units.delete(id); if (!p.zones[id]) removed.push(id); }
         for (const z of Object.values(p.zones)) {
@@ -154,7 +183,8 @@ export default function corridor(/** @type {any} */ sdk) {
       deskAnchor(zone, slot) { const d = plan.zones[zone]?.deskList[slot]; return d ? anchor(d) : null; },
       pickScreen(ray) { const h = nearest(ray, "screen"); return h?.object.userData.address ? { address: h.object.userData.address, distance: h.distance } : null; },
       pickSign(ray) { const h = nearest(ray, "sign"); return h ? { room: h.object.userData.room, distance: h.distance } : null; },
-      outline: () => null, update() {}, dispose() { for (const m of crates.values()) group.remove(m); empty(group); units.clear(); crates.clear(); },
+      pickGroup(ray) { const h = ray.intersectObjects([...tables.values()].flatMap((u) => u.children.filter((/** @type {any} */ o) => o.userData.group)), false)[0]; return h ? { group: h.object.userData.group, distance: h.distance } : null; },
+      outline: () => null, update() {}, dispose() { for (const m of crates.values()) group.remove(m); empty(group); units.clear(); tables.clear(); crates.clear(); },
     };
   }
 
@@ -165,7 +195,7 @@ export default function corridor(/** @type {any} */ sdk) {
   });
   return {
     slotNames: { near: { zh: "甲", en: "A" }, meeting: { zh: "乙", en: "B" } }, weatherHint: { zh: "没有天气", en: "No weather" },
-    slots: { max: 8, step: 1, distance: (a, b) => Math.abs(a - b) }, arrange,
+    slots: { max: 8, step: 1, distance: (a, b) => Math.abs(a - b) }, groups: GROUPS, arrange,
     shellKey: (p) => `${p.floor.w}@${p.center.x},${p.center.z}`,
     look: { presets: { cabin }, aliases: { day: "cabin" }, choose: () => ({ name: "cabin", overlay: null }), daylight: { cabin: 1 }, sticker: { cabin: [0.75, 0.76, 0.78] }, modPalette: { ...sdk.MOD_PALETTE, wood: 0xe6e1d7 } },
     buildShell, buildDesks,

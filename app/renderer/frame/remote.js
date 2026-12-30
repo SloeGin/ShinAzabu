@@ -16,7 +16,7 @@ const STEADY = 10;
 const OFFICE = ["setView", "glideBy", "modEvent"], PEOPLE = ["expectReplace", "setActive", "setOpen", "summon", "placeAtSpots"];
 
 /**
- * port: a MessagePort to the frame; canvas: the frame's element (its place on screen); onClick(type, detail): "person-click" | "sign-click" |
+ * port: a MessagePort to the frame; canvas: the frame's element (its place on screen); onClick(type, detail): "person-click" | "buddies-click" | "sign-click" | "group-click" |
  * "thing-click"; onCursor(cursor): what the pointer should look like; onFail(why): once, and nothing works after it;
  * onSteady(): once, when it has run well for a while.
  * → { office, plans, ready: Promise<meta>, fail(why), input(event), tick() }
@@ -90,9 +90,10 @@ export function overPort(port, { canvas, onClick, onCursor, onFail, onSteady = (
   for (const fn of OFFICE) office[fn] = (/** @type {any[]} */ ...a) => { call("office", fn, ...a); return true; };
   const plans = {
     get plan() { return plan; }, get current() { return current; }, onChange(/** @type {() => void} */ f) { changed = f; },
-    setWorld(/** @type {any} */ w) { world = w; learn(); const { machines, rooms, people: ps, shells } = forFrame(w); tell("plans", "setWorld", { machines, rooms, people: ps, shells }); changed(); },
+    setWorld(/** @type {any} */ w) { world = w; learn(); const { machines, rooms, people: ps, shells, groups } = forFrame(w); tell("plans", "setWorld", { machines, rooms, people: ps, shells, ...(groups ? { groups } : {}) }); changed(); },
     show(/** @type {any} */ m, /** @type {any} */ opts = {}) { const to = m ?? null; if (to !== current) plan = null; current = to; post({ k: "call", on: "plans", fn: "show", args: [to, opts], gen: ++gen }); changed(); },
-    hold: (/** @type {boolean} */ on_) => call("plans", "hold", on_), turnPage: () => call("plans", "turnPage"), forget: (/** @type {string} */ a) => { sent.delete("setWorld"); call("plans", "forget", String(a)); },
+    hold: (/** @type {boolean} */ on_) => call("plans", "hold", on_), turnPage: () => call("plans", "turnPage"),
+    anew() { plan = null; current = null; sent.delete("setWorld"); call("plans", "anew"); }, forget: (/** @type {string} */ a) => { sent.delete("setWorld"); call("plans", "forget", String(a)); },
   };
   /** A pointer event of the page, told to the scene. @param {any} e */
   const input = (e) => { if (e.type === "pointerup" && e.button === 0) released = performance.now(); if (isReady) post({ k: "input", type: e.type, ...Object.fromEntries(INPUT.filter((key) => key in e).map((key) => [key, e[key]])) }); };

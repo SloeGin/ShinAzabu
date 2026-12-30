@@ -53,7 +53,7 @@ test("settings shows Replay only when replayWelcome exists", async () => {
   const form = new SettingsForm({ host, request: async () => ({}), replay: () => replays++ });
   const b = form.panes.get("general").querySelector(".dlg-replay");
   assert.ok(b);
-  assert.equal(b.textContent, "Replay welcome tour");
+  assert.equal(b.textContent, "Play again");
   b.click();
   assert.equal(replays, 1);
 });

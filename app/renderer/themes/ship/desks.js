@@ -5,18 +5,19 @@ import { standFor, standMesh } from "../../scene/stands.js";
 import { C, add, box, group, rrect, slab, flat, chair, bake, free } from "./kit.js";
 import { PITCH } from "./places.js";
 import { signWidth, CHAIR_Y } from "./arrange.js";
+import { createTables } from "./tables.js";
 import { createScreens, STATES } from "./screens.js";
 
 const PI = Math.PI, R = () => globalThis.THREE;
 export const TILT = 25 * PI / 180;
 const TABLET = Object.freeze({ w: PITCH - 0.1, d: 0.96, y: 0.82, face: [PITCH - 0.22, 0.82] });
-const SIGN = Object.freeze({ h: 0.62, lean: 0.48, y: 0.05, past: 0.25 });
+export const SIGN = Object.freeze({ h: 0.62, lean: 0.48, y: 0.05, past: 0.25 });
 const DIM = 0.5;
 
 const mix = (a, b, k) => { const T = R(); return new T.Color(a).lerp(new T.Color(b), k).getHex(); };
-const darker = (c, k) => "#" + [16, 8, 0].map((b) => Math.round(((c >> b) & 255) * k).toString(16).padStart(2, "0")).join("");
+export const darker = (c, k) => "#" + [16, 8, 0].map((b) => Math.round(((c >> b) & 255) * k).toString(16).padStart(2, "0")).join("");
 /** A space's colours; offline ones are darker. */
-function colours(z) {
+export function colours(z) {
   const on = (c) => (z.online ? c : mix(c, 0x1a2030, DIM)), c = z.online ? z.color : 0x8a8e99;
   return { plate: on(mix(c, C.shell, 0.62)), deep: on(mix(c, 0x000000, 0.14)), white: on(C.white), grey: on(C.grey) };
 }
@@ -56,7 +57,7 @@ function tablet(p, d) { const t = group(p, d.pos[0], TABLET.y, d.pos[1], d.facin
 
 /** @type {import("../../contracts/theme.d.ts").Theme["buildDesks"]} */
 export function buildDesks(ctx, first, { detail = 3 } = {}) {
-  const T = R(), root = group(ctx.scene), screens = createScreens(), pick = new T.MeshBasicMaterial({ visible: false });
+  const T = R(), root = group(ctx.scene), screens = createScreens(), tables = createTables(root), pick = new T.MeshBasicMaterial({ visible: false });
   root.name = "workstations";
   // one chair, baked, is the pattern of all; its seat takes the space's colour
   const model = group(root), seatTint = toonMat({ color: 0xffffff }); chair(model, 0, 0, 0, seatTint); bake(model, "chair"); root.remove(model);
@@ -112,14 +113,17 @@ export function buildDesks(ctx, first, { detail = 3 } = {}) {
       for (const [id, s] of spaces) s.label(plan.zones[id], count[id] ?? 0);
       const now = JSON.stringify(Object.entries(plan.seats).map(([a, s]) => [a, s.zone, s.slot, known.get(a)?.state, known.get(a)?.kind]));
       if (built.length || removed.length || now !== snap) { snap = now; furnish(list); root.updateMatrixWorld(true); }
+      tables.setState(plan);
       return { built, removed };
     },
+    pickGroup: (ray) => (disposed ? null : tables.pick(ray)),
     seatAnchor(address, out) { const s = plan.seats[address]; return s ? { ...anchor(s, out), zone: s.zone, slot: s.slot, chair: s.chair, desk: s.desk, approach: s.approach } : null; },
     deskAnchor(zone, slot) { const d = plan.zones[zone]?.deskList[slot]; return d ? { ...anchor(d), desk: d.pos } : null; },
     pickScreen(ray) { const h = nearest(ray, [...hits.values()]); return h ? { address: h.object.userData.address, distance: h.distance } : null; },
     pickSign(ray) { const h = nearest(ray, [...spaces.values()].map((s) => s.hit)); return h ? { room: h.object.userData.room, distance: h.distance } : null; },
     outline(target) {
       const plain = (l) => l.map(({ x, y, z }) => ({ x, y, z }));
+      if (target?.group != null) { const c = tables.corners(target.group); return c ? plain(c) : null; }
       if (target?.sign != null) { const s = spaces.get(target.sign); return s ? plain(s.corners()) : null; }
       const h = target?.computer != null ? hits.get(target.computer) : null; if (!h) return null;
       const out = []; for (const x of [-0.5, 0.5]) for (const y of [-0.05, 0.06]) for (const z of [-0.5, 0.5]) out.push(new T.Vector3(x * TABLET.w, y, z * TABLET.d).applyMatrix4(h.matrixWorld));
@@ -128,7 +132,7 @@ export function buildDesks(ctx, first, { detail = 3 } = {}) {
     update(dt) { if (!disposed && layers?.lines.count) screens.update(dt); },
     dispose() {
       if (disposed) return; disposed = true;
-      for (const s of spaces.values()) s.dispose(); spaces.clear();
+      for (const s of spaces.values()) s.dispose(); spaces.clear(); tables.dispose();
       for (const l of layers?.all ?? []) l.dispose();
       for (const p of parts) p.geo.dispose(); for (const x of [plane, half, hitGeo]) x.dispose(); seatTint.dispose(); pick.dispose(); screens.dispose(); ctx.scene.remove(root);
     },

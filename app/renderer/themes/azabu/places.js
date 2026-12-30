@@ -3,6 +3,7 @@
 // what an idle agent may do, the secretary's place and the two mod plots. World coordinates; see contracts/theme.d.ts.
 import { planFloor, modBox } from "./floorplan.js";
 import { toWorld, podAcross } from "./arrange.js";
+import { TABLE } from "../shared/capsule.js";
 import { secretarySpot } from "./reception.js";
 
 export const SOFA_SEAT_Y = 0.44, STOOL_SEAT_Y = 0.66, CHAIR_SEAT_Y = 0.49;
@@ -12,7 +13,8 @@ const STAND_SIDE = 0.52, STAND_BACK = 0.08;
 /** The floor's amenities, columns and hub, every desk and each pod's sign end. */
 function obstacles(p, P) {
   const cx = p.center.x, cz = p.center.z, S = p.pod, out = [];
-  for (const r of [...P.amenities, ...P.columns, P.hub]) out.push({ name: r.name, x0: r.x0 + cx, x1: r.x1 + cx, z0: r.z0 + cz, z1: r.z1 + cz });
+  const long = Object.values(p.groups ?? {}).find((g) => g.long);
+  for (const r of [...P.amenities, ...P.columns, P.hub]) out.push({ name: long && r === P.hub ? `hub:${long.id}` : r.name, x0: r.x0 + cx, x1: r.x1 + cx, z0: r.z0 + cz, z1: r.z1 + cz });
   const A = podAcross(S);
   for (const z of Object.values(p.zones ?? {})) {
     const [hw, hd] = z.axis === "z" ? [S.deskD / 2, S.deskW / 2] : [S.deskW / 2, S.deskD / 2];
@@ -20,6 +22,11 @@ function obstacles(p, P) {
     // the +along end: sign, snake plant and low cabinet across the whole pod width
     const a = toWorld(z.origin, z.ry, z.len - S.margin - S.sign, -A / 2), b = toWorld(z.origin, z.ry, z.len, A / 2);
     out.push({ name: `sign:${z.id}`, x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), z0: Math.min(a[1], b[1]), z1: Math.max(a[1], b[1]) });
+  }
+  for (const g of Object.values(p.groups ?? {})) {
+    const [x, z] = g.sign.pos, half = 0.42;                       // the sign is turned to the camera: a square is near enough
+    out.push({ name: `sign:${g.id}`, x0: x - half, x1: x + half, z0: z - half, z1: z + half });
+    if (g.table) { const r = g.rect, k = g.table.k * (TABLE.half - TABLE.top); out.push({ name: `table:${g.id}`, x0: r.x0 + k, x1: r.x1 - k, z0: r.z0 + k, z1: r.z1 - k }); }
   }
   return out;
 }
@@ -63,10 +70,11 @@ function spots(p, P) {
   // lounge sofa (faces +z): down the side of the coffee table, then onto the seat; the cat has the left cushion
   const lg = P.lounge, lc = (lg.x0 + lg.x1) / 2, side = lc + 0.95;
   for (const u of [0, 0.62]) add(`sofa${u}`, "sofa", [lc + u, lg.z0 + 1.08], 0, { front: [side, lg.z1 + 0.35], via: [[side, lg.z0 + 1.6], [lc + u, lg.z0 + 1.6]], sit: true, seatY: SOFA_SEAT_Y });
-  // the hub's long table: the +z row (faces −z) from the open side; of the −z row only the chair clear of the whiteboard
+  // the hub's long table, unless a group has it: the +z row (faces −z) from the open side; of the −z row only the chair clear of the whiteboard
   const hb = P.hub, hx = (hb.x0 + hb.x1) / 2, hz = (hb.z0 + hb.z1) / 2;
-  for (let i = 0; i < 4; i++) { const u = -1.2 + i * 0.8; add(`hub+${i}`, "hub", [hx + u, hz + 1.0], PI, { front: [hx + u, hb.z1 + 0.35], sit: true, seatY: CHAIR_SEAT_Y }); }
-  add("hub-3", "hub", [hx + 1.2, hz - 0.7], 0, { front: [hx + 1.2, hb.z0 - 0.35], sit: true, seatY: CHAIR_SEAT_Y });
+  const free = !Object.values(p.groups ?? {}).some((g) => g.long);
+  if (free) for (let i = 0; i < 4; i++) { const u = -1.2 + i * 0.8; add(`hub+${i}`, "hub", [hx + u, hz + 1.0], PI, { front: [hx + u, hb.z1 + 0.35], sit: true, seatY: CHAIR_SEAT_Y }); }
+  if (free) add("hub-3", "hub", [hx + 1.2, hz - 0.7], 0, { front: [hx + 1.2, hb.z0 - 0.35], sit: true, seatY: CHAIR_SEAT_Y });
   // plants: monsteras on the window side (even back fillers), fiddle-leaf figs on the left glass (every third)
   P.backFill.forEach((r, i) => { if (i % 2 === 0) add(`plant-b${i}`, "plant", [(r.x0 + r.x1) / 2, r.z1 + 0.45], PI); });
   P.leftFill.forEach((r, i) => { if (i % 3 === 1) add(`plant-l${i}`, "plant", [L + 1.35, (r.z0 + r.z1) / 2], -PI / 2); });

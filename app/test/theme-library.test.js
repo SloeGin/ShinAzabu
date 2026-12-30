@@ -92,3 +92,9 @@ test("the question itself is fixed; the theme's own words stand below it with la
     const { options: o } = consentQuestion({ manifest: m, hash: "a".repeat(64), lang, canCheck: false }); assert.ok(!o.message.includes(m.name[lang]) && !o.message.includes("Somebody")); assert.match(o.detail, lang === "en" ? /^Name: Bamboo\nAuthor: Somebody\nVersion: 1\.0\.0\n/ : /^名字：竹林\n作者：Somebody\n版本：1\.0\.0\n/); for (const r of seen) assert.match(o.detail, r);
   }
 });
+
+test("the list tells which optional parts a theme has; one that does not say is told apart from one that has none; unknown words are left out", async () => {
+  const o = office({ ids: ["corridor", "newer", "older"] }), put = (id, f) => { const p = join(o.dir, id, "theme.json"), m = JSON.parse(readFileSync(p, "utf8")); f(m); writeFileSync(p, JSON.stringify(m)); };
+  put("older", (m) => { delete m.supports; }); put("newer", (m) => { m.supports = ["buddies", "teleport"]; });
+  assert.deepEqual((await o.open().list()).map((t) => [t.id, t.supports]), [["corridor", ["groups"]], ["newer", ["buddies"]], ["older", null]]);
+});

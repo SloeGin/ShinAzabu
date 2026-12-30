@@ -2,17 +2,18 @@
 // secretary_clear), never by the form's Save. What it shows is what the world says (state.secretary), but for an agent type
 // just picked and not there yet; a refused op leaves every control as it was, and the refusal goes to the form's note.
 
-import { mk, btn, segmented, isTransport } from "./dialog.js";
+import { mk, btn, segmented, optionRow, isTransport } from "./dialog.js";
 import { GUARD_MS } from "./dock.js";
 import { APPS } from "./new_room.js";
+import { can } from "../source.js";
 import { t } from "../i18n.js";
 
 const TYPES = APPS.filter((a) => a.value !== "shell");
 const STATUS = () => ({ off: t("没有运行"), starting: t("正在启动…"), ready: t("已就绪"), failed: t("启动失败") });
 const CLEARS = () => [
-  { what: "soul", label: t("清空灵魂"), confirm: t("确认清空"), warn: t("再点一次：灵魂恢复成默认文字，TA 之后用一个新会话。") },
-  { what: "memory", label: t("清空记忆"), confirm: t("确认清空"), warn: t("再点一次：记忆清空，TA 之后用一个新会话。") },
-  { what: "records", label: t("删除全部记录"), confirm: t("确认删除"), warn: t("再点一次：删掉全部备份记录、standup 报告和没做完的条目，TA 之后用一个新会话。") },
+  { what: "soul", label: t("清空"), confirm: t("确认清空"), warn: t("再点一次：灵魂恢复成默认文字，并换一个新会话。") },
+  { what: "memory", label: t("清空"), confirm: t("确认清空"), warn: t("再点一次：清空记忆，并换一个新会话。") },
+  { what: "records", label: t("全部删除"), confirm: t("确认删除"), warn: t("再点一次：删掉全部备份记录、standup 报告和没做完的条目，并换一个新会话。") },
 ];
 
 export class SecretarySettings {
@@ -24,14 +25,12 @@ export class SecretarySettings {
     this.askedAt = 0; this.armed = false;
     const el = this.el = mk("div", "sec-settings");
     const help = (cls, text) => mk("div", `dlg-help ${cls}`, text);
-    this.none = help("sec-none", t("这个后台还没有秘书功能。"));
+    this.none = help("sec-none", t("这个后台还没有秘书功能。")); this.rest = mk("div");
 
-    const row = mk("label", "dlg-switch");
     this.box = mk("input", "sec-enable");
     this.box.type = "checkbox";
-    const txt = mk("span", "dlg-switch-text");
-    txt.append(mk("span", "dlg-switch-label", t("打开秘书")), mk("span", "dlg-hint", t("只有在「空间」列表里打开了开关的空间会被备份，而且只从打开的那一刻起。")));
-    row.append(this.box, txt);
+    this.status = mk("span", "set-state sec-status"); this.status.setAttribute("role", "status");
+    const row = optionRow(t("打开秘书"), this.box, this.status);
     this.box.addEventListener("change", () => {
       const enabled = this.box.checked;
       this.box.checked = !enabled;   // the world's update moves it
@@ -41,16 +40,15 @@ export class SecretarySettings {
 
     this.seg = segmented(TYPES.map(({ value, label, title }) => ({ value, label, title })), null, (app) => this._choose(app));
     // not dialog.js's field(): that is a <label>, and a click on its text would press the first button in it
-    const type = mk("div", "dlg-field");
-    type.append(mk("span", "dlg-label", t("Agent 类型")), this.seg.el);
-    this.status = help("sec-status");
-    this.status.setAttribute("role", "status");
+    const type = optionRow(t("Agent 类型"), this.seg.el);
+    type.classList.add("set-tall");
     this.error = help("sec-error");
-    this.trust = help("sec-trust", t("用 Claude Code 时，第一次启动会问是否信任这个文件夹：要在终端视图里接受，接受之后，TA 才有权直接修改自己文件夹里的文件。"));
+    this.trust = help("sec-trust", t("第一次启动会问是否信任这个文件夹：请在终端视图里接受，TA 才能修改自己的文件。"));
 
-    const acts = (...buttons) => { const d = mk("div", "sec-acts"); d.append(...buttons); return d; };
+    const line = (name, ...buttons) => { const d = mk("div", "set-buttons"); d.append(...buttons); return optionRow(name, d); };
+    const group = (...rows) => { const d = mk("div", "set-rows"); d.append(...rows); return d; };
     const button = (act, text) => { const b = btn("btn ghost", text); b.dataset.act = act; return b; };
-    this.opens = [button("folder", t("打开文件夹")), button("soul-edit", t("编辑灵魂"))];
+    this.opens = [button("folder", t("打开")), button("soul-edit", t("编辑"))];
     this.opens[0].addEventListener("click", () => this._send("secretary_open", { what: "folder" }));
     this.opens[1].addEventListener("click", () => this._send("secretary_open", { what: "soul" }));
     this.clears = CLEARS().map((c) => {
@@ -62,12 +60,15 @@ export class SecretarySettings {
     this.warn = mk("div", "dock-note err sec-warn");
     this.warn.id = "sec-warn";
 
-    this.typeHint = help("sec-type-hint", t("打开着的时候换类型，会结束正在运行的 agent，换成新的；灵魂和记忆保留。"));
+    this.typeHint = help("sec-type-hint", t("换类型会结束正在运行的 agent；灵魂和记忆保留。"));
 
-    el.append(this.none, type, this.typeHint, row,
-      this.status, this.error, this.trust, acts(...this.opens), acts(...this.clears.map((c) => c.b)), this.warn,
-      help("sec-logs", t("清空和删除不会删掉 agent 程序自己的会话记录。")),
-      help("sec-sandbox", t("TA 以你的身份运行：办公室只把允许的材料交给 TA，但这不是沙箱。")));
+    const [soul, memory, records] = this.clears.map((c) => c.b);
+    el.append(this.none, this.rest);
+    this.rest.append(mk("div", "dlg-section", t("秘书")), group(type, row), this.typeHint, this.error, this.trust,
+      help("sec-scope", t("只备份在「空间」列表里打开了开关的空间，从打开的那一刻起。")),
+      mk("div", "dlg-section", t("资料")), group(line(t("灵魂"), this.opens[1], soul), line(t("记忆"), memory), line(t("备份记录"), records), line(t("文件夹"), this.opens[0])), this.warn,
+      help("sec-logs", t("清空和删除不包括 agent 程序自己的会话记录。")),
+      help("sec-sandbox", t("TA 以你的身份运行，这不是沙箱。")));
   }
 
   _info() { return this.getState()?.secretary ?? null; }
@@ -88,15 +89,18 @@ export class SecretarySettings {
     if (!this.choosing && s?.app === this.choice) this.choice = null;
     const app = s ? this._type() : null;
     const text = (node, value) => { if (node.textContent !== value) node.textContent = value; node.hidden = !value; };
-    this.none.hidden = !!s;
+    const none = !can(this.getState(), "secretary");
+    this.rest.hidden = none; if (none) this.none.textContent = t("用 Orca 时暂时没有秘书，资料都保留着。");
+    this.none.hidden = !!s && !none;
     this.box.checked = on;
     this.box.disabled = off;
     this.typeHint.hidden = !on;
     this.seg.set(app);
     for (const b of this.seg.buttons.values()) b.disabled = off;
-    text(this.status, s ? t("状态：{s}", { s: STATUS()[s.status] ?? String(s.status ?? "") }) : "");
+    text(this.status, s ? STATUS()[s.status] ?? String(s.status ?? "") : "");
+    this.status.className = `set-state sec-status ${{ ready: "ok", starting: "warn", failed: "err" }[s?.status] ?? ""}`.trim();
     text(this.error, s?.error ? String(s.error) : "");
-    this.trust.hidden = app !== "claude";
+    this.trust.hidden = app !== "claude" || s?.status === "ready";
     for (const b of this.opens) b.disabled = off;
     let warn = "";
     for (const c of this.clears) {

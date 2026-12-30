@@ -13,6 +13,7 @@ import { mk, isTransport } from "./dialog.js";
 import { manageItems, GUARD_MS, HOLD_MS, dismissRisk, riskText, needsHold, roomMembers } from "./dock.js";
 import { agentBadge } from "./nametags.js";
 import { receptionMods, unreadOf, unreadText, modIconUrl } from "../scene/modlist.js";
+import { can, canClose, linked } from "../source.js";
 import { t } from "../i18n.js";
 import { RING_R as R_OUT, seekHead } from "../scene/seek.js";
 export { searchTurn, seekPoint } from "../scene/seek.js";
@@ -69,6 +70,7 @@ const ICONS = {
   fire: ["M15 19a6 6 0 0 0-12 0", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8", "M16 11h6"],
   // hire's / fire's person, a lens where their + / − is
   find: ["M15 19a6 6 0 0 0-12 0", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8", "M18.5 13a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5", "M20.3 12.3l1.9 1.9"],
+  chat: ["M20 12a7.5 6.5 0 0 1-11 5.8L4 19.5l1.4-4A6.3 6.3 0 0 1 4.5 12 7.8 6.6 0 0 1 20 12", "M8.8 12h.01", "M12.3 12h.01", "M15.8 12h.01"],
   close: ["M12 3v8", "M6.3 6.8a8 8 0 1 0 11.4 0"],
   next: ["M9 6l6 6-6 6"],
   manage: ["M4 7h10", "M18 7h2", "M4 17h2", "M10 17h10", "M16 5v4", "M8 15v4"],
@@ -119,7 +121,7 @@ export class QuickRadial {
   /**
    * host; getState(); request(op, args); connected(); zoneColor(roomId) → css colour | null; tags: NameTags (pin, anchor,
    * anchor3); getOffice() → window.__office (camera, core.canvas) for the 3D link; THREE: the three.js namespace;
-   * actions: { hire(roomId), open(address)? (its drawer, focused), forget(address)?, toast({level, title, body})? }.
+   * actions: { hire(roomId), fire(address)? and group(id)?, linkFirst()? (Orca: a bot ends there; a group's panel; the link its groups need), open(address)? (its drawer, focused), forget(address)?, toast({level, title, body})? }.
    */
   constructor({ host, getState, request, connected = () => true, zoneColor = () => null, tags = null, getOffice = () => null, THREE = globalThis.THREE, now = () => (globalThis.performance ?? Date).now(), actions = {},
     timers = { set: (f, ms) => setTimeout(f, ms), clear: (id) => clearTimeout(id) } }) {
@@ -155,7 +157,7 @@ export class QuickRadial {
 
   /** Open at client point (x, y) for a space; a second open moves it. */
   open(roomId, x, y, mods = false) {
-    this.room = roomId; this.mods = mods; this.modOrder = null; this.level = 1; this.mode = "fire"; this.page = 0; this._setConfirm(null); this.hover = null; this.sig = null;
+    this.group = null; this.room = roomId; this.mods = mods; this.modOrder = null; this.level = 1; this.mode = "fire"; this.page = 0; this._setConfirm(null); this.hover = null; this.sig = null;
     const pad = R_OUT + 14;
     this.x = Math.max(pad, Math.min(innerWidth - pad, x)); this.y = Math.max(pad, Math.min(innerHeight - pad, y));
     this.ring.style.left = `${this.x}px`; this.ring.style.top = `${this.y}px`;
@@ -168,13 +170,15 @@ export class QuickRadial {
   openMods(x, y) {
     this.open(null, x, y, true);
   }
+  /** A group's ring at client point (x, y): its chats, join, close, leave. */
+  openGroup(id, x, y) { this.open(null, x, y); this.group = id; this.root.hidden = false; this.sig = null; this.update(); this._start(); }
   _start() {
     if (!this.raf && typeof requestAnimationFrame === "function") { const loop = () => { this.raf = requestAnimationFrame(loop); this._line(); this._guardArc(); }; loop(); }
   }
   close() {
     if (!this.isOpen) return;
     clearTimeout(this.seekTimer);
-    this.root.hidden = true; this.room = null; this.mods = false; this.pointer = null; this._setConfirm(null); this._hover(null);
+    this.root.hidden = true; this.room = null; this.group = null; this.mods = false; this.pointer = null; this._setConfirm(null); this._hover(null);
     if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
   }
   /** Esc: the second ring goes back to the first; the first closes. */
@@ -194,8 +198,13 @@ export class QuickRadial {
     return [...mods.map((m) => ({ id: m.id, name: m.name ?? m.id, iconUrl: modIconUrl(m), unread: unreadOf(m) })), { id: "", manage: true }];
   }
   _room() { return (this.getState()?.rooms ?? []).find((r) => r.id === this.room) ?? null; }
-  _items() { return manageItems(this.getState(), this.room); }
-  _offline() { const r = this._room(); return !r || r.online === false || !this.connected(); }
+  _group() { return this.group == null ? null : (this.getState()?.groups ?? []).find((g) => g.id === this.group) ?? null; }
+  _items() {
+    if (this.group == null) return manageItems(this.getState(), this.room);
+    const g = this._group(), join = this.mode === "join";
+    return (this.getState()?.people ?? []).filter((p) => (g?.members.includes(p.address) ?? false) !== join).map((p) => ({ kind: "agent", address: p.address, name: p.name || p.address, state: "" }));
+  }
+  _offline() { if (this.group != null) return !this.connected(); const r = this._room(); return !r || r.online === false || !this.connected(); }
   /** To ring n; the second one dismisses (mode "fire") or opens (mode "find"). */
   _level(n, mode = this.mode) { this.level = n; this.mode = mode; this.page = 0; this._setConfirm(null); this._hover(null); this.sig = null; this.update(); }
   _setConfirm(key) {
@@ -205,7 +214,7 @@ export class QuickRadial {
     if (key == null) return;
     this.armTimer = setTimeout(() => { if (this.confirm === key) { this.armed = true; this.sig = null; this.update(); } }, GUARD_MS);
     this._expire(key, GUARD_MS + CONFIRM_MS);
-    if (this.level === 2 && key !== "next") {
+    if (this.level === 2 && key !== "next" && this.group == null) {
       this.risk = { [key]: "pending" };
       dismissRisk(this.request, key).then((r) => { if (this.confirm === key) { this.risk = { [key]: r }; this.sig = null; this.update(); } });
     }
@@ -216,7 +225,7 @@ export class QuickRadial {
   }
   /** The asked, busy person's slice pressed after GUARD_MS: dismissed once held for HOLD_MS. */
   _holdDown(s) {
-    if (s.kind !== "person" || s.disabled || this.holding || this.confirm !== s.key || !needsHold(this.risk[s.key]) || !this._ready(s.key)) return;
+    if (this.group != null || s.kind !== "person" || s.disabled || this.holding || this.confirm !== s.key || !needsHold(this.risk[s.key]) || !this._ready(s.key)) return;
     this.holding = { key: s.key, at: this.now() };
     this.holdTimer = this.timers.set(() => {
       if (this.holding?.key !== s.key) return;
@@ -246,7 +255,16 @@ export class QuickRadial {
       if (pg.next) slices.push({ key: "next", kind: "next", icon: "next", hint: t("下一页"), sub: `${pg.page + 1} / ${pg.pages}` });
       return { withNext: pg.next, center: { title: t("模组"), sub: pg.pages > 1 ? `${pg.page + 1} / ${pg.pages}` : "" }, slices };
     }
-    const r = this._room(), off = this._offline();
+    const r = this._room(), off = this._offline(), g = this._group();
+    if (this.level === 1 && this.group != null) {
+      const asking = this.confirm === "close", n = g?.members.length ?? 0, all = (this.getState()?.people ?? []).length;
+      return { withNext: false, center: { title: g?.name ?? "", sub: t("{n} 人", { n }) }, slices: [
+        { key: "chat", kind: "chat", icon: "chat", hint: t("群聊") },
+        { key: "join", kind: "join", icon: "hire", hint: t("加入"), sub: all > n ? "" : t("都在里面了"), disabled: off || all <= n },
+        { key: "close", kind: "close", icon: "close", hint: asking ? t("确认关闭") : t("关闭组群"), sub: asking ? (this.armed ? t("再点一次") : t("稍等")) : "", warn: asking ? t("不能恢复") : null, danger: asking, disabled: off },
+        { key: "leave", kind: "leave", icon: "fire", hint: t("退出"), sub: n > 1 ? "" : t("最后一个不能退出"), disabled: off || n < 2 },
+      ] };
+    }
     if (this.level === 1) {
       const n = this._items().length, asking = this.confirm === "close";
       return {
@@ -254,10 +272,10 @@ export class QuickRadial {
         center: { sub: r?.online === false ? t("离线") : "" },
         slices: [
           { key: "find", kind: "find", icon: "find", hint: t("找人"), sub: n ? "" : t("没有人"), disabled: off || !n },
-          { key: "fire", kind: "fire", icon: "fire", hint: t("解雇"), sub: n ? "" : t("没有人"), disabled: off || !n },
-          { key: "close", kind: "close", icon: "close", hint: asking ? t("确认关闭") : t("关闭"), sub: asking ? (this.armed ? t("再点一次") : t("稍等")) : "", danger: asking, disabled: off },
-          { key: "hire", kind: "hire", icon: "hire", hint: t("招人"), disabled: off },
-        ],
+          { key: "fire", kind: "fire", icon: "fire", hint: can(this.getState(), "hire") ? t("解雇") : t("解散 bot"), sub: !n ? t("没有人") : can(this.getState(), "hire") ? "" : t("在 Orca 里完成"), disabled: off || !n },
+          { key: "close", kind: "close", icon: "close", hint: asking ? t("确认关闭") : t("关闭"), sub: asking ? (this.armed ? t("再点一次") : t("稍等")) : "", warn: asking && !can(this.getState(), "rooms") ? t("可以再打开") : null, danger: asking, disabled: off },
+          { key: "hire", kind: "hire", icon: "hire", hint: can(this.getState(), "hire") ? t("招人") : t("新建 bot"), sub: can(this.getState(), "hire") ? "" : t("在 Orca 里完成"), disabled: off },
+        ].filter((s) => s.key === "find" || (s.key === "close" ? canClose(this.getState(), this.room) : can(this.getState(), "hire") || can(this.getState(), "projects"))),
       };
     }
     const pg = radialPage(this._items(), this.page);
@@ -266,6 +284,7 @@ export class QuickRadial {
     const find = this.mode === "find";
     const slices = pg.slots.map((it) => {
       const app = it.kind === "terminal" ? "shell" : people.get(it.address)?.app ?? null;
+      if (this.group != null) { const ask = this.confirm === it.address; return { key: it.address, kind: "person", item: it, app, hint: it.name, sub: this.mode === "join" ? t("加入") : ask ? (this.armed ? t("再点一次") : t("稍等")) : t("退出"), danger: ask, disabled: off }; }
       if (find) return { key: it.address, kind: "person", item: it, app, hint: it.name, sub: it.state || "", disabled: off };
       const asking = this.confirm === it.address, term = it.kind === "terminal";
       const risk = asking ? this.risk[it.address] : null, hold = risk?.busy === true;
@@ -280,7 +299,7 @@ export class QuickRadial {
 
   update() {
     if (!this.isOpen) return;
-    if (!this.mods && !this._room()) { this.close(); return; }
+    if (!this.mods && !(this.group != null ? this._group() : this._room())) { if (this.group != null || this.room != null) this.close(); return; }
     if (this.level === 2 && !this._items().length) { this.level = 1; this.page = 0; this._setConfirm(null); }   // everyone left
     const m = this._model();
     const sig = JSON.stringify([this.level, this.mode, this.page, m.center, m.slices.map((s) => [s.key, s.hint, s.sub, s.warn, s.danger, s.disabled, s.app, s.iconUrl, s.unread])]);
@@ -446,20 +465,34 @@ export class QuickRadial {
     if (s.disabled) return;
     if (s.kind === "mod") { const id = s.modId; this.close(); this.actions.openMod?.(id); return; }
     if (s.kind === "manage") { this.close(); this.actions.manageMods?.(); return; }
+    if (s.kind === "chat") { const id = this.group; this.close(); this.actions.group?.(id); return; }
+    if (this.group != null && this.level === 1 && !linked(this.getState())) { this.close(); this.actions.linkFirst?.(); return; }
+    if (s.kind === "join" || s.kind === "leave") { this._level(2, s.kind); return; }
+    if (s.kind === "person" && this.mode === "fire" && !can(this.getState(), "hire")) { const a = s.key; this.close(); this.actions.fire?.(a); return; }
+    if (s.kind === "person" && this.mode === "join") { const group = this.group; this.close(); this._change("group_join", { group, address: s.key }, s.item.name); return; }
     if (s.kind === "hire") { const id = this.room; this.close(); this.actions.hire?.(id); return; }
     if (s.kind === "find" || s.kind === "fire") { this._level(2, s.kind); return; }
     if (s.kind === "next") { this.page += 1; this._setConfirm(null); this._hover(null); this.sig = null; this.update(); return; }
     if (s.kind === "close") {
       if (this.confirm !== "close") { this._setConfirm("close"); this.sig = null; this.update(); return; }
       if (!this._ready("close")) return;                                   // a double click: not yet
-      const id = this.room; this.close(); this._closeRoom(id); return;
+      const id = this.room, group = this.group; this.close();
+      if (group != null) this._change("group_close", { group }, t("关闭组群")); else if (can(this.getState(), "rooms")) this._closeRoom(id); else this._change("project_close", { room: id }, t("关闭"));
+      return;
     }
     if (s.kind === "person" && this.mode === "find") { const a = s.key; this.close(); this.actions.open?.(a); return; }
     if (s.kind === "person") {
       if (this.confirm !== s.key) { this._setConfirm(s.key); this.sig = null; this.update(); return; }
-      if (!this._ready(s.key) || needsHold(this.risk[s.key])) return;   // too soon, or busy: held, not clicked
+      if (!this._ready(s.key) || (this.group == null && needsHold(this.risk[s.key]))) return;   // too soon, or busy: held, not clicked
+      if (this.group != null) { const group = this.group; this.close(); this._change("group_leave", { group, address: s.key }, s.item.name); return; }
       this.close(); this._dismiss(s.item);
     }
+  }
+  /** Asked of the source, which answers { ok, error? }. */
+  async _change(op, args, title) {
+    let error = null;
+    try { const r = await this.request(op, args); if (r?.ok === false) error = r.error ?? ""; } catch (e) { error = isTransport(e) ? t("没有等到回应，不确定是否改好了，请在 Orca 里确认") : e.message; }
+    if (error !== null) this.actions.toast?.({ level: "error", title, body: error });
   }
   async _closeRoom(roomId) {
     const members = roomMembers(this.getState(), roomId);   // taken first: the world may drop them before the reply

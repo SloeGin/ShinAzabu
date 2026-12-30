@@ -1,6 +1,7 @@
 // The imported themes: folders in <configDir>/themes/. Main alone reads them, asks the person, and remembers the answer; the page
 // can list and pick, never agree. The yes belongs to a hash of the files: one changed byte and it is asked again. What is
 // loaded is what was hashed, from memory. Nothing here runs a theme's code.
+import { known } from "./renderer/theme-supports.js";
 import fs from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
@@ -34,7 +35,7 @@ export class ThemeLibrary {
       const p = await readPackage(path.join(this.#dir, e.name)), id = e.name;
       if (!p.ok) { out.push({ id, name: { zh: shown(id), en: shown(id) }, version: "", author: "", preview: null, state: "refused", reasons: p.reasons.slice(0, 5).map(oneLine) }); continue; }
       const { name, version, author } = p.manifest, pic = p.files.get("preview.png");
-      out.push({ id, name: { zh: name.zh, en: name.en }, version, author, preview: pic && pic.length <= MAX_PREVIEW ? `data:image/png;base64,${pic.toString("base64")}` : null, state: "ready", reasons: [], ...(Object.hasOwn(off, id) ? { off: oneLine(off[id]) } : {}) });
+      out.push({ id, name: { zh: name.zh, en: name.en }, version, author, preview: pic && pic.length <= MAX_PREVIEW ? `data:image/png;base64,${pic.toString("base64")}` : null, state: "ready", reasons: [], supports: known(p.manifest.supports), ...(Object.hasOwn(off, id) ? { off: oneLine(off[id]) } : {}) });
     }
     return out;
   }

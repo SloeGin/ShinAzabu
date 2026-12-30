@@ -555,3 +555,12 @@ test("modelScript prints the session's last answers only", (t) => {
   assert.equal(out.stdout.trim().split("\n").length, 1);
   assert.deepEqual(claudeModel(out.stdout), { model: "Opus 5.6", effort: "High" });
 });
+
+test("codexHistory: a question Codex does not wait for is the turn's reply, after its words", () => {
+  const E = (type, extra, ts) => L({ timestamp: ts, type: "event_msg", payload: { type, ...extra } });
+  const Q = E("item_completed", { item: { type: "AgentMessage", content: [{ type: "Text", text: "Which food?\n- Sushi\n- Ramen" }], delivery: "async", questions: [{ title: "Which food?", options: ["Sushi", "Ramen"] }] } }, "2026-01-01T00:01:30Z");
+  const j = [E("user_message", { message: "ask me" }, "2026-01-01T00:01:00Z"), Q, E("task_complete", { last_agent_message: null }, "2026-01-01T00:02:00Z"),
+    E("user_message", { message: "again" }, "2026-01-01T00:03:00Z"), Q, E("task_complete", { last_agent_message: "I looked." }, "2026-01-01T00:04:00Z")].join("\n");
+  assert.deepEqual(codexHistory(j, 5).map((x) => [x.prompt, x.reply, x.last]), [["again", "I looked.\n\nWhich food?\n- Sushi\n- Ramen", true], ["ask me", "Which food?\n- Sushi\n- Ramen", false]]);
+  assert.match(codexTranscriptScript, /"delivery":"async"/);
+});

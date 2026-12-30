@@ -7,22 +7,31 @@ import { THEMES } from "./themes/index.js";
 import { themeId, savedTheme, saveTheme, syncChoices } from "./theme-choice.js";
 import { remoteScene } from "./frame/remote.js";
 import { whyText } from "./ui/theme-picker.js";
-import { fakeWorld, withWalkIn, fakeOps, fakeTerm, withManifests, fakeMods, fakeUsage } from "./fakeworld.js";
+import { fakeWorld, withWalkIn, fakeOps, fakeTerm, withManifests, fakeMods, fakeUsage, fakeAsk, fakeTrouble, buddiesAt } from "./fakeworld.js";
 import { parseFloor } from "./scene/bounds.js";
 import { createMarkdown } from "./ui/markdown.js";
 import { Conversations, whenPerson, MIN_LEFT_FREE } from "./ui/conversations.js";
 import { isModAddress } from "./ui/modpanel.js";
 import { termClient } from "./ui/terminal.js";
 import { InboxView, describe } from "./ui/inbox.js";
+import { ShownAsks } from "./ui/told-ask.js";
 import { escCloses, drawerSwitch, drawerMove, caretToEnd, drawerFlip, drawerFold, drawerFoldAll, caretJump, flipKey, modKeyEvent } from "./ui/keys.js";
 import { NewRoomForm, HireForm, WELCOME_APPS } from "./ui/new_room.js";
 import { NewFloorForm } from "./ui/new_floor.js";
 import { PortsPanel, ShownSync, shownRoom } from "./ui/ports.js";
 import { SettingsForm, formValues } from "./ui/settings.js";
+import { Attention } from "./ui/attention.js";
 import { NameTags, typingTarget, takesSpace } from "./ui/nametags.js";
 import { QuickRadial } from "./ui/radial.js";
+import { NewGroupForm } from "./ui/new_group.js";
+import { isTransport } from "./ui/dialog.js";
 import { Dock, Toasts } from "./ui/dock.js";
 import { SECRETARY, secretaryFigure, secretaryPick } from "./secretary.js";
+import { can } from "./source.js";
+import { known } from "./theme-supports.js";
+import { GroupPanel } from "./ui/group-panel.js";
+import { gathered } from "./groups.js";
+import { SourceCard } from "./ui/source-card.js";
 import { t, lang, saveLang } from "./i18n.js";
 import { tourOps } from "./tour/ops.js";
 import { tourTerm } from "./tour/term.js";
@@ -32,6 +41,7 @@ const ov = window.shinazabu.sceneOverrides ?? {};
 // the welcome tour's world (first launch, Replay, the web page): its own floor label and forms' apps
 const welcome = ov.world === "welcome", localLabel = welcome ? t("欢迎") : null;
 /** The office's look and floor plan; the scene and the plans must share one. */
+let called = null, regather = () => {};                 // the group whose chat is open: its members are at its table (groups.js gathered)
 let refused = null;                                      // { id, why }: the imported theme that was wanted and stays off
 const themeDir = typeof ov.themedir === "string" ? ov.themedir : null;   // --theme-dir: the theme kit's preview of a folder
 const imported = welcome ? null : await openImported(themeDir ?? ov.theme ?? savedTheme());
@@ -44,7 +54,7 @@ async function openImported(id) {
   if (!hash) { refused = { id, why: off }; console.warn(`theme ${id} stays off: ${off}`); return null; }
   const scene = remoteScene({ host: document.getElementById("office"), hash, manifest, options: ov, onSteady: () => window.shinazabu.themeUp(hash), onFail: (why) => { if (themeDir) { window.__themeFailed = true; console.error(`THEME FAILED ${why}`); return; } console.error(`theme failed: ${why}`); try { sessionStorage.setItem("shinazabu.failed", JSON.stringify({ id, why })); } catch { /* blocked */ } window.shinazabu.themeFailed(hash, why).catch(() => {}).then(() => location.reload()); } });
   const meta = await scene.ready;
-  return { scene, theme: { id: manifest.id, name: manifest.name, ...meta } };
+  return { scene, theme: { id: manifest.id, name: manifest.name, supports: known(manifest.supports), ...meta } };
 }
 const theme = imported ? imported.theme : THEMES[themeId({ themes: THEMES, override: ov.theme, world: ov.world, saved: savedTheme() })];
 const store = new Store();
@@ -94,10 +104,11 @@ if (window.__office) {
   const fb = parseFloor(ov.floor);
   const floors = new Floors({
     theme, plans: imported?.scene.plans, office: window.__office, host: document.getElementById("floors"), fade: document.getElementById("floorfade"),
+    notice: document.getElementById("floornotice"), storage: welcome ? null : localStorage,
     minFloor: fb ? { w: fb.maxX - fb.minX, d: fb.maxZ - fb.minZ } : null,
     machine: typeof ov.machine === "string" ? (ov.machine === "local" ? null : ov.machine) : undefined,
     selection: () => (window.__ui?.panel?.isOpen ? window.__ui.sceneAddress(window.__ui.panel.address) : null),
-    onAdd: welcome ? null : () => window.__ui?.addFloor?.(),   // the ＋ after the floor tabs (none on the welcome floor: no other floors)
+    onAdd: welcome ? null : () => window.__ui?.addFloor?.(), canAdd: () => can(fake ?? store.state, "machines"),   // the ＋ after the floor tabs (none on the welcome floor: no other floors)
     localLabel,
   });
   window.__floors = floors;
@@ -109,9 +120,12 @@ if (window.__office) {
     const [kind, fog] = ov.realweather.split(":");
     fake = { ...fake, weather: { kind: ["rain", "snow", "fog"].includes(kind) ? kind : null, fog: fog || null, place: "Test", source: "city", at: Date.now() } };
   }
+  if (fake && typeof ov.ask === "string") fake = fakeAsk(fake, ov.ask);
+  if (fake && ov.trouble !== undefined) fakeTrouble();
   if (fake && typeof ov.usage === "string") fake = { ...fake, usage: fakeUsage(ov.usage) };
   window.__fakeWorld = fake;
-  const show = () => { try { window.__office.setSecretary(secretaryFigure(fake ?? store.state)); floors.setWorld(fake ?? store.state); } catch (e) { console.error("floors failed:", e); } window.__ui?.refresh(); };
+  const show = () => { try { window.__office.setSecretary(secretaryFigure(fake ?? store.state)); floors.setWorld(gathered(fake ?? store.state, called)); } catch (e) { console.error("floors failed:", e); } window.__ui?.refresh(); };
+  regather = () => { try { floors.setWorld(gathered(fake ?? store.state, called)); } catch (e) { console.error("floors failed:", e); } };
   // F7: fake new_room / hire add to the fake world (the new zone appears, the person walks in); fake mod ops change its mods
   window.__setFakeWorld = (w) => { if (!fake) return; fake = w; window.__fakeWorld = w; syncMods(); show(); };
   if (!fake) store.on("change", show);
@@ -138,6 +152,8 @@ if (window.__office) {
   }
   backend.on("mod_event", (m) => { if (typeof m?.id === "string" && typeof m?.event === "string") window.__office?.modEvent(m.id, m.event, m.count); });
   show();
+  // the made-up bots' buddies finish, fail and come, a step every 3 s
+  if (fake && ov.world === "bots") { let step = 0; setInterval(() => { fake = buddiesAt(fake, ++step); window.__fakeWorld = fake; show(); }, 3000); }
   // F5 shots: --walkin <ms> adds a person to the fake world after that long (they walk in from the elevator);
   // --focus <address> puts the camera close on that person's seat (--focus @x,z: on that floor point)
   if (fake && Number(ov.walkin) > 0) setTimeout(() => { fake = withWalkIn(fake); window.__fakeWorld = fake; show(); }, Number(ov.walkin));
@@ -192,7 +208,7 @@ const ui = (() => {
   // the welcome world remembers views, drafts and widths in memory only: nothing carries between tours or into the office
   const { storage, views, drafts, forget: forgetMemory } = drawerMemory({ welcome });
   panel = new Conversations({
-    host, getState, request, connected, markdown: createMarkdown(window), term, views, drafts, storage, defaultView: () => agentView, localLabel,
+    host, getState, request, connected, markdown: createMarkdown(window), term, views, drafts, storage, defaultView: () => agentView, localLabel, onGroup: (id) => openGroup(id),
     onTermActive: (a) => people()?.setActive?.(a),
     // a mod's panel ("mod:<id>") is never a person: the scene's selection stays as it is
     onActivate: (a) => { if (!isModAddress(a)) people()?.select(sceneAddress(a)); },
@@ -204,6 +220,7 @@ const ui = (() => {
     // the switches that let the secretary read a space, with the keyboard on the first one
     onSpaces: () => { dock.toggleList(true); (dock.list.querySelector('button[data-act="sec"]') ?? dock.roomsBtn).focus(); },
   });
+  panel.onLeft = (name) => toasts?.show({ title: t("{name} 离开了", { name }), body: t("TA 已经不在 Orca 里了。") });   // their drawer was open
   // forgetMemory(address): gone for good (dismissed, or its space closed): nothing kept for it — its view, its terminal's width
   // a mod's messages to its panel (dropped when its panel is not open)
   backend.on("mod_panel", (m) => { if (typeof m?.id === "string") panel.deliverMod(m.id, m.msg); });
@@ -237,7 +254,8 @@ const ui = (() => {
     const floors = window.__floors, office = window.__office;
     const { machine } = describe(getState(), address);
     const look = () => {
-      const s = floors?.plan?.seats?.[address], w = office?.people?.where(address);
+      const away = (gathered(getState(), called).people ?? []).some((p) => p.address === address && p.at != null);   // called to a group's place: not at the desk, nor on the way there
+      const s = away ? null : floors?.plan?.seats?.[address], w = office?.people?.where(address);
       const at = s ? { x: s.pos[0], z: s.pos[1] } : w ? { x: w.x, z: w.z } : null;
       // keep the person clear of the drawers on the right and the secretary's panel on the left: in the middle between them
       if (at) office.setView("person", { ...at, shiftX: panel.viewShift(address) });
@@ -245,6 +263,22 @@ const ui = (() => {
     };
     if (floors && (floors.current ?? null) !== (machine ?? null) && floors.switchTo(machine)) setTimeout(look, 600); else look();
   };
+  const groupPanel = new GroupPanel({ host, getState, request, connected, onPerson: (address, chat) => { openPerson(address); if (chat) panel.showChat(address, chat); }, markdown: createMarkdown(window), onCall: (id) => { if (called !== id) { called = id; regather(); } }, onLink: () => orcaActions.linkFirst() });
+  /** A group's panel (its place, a chat of it, the space list). The camera stays where it is. */
+  const openGroup = (id) => {
+    closeForms(); ports.close(); dock.toggleList(false); dock.update(); groupPanel.open(id);
+  };
+  // what only Orca's own window does, and what it needs first
+  const inOrca = async (op, args, title, body) => {
+    let error = null; try { const r = await request(op, args); if (r?.ok === false) error = r.error ?? ""; } catch (e) { error = isTransport(e) ? t("Orca 没有回应，请自己打开 Orca") : e.message; }
+    toasts.show(error === null ? { title, body } : { level: "error", title, body: error });
+  };
+  const orcaActions = {
+    newBot: () => inOrca("orca_open", {}, t("在 Orca 里新建 bot"), t("建好后，TA 会自己来办公室。")),
+    fire: (address) => { const p = (getState().people ?? []).find((x) => x.address === address); const chat = p?.chats?.[0]?.id; inOrca(chat ? "reveal" : "orca_open", chat ? { address, chat } : {}, t("在 Orca 里删除 {name}", { name: p?.name ?? "" }), t("删除后不能恢复，TA 会从办公室离开。")); },
+    linkFirst: () => { closeForms(); settings.open(); settings.showTab("source"); settings.source.askLink(); },
+  };
+  const newGroup = new NewGroupForm({ host, getState, request, connected, toast: (x) => toasts.show(x), onCreated: () => toasts.show({ title: t("组群建好了"), body: t("桌子马上就摆出来。") }) });
   const inbox = new InboxView({ host, onPick: focusPerson, localLabel, onPickMod: pickModEntry });
 
   // ---- F7: new space, hire (an agent or an office terminal), ports, settings ----
@@ -311,8 +345,11 @@ const ui = (() => {
     if (v.chatHistory !== chatHistory) { chatHistory = v.chatHistory; panel.refreshPosts(); }
     toasts.show({ title: t("设置已保存") });
   } });
-  store.on("change", () => { if (settings.isOpen) settings.refreshWeather(); });
+  store.on("change", () => { if (settings.isOpen) { settings.refreshWeather(); settings.source.sync(); } });
+  const sourceCard = new SourceCard({ host, getState, start: () => request("orca_start", {}) });
   const shown = new ShownSync(request);
+  const asks = new ShownAsks(request, () => document.visibilityState === "visible", (address) => panel.viewOf(address)), syncAsks = () => { if (!fakeState()) asks.sync(store.state); };
+  store.on("change", syncAsks); backend.on("world", () => { asks.forget(); syncAsks(); }); document.addEventListener("visibilitychange", syncAsks); syncAsks();
   const ports = new PortsPanel({ host, getState, request, connected, getFloor: floorNow, onRoom: () => syncShown() });
   const syncShown = () => shown.sync(shownRoom(getState(), floorNow(), ports.isOpen ? ports.roomId : null));
   const dock = new Dock({
@@ -327,24 +364,30 @@ const ui = (() => {
       ports: (id) => ports.open(id),
       portsOpen: () => ports.isOpen,
       closePorts: () => ports.close(),
-      settings: () => { closeForms(); settings.open(); },
+      settings: () => { closeForms(); settings.open(); if (attention.list.length) settings.goTo(attention.list[0].tab); },
       settingsOpen: () => settings.isOpen,
       closeSettings: () => settings.close(),
       look: (id) => lookAt(id),
       openPerson: (a) => focusPerson(a),
+      group: (id) => openGroup(id),
+      newGroup: () => { closeForms(); newGroup.open(); }, newBot: orcaActions.newBot, linkFirst: orcaActions.linkFirst, toast: (x) => toasts.show(x),
       openTerminal: (a) => focusPerson(a),   // the camera goes to its desk; openPerson routes a terminal to its drawer
       fullscreen: window.shinazabu?.toggleFullscreen ? () => window.shinazabu.toggleFullscreen() : undefined,
     },
   });
+  const attention = new Attention({ request, connected, soon: () => settings.isOpen, onChange: (list) => { dock.setAttention(list); settings.setAttention(list); } });
+  if (!welcome) attention.start();
   window.shinazabu?.onFullscreen?.((on) => dock.setFullscreen(on));
   if (welcome) dock.setBtn.hidden = true;   // the tour (also the web page): its settings would go nowhere
   dock.root.append(ports.root);   // the ports menu hangs under the toolbar like the space list
-  const forms = [newFloor, newRoom, hire, settings];
+  const forms = [newFloor, newRoom, hire, settings, groupPanel, newGroup];
   const closeForms = () => forms.forEach((f) => f.close());
+  // a form has the keys to itself; the group chat only while the focus is not in a drawer beside it
+  const inFront = (f) => f.isOpen && !(f === groupPanel && document.activeElement?.closest?.(".convo"));
   // the floor can change without a world change (tab click, fade): keep set_shown and the dock in step, cheaply
-  setInterval(() => { syncShown(); dock.update(); ports.update(); }, 500);
+  setInterval(() => { syncShown(); syncAsks(); dock.update(); ports.update(); }, 500);
 
-  const refresh = () => { radial.update(); inbox.setState(getState()); panel.update(); dock.update(); ports.update(); forms.forEach((f) => f.isOpen && f.update()); syncShown(); };
+  const refresh = () => { sourceCard.update(); radial.update(); inbox.setState(getState()); panel.update(); dock.update(); ports.update(); forms.forEach((f) => f.isOpen && f.update()); syncShown(); };
   store.on("change", () => { if (!fakeState()) refresh(); });
   backend.on("status", () => { panel.update(); dock.update(); ports.update(); forms.forEach((f) => f.isOpen && f.update()); });
   // hold Space: name tags over everyone (agent type, name, space colour). A focused button gives up its focus instead of
@@ -352,7 +395,7 @@ const ui = (() => {
   const tags = new NameTags({ host, getState, getOffice: () => window.__office, zoneColor: (id) => window.__floors?.plan?.zones?.[id]?.color ?? null });
   window.addEventListener("keydown", (e) => {
     if (e.code !== "Space" && e.key !== " ") return;
-    if (e.ctrlKey || e.metaKey || e.altKey || takesSpace(e.target) || forms.some((f) => f.isOpen)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || takesSpace(e.target) || forms.some(inFront)) return;
     e.preventDefault();
     const a = document.activeElement;
     if (a && a !== document.body) a.blur?.();
@@ -366,7 +409,8 @@ const ui = (() => {
     host, getState, request, connected, tags, getOffice: () => window.__office,
     zoneColor: (id) => hex(window.__floors?.plan?.zones?.[id]?.color),
     actions: {
-      hire: (id) => { closeForms(); hire.open(id); },
+      hire: (id) => { closeForms(); if (can(getState(), "hire")) hire.open(id); else orcaActions.newBot(); },
+      fire: orcaActions.fire, linkFirst: orcaActions.linkFirst, group: (id) => openGroup(id),
       open: (address) => openPerson(address)?.focusMain?.(),
       forget: (address) => { window.__floors?.forget(address); forgetMemory(address); },
       roomClosed: (addresses) => addresses.forEach(forgetMemory),
@@ -378,7 +422,7 @@ const ui = (() => {
   // Cmd+← / Cmd+→ (Alt off the Mac): the drawer to the left / right becomes active; with Shift the active drawer moves
   // there (capture: a terminal drawer keeps its keys to itself)
   const drawerKeys = (e) => {
-    if (!panel.isOpen || forms.some((f) => f.isOpen)) return;
+    if (!panel.isOpen || forms.some(inFront)) return;
     // in a text field the caret goes to the start / end of the whole text first; the switch comes once it is there
     if (caretToEnd(e, e.target)) { e.preventDefault(); e.stopPropagation(); return; }
     // Shift+Cmd+← / → (Shift+Alt off the Mac): the active drawer moves one place left / right
@@ -394,10 +438,10 @@ const ui = (() => {
   window.addEventListener("keydown", drawerKeys, true);
   // Cmd+↑ (sent by main, so a mod panel's page cannot swallow it): the active drawer turns over; when nothing
   // turns, a text field with the focus (a form's, a dialog's, a composer's) gets the caret jump main took from it
-  window.shinazabu?.onFlip?.((dir) => { flipKey(dir, (d) => panel.isOpen && !forms.some((f) => f.isOpen) && panel.flip(d), document.activeElement); });
+  window.shinazabu?.onFlip?.((dir) => { flipKey(dir, (d) => panel.isOpen && !forms.some(inFront) && panel.flip(d), document.activeElement); });
   window.shinazabu?.onFoldPanel?.(() => {
     if (panel.composing) return;
-    if (!panel.isOpen || forms.some((f) => f.isOpen) || !panel.fold()) caretJump(document.activeElement, 1);
+    if (!panel.isOpen || forms.some(inFront) || !panel.fold()) caretJump(document.activeElement, 1);
   });
   // Cmd+← / Cmd+→ (also with Shift) / Esc while a mod panel's page has the focus (main catches them: the page gets no
   // key event): the page is asked first; not used there, or no answer within 150 ms → the office switches drawers /
@@ -405,7 +449,7 @@ const ui = (() => {
   // if the key had reached the office page.
   window.shinazabu?.onModKey?.((key, shift = false) => panel.modKey(key, {
     shift,
-    blocked: () => forms.some((f) => f.isOpen),
+    blocked: () => forms.some(inFront),
     office: () => { const e = modKeyEvent(key, document.activeElement, undefined, shift); if (key === "Escape") officeKeys(e); else drawerKeys(e); },
   }));
   window.shinazabu?.onWindowFocus?.(() => panel.pageFocus());
@@ -414,7 +458,7 @@ const ui = (() => {
   // Cmd+W (sent by main instead of closing the window): an open form or the quick radial first, else the active drawer;
   // nothing open → nothing happens
   window.shinazabu?.onClosePanel?.(() => {
-    const f = forms.find((x) => x.isOpen);
+    const f = forms.find(inFront);
     if (f) { f.close(); dock.update(); return; }
     if (radial.isOpen) { radial.close(); return; }
     if (panel.isOpen) panel.close();
@@ -424,18 +468,20 @@ const ui = (() => {
   // Cmd+O: the New space form on this floor, as the dock's button opens it (other forms and the quick radial give way);
   // opened from the keyboard, the keyboard goes to its folder field (not on to a terminal drawer still focused)
   window.shinazabu?.onNewRoom?.(() => {
+    if (!can(getState(), "rooms")) return;
     if (!newRoom.isOpen) { if (radial.isOpen) radial.close(); closeForms(); newRoom.open({ machine: floorNow() }); dock.update(); }
     newRoom.folder?.focus?.();
   });
   // a desktop notification was clicked: that person, on their floor, as an inbox pick does
   window.shinazabu?.onOpenPerson?.((a, entryId) => focusPerson(a, entryId));
   window.addEventListener("sign-click", (e) => { const d = e.detail; if (d?.room) radial.open(d.room, d.x, d.y); });
+  window.addEventListener("group-click", (e) => { const d = e.detail; if (d?.group) { if (can(getState(), "groups")) radial.openGroup(d.group, d.x, d.y); else openGroup(d.group); } });
   window.addEventListener("person-click", (e) => { const a = e.detail?.address; if (a) openPerson(a); });
   // a click on a mod area's entry object opens its panel (the reception computer: Task 10)
   window.addEventListener("thing-click", (e) => { const th = e.detail?.thing; if (isModAddress(th)) openMod(th); else if (th === "reception") radial.openMods(e.detail.x, e.detail.y); });
   const officeKeys = (e) => {
     // forms first (their own IME rule), then the ports panel and the space list, then F6's inbox and conversation
-    for (const f of forms) if (f.handleKey(e)) { e.preventDefault(); return; }
+    for (const f of forms) if (inFront(f) && f.handleKey(e)) { e.preventDefault(); return; }
     if (radial.handleKey(e)) { e.preventDefault(); return; }
     // Esc also lets go of a focused button (so Space / Enter no longer press it); fields keep their own Esc
     if (e.key === "Escape") { const a = document.activeElement; if (a && a !== document.body && !typingTarget(a)) a.blur?.(); }
@@ -460,9 +506,9 @@ const ui = (() => {
   if (ov.tags === "1") setTimeout(() => tags.show(), 400);
   // shots: --radial <roomId>[:<ring>[:<n>]] opens that space's quick radial in the middle (ring "fire": the second one; hovering slice n)
   if (typeof ov.radial === "string") setTimeout(() => {
-    const [id, lvl, hv] = ov.radial.split(":");
-    radial.open(id, innerWidth / 2, innerHeight / 2);
-    if (lvl === "fire") radial._level(2);
+    const [, id, lvl, hv] = /^(.*?)(?::(main|fire|join|leave)(?::(\d+!?))?)?$/.exec(ov.radial);   // Orca's ids hold colons; "group/<id>": a group's ring
+    if (id.startsWith("group/")) radial.openGroup(id.slice(6), innerWidth / 2, innerHeight / 2); else radial.open(id, innerWidth / 2, innerHeight / 2);
+    if (lvl && lvl !== "main") radial._level(2, lvl);
     if (hv != null) radial._hover(radial.slices[parseInt(hv, 10)]?.key ?? null);
     if (hv?.endsWith("!")) radial._pick(radial.slices[parseInt(hv, 10)]);   // …:<n>! also clicks it once (asks)
   }, 900);
@@ -475,8 +521,10 @@ const ui = (() => {
       if (has) { newRoom.folder.value = arg; newRoom.folder.dispatchEvent(new Event("input")); newRoom._placeholder(); }
     } else if (kind === "hire") hire.open(arg);
     else if (kind === "ports") ports.open(has ? arg : undefined);
-    else if (kind === "settings") { settings.open(); if (has) settings.showTab(arg); }
+    else if (kind === "settings") { settings.open(); if (has) settings.goTo(arg); }
     else if (kind === "floor") newFloor.open();
+    else if (kind === "group") { if (has) openGroup(arg); else newGroup.open(); }
+    else if (kind === "link") { settings.open(); settings.source.linking = true; settings.source.render(); }
     else if (kind === "spaces") dock.toggleList(true);
     else if (kind === "create" && fakeState()) { // fake world only: fill and submit (never against a live backend)
       while (tour?.step === "welcome") tour.next();   // the welcome world: straight to the tour's space step
@@ -487,6 +535,6 @@ const ui = (() => {
   const reconnected = () => { panel.reconnected(); shown.reset(); syncShown(); ports.reconnected(); forms.forEach((f) => f.reconnected()); };
   // the floor tabs' ＋: the new-floor panel drops from there; a second click puts it away
   const addFloor = () => { if (newFloor.isOpen) { newFloor.close(); return; } dock.toggleList(false); ports.close(); closeForms(); newFloor.open(); dock.update(); };
-  return { sceneAddress, tour, tags, radial, panel, inbox, refresh, reconnected, focusPerson, openMod, newFloor, addFloor, newRoom, hire, settings, ports, dock, toasts, lookAt };
+  return { openGroup, group: groupPanel, sceneAddress, tour, tags, radial, panel, inbox, refresh, reconnected, focusPerson, openMod, newFloor, addFloor, newRoom, hire, settings, ports, dock, toasts, lookAt };
 })();
 window.__ui = ui;

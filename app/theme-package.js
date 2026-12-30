@@ -5,7 +5,7 @@ import { lstat, open, readdir } from "node:fs/promises";
 import { basename, extname, join, posix, relative, resolve, sep } from "node:path";
 
 export const ID_RE = /^[a-z][a-z0-9-]{0,39}$/, API = 1, MAX_BYTES = 5 * 1024 * 1024, MAX_FILES = 100;
-const BUILT_IN = new Set(["azabu", "ship"]), TYPES = new Set([".js", ".json", ".png", ".webp", ".md"]);
+const BUILT_IN = new Set(["azabu", "ship", "train"]), TYPES = new Set([".js", ".json", ".png", ".webp", ".md"]);
 const MAX_SIDE = 4096, MAX_LINE = 1000;
 // control characters, and the marks that turn the direction of writing (a name could pass for another)
 const UNSEEN = /[\p{Cc}\p{Zl}\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
@@ -26,6 +26,7 @@ export function checkManifest(m, id) {
   if (BUILT_IN.has(m.id)) bad.push(`theme.json: "${m.id}" is a theme of the office's own`);
   if (!text(m.name?.zh) || !text(m.name?.en)) bad.push("theme.json: name needs zh and en, each up to 40 characters, without quotation marks");
   for (const k of ["version", "author"]) if (!text(m[k], k === "version" ? 20 : 40)) bad.push(`theme.json: ${k} must be a text of up to ${k === "version" ? 20 : 40} characters, without quotation marks`);
+  if (m.supports !== undefined && !(Array.isArray(m.supports) && m.supports.length <= 20 && m.supports.every((f) => typeof f === "string" && /^[a-z][a-z-]{0,19}$/.test(f)))) bad.push("theme.json: supports must be a list of parts, such as [\"groups\", \"buddies\"]");
   if (m.api !== API) bad.push(`theme.json: api is ${shown(JSON.stringify(m.api) ?? "missing")}, this office has ${API}`);
   return bad;
 }

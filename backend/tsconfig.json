@@ -13,5 +13,5 @@
     "typeRoots": ["../app/node_modules/@types"],
     "types": ["node"]
   },
-  "include": ["src"]
+  "include": ["src", "../hub/src"]
 }

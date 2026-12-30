@@ -2,6 +2,7 @@
 // meteor shower, snow an aurora over the planet's edge, fog cosmic dust. All of it is farther away than the camera ever gets, so
 // nothing passes in front of the ship; a change fades and builds nothing.
 import { ctex, glowSprite, mulberry32 } from "../../scene/style.js";
+import { starfield } from "../shared/stars.js";
 import { add, group } from "./kit.js";
 
 const PI = Math.PI, FADE = 2;
@@ -94,11 +95,7 @@ function fader(show) {
 /** → { group, setTime(minutes), setWeather(real), update(dt, t) }. Freed with the group (kit.js free). */
 export function createOutside(parent, plan) {
   const T = globalThis.THREE, g = group(parent, plan.center.x, 0, plan.center.z), rnd = mulberry32(9); g.userData.live = true; g.name = "space";
-  const points = (n, at, size, extra) => {
-    const pos = [], col = []; for (let i = 0; i < n; i++) { const a = rnd() * 2 * PI, y = Math.max(-1, rnd() * 1.7 - 1.25), q = Math.sqrt(1 - Math.min(1, y * y)), r = at(), k = 0.35 + 0.65 * rnd(); pos.push(r * q * Math.cos(a), r * y, r * q * Math.sin(a)); col.push(k, k, k * (0.9 + 0.2 * rnd())); }
-    const geo = new T.BufferGeometry(); geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3)); geo.setAttribute("color", new T.Float32BufferAttribute(col, 3));
-    const p = new T.Points(geo, new T.PointsMaterial({ size, sizeAttenuation: false, vertexColors: true, fog: false, transparent: true, ...extra })); p.frustumCulled = false; return p;
-  };
+  const points = (/** @type {number} */ n, /** @type {() => number} */ at, /** @type {number} */ size, /** @type {object} */ extra) => starfield({ rnd, n, at, size, extra });
   const stars = points(1500, () => FAR.stars, 2.4); stars.renderOrder = ORDER.stars; stars.name = "space stars"; g.add(stars);
 
   // the planet: behind the left end as the first view sees it, whatever the length of the ship

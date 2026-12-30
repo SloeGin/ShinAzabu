@@ -18,7 +18,7 @@ function setup(scenario, extraEnv = {}, config = { language: "zh" }, prep = null
   fs.writeFileSync(hc, `#!/bin/sh\nexec node ${JSON.stringify(path.join(here, "fake-hc.js"))} ${JSON.stringify(scenario)}\n`, { mode: 0o755 });
   const log = path.join(dir, "calls.log");
   if (config) { fs.mkdirSync(path.join(dir, "cfg"), { recursive: true }); fs.writeFileSync(path.join(dir, "cfg", "config.json"), JSON.stringify(config)); }
-  const env = { ...process.env, SHINAZABU_HC: hc, FAKE_HC_LOG: log, FAKE_BOOT: "bootX", SHINAZABU_BOOT: "bootX", SHINAZABU_CONFIG_DIR: path.join(dir, "cfg"), SHINAZABU_NO_NET: "1", ...extraEnv };
+  const env = { ...process.env, SHINAZABU_HC: hc, FAKE_HC_LOG: log, FAKE_BOOT: "bootX", SHINAZABU_BOOT: "bootX", SHINAZABU_CONFIG_DIR: path.join(dir, "cfg"), SHINAZABU_NO_NET: "1", HOME: dir, CLAUDE_CONFIG_DIR: "", ...extraEnv };   // a home of its own: with the net on, the backend starts the hub and moves its folder
   const child = spawn(process.execPath, [main], { env, stdio: ["pipe", "pipe", "pipe"] });
   let buf = "";
   const first = new Promise((resolve) => child.stdout.on("data", (d) => { buf += d; const i = buf.indexOf("\n"); if (i >= 0) resolve(buf.slice(0, i)); }));
@@ -53,6 +53,7 @@ test("prints the port/token line first and serves the world over ws", async (t) 
 test("main exits and calls stopAll when stdin closes", async () => {
   const { child, first, exited, log } = setup("forward-boot");
   await first;
+  await until(() => fs.existsSync(log) && fs.readFileSync(log, "utf8").includes("terminal.list"), 8000);
   await new Promise((r) => setTimeout(r, 800)); // let the snapshot arrive
   const t0 = Date.now();
   child.stdin.end();
@@ -307,7 +308,7 @@ async function office(t, { config = { language: "en" }, terminals = [], env = {}
   ws.send(JSON.stringify({ type: "auth", token: line.token }));
   assert.ok(await until(() => state?.rooms?.length, 8000), "world arrives");
   const o = {
-    edit, core, msgs, cfg: path.join(run.dir, "cfg"), state: () => state, sec: () => state.secretary, stdout: () => stdout,
+    edit, core, msgs, kill: (s) => run.child.kill(s), cfg: path.join(run.dir, "cfg"), state: () => state, sec: () => state.secretary, stdout: () => stdout,
     config: () => JSON.parse(fs.readFileSync(path.join(run.dir, "cfg", "config.json"), "utf8")),
     calls: (m) => fs.readFileSync(run.log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((c) => c.method === m).map((c) => c.params),
     req: async (op, args) => {
@@ -480,4 +481,39 @@ test("the subscriptions' usage is asked once the core answers, on this machine, 
   assert.deepEqual([live.start, live.came, live.usage[0]?.code, live.usage[0]?.windows], [[], true, "CLDE", [{ span: "5H", left: 72, resetsAt: null, timeLeft: null }]]);
   assert.deepEqual(live.asked[0], ["claude", null]);
   assert.deepEqual([passive.start, passive.came, passive.asked], [[], false, []]);
+});
+
+// ---- the hub: the real script, the real hub and this backend; only the core is a stand-in ----
+test("an approval goes from Claude's hook to the window and back; a backend that ends lets it go", async (t) => {
+  const { spawn } = await import("node:child_process"), { fileURLToPath } = await import("node:url");
+  const HUB = fileURLToPath(new URL("../../hub/", import.meta.url));
+  const home = fs.mkdtempSync(path.join(process.platform === "darwin" ? "/tmp" : os.tmpdir(), "ho-")), dir = path.join(home, "hub"), settings = path.join(home, ".claude/settings.json");
+  fs.mkdirSync(path.dirname(settings)); fs.writeFileSync(settings, '{\n  "model": "opus"\n}\n');
+  t.after(async () => { try { fs.renameSync(dir, `${dir}-gone`); } catch {} await new Promise((r) => setTimeout(r, 300)); fs.rmSync(home, { recursive: true, force: true }); });
+  const claude = { address: "c1", state: "live", turn: 1, status: { app: "claude-code", state: "working" }, status_ms: 1, foreground: { pid: process.pid, name: "claude", cwd: "/w/azabu" }, cwd: "/w/azabu", labels: {} };
+  const o = await office(t, { terminals: [claude], env: { AGENT_REMOTE_DIR: dir, HOME: home, CLAUDE_CONFIG_DIR: "" } });
+  assert.deepEqual([(await o.ok("hub_status")).value.hook, (await o.ok("hub_status")).value.hub], ["off", "off"]);
+  assert.equal((await o.ok("hub_hook", { on: true })).value.hook, "on");
+  await o.wait(() => o.req("hub_status").then((r) => r.value.hub === "up"), "the hub is up");
+  const command = JSON.parse(fs.readFileSync(settings, "utf8")).hooks.PermissionRequest[0].hooks[0].command;
+  const ask = (text) => {   // as Claude runs it: this process is "Claude"
+    const c = spawn("/bin/sh", ["-c", command], { env: { PATH: process.env.PATH, HOME: home, AGENT_REMOTE_DIR: dir, HC_TERMINAL_ID: "c1" }, stdio: ["pipe", "pipe", "ignore"] });
+    let out = ""; c.stdout.on("data", (d) => { out += d; });
+    c.stdin.end(JSON.stringify({ hook_event_name: "PermissionRequest", session_id: "s", cwd: "/w", tool_name: "Bash", tool_input: { command: text, description: "why" } }));
+    return new Promise((r) => c.on("close", () => r(out)));
+  };
+  const first = ask("npm test");
+  await o.wait(() => o.state().inbox[0]?.ask, "the ask");
+  const e = o.state().inbox[0];
+  assert.deepEqual([e.address, e.ask.runs[0].text, e.ask.says, o.state().people.find((p) => p.address === "c1").state], ["c1", "npm test", "why", "blocked"]);
+  await o.ok("ask_shown", { ids: [e.askId] });
+  assert.deepEqual((await o.ok("ask_answer", { address: "c1", id: e.askId, answer: { choice: "allow" } })).value, { ok: true });
+  assert.equal(JSON.parse(await first).hookSpecificOutput.decision.behavior, "allow");
+  const second = ask("npm run x");
+  await o.wait(() => o.state().inbox[0]?.ask?.runs[0].text === "npm run x", "the second");
+  await o.ok("ask_shown", { ids: [o.state().inbox[0].askId] });
+  await o.ok("hub_hook", { on: false });
+  assert.equal(fs.readFileSync(settings, "utf8"), '{\n  "model": "opus"\n}\n');
+  const t0 = Date.now(); o.kill("SIGKILL");
+  assert.equal(await second, ""); assert.ok(Date.now() - t0 < 2000);
 });

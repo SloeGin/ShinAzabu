@@ -37,6 +37,10 @@
     "renderer/themes/azabu/look.js",
     "renderer/themes/ship/places.js",
     "renderer/themes/ship/arrange.js",
-    "renderer/themes/ship/look.js"
+    "renderer/themes/ship/look.js",
+    "renderer/themes/train/places.js",
+    "renderer/themes/train/arrange.js",
+    "renderer/themes/train/look.js",
+    "renderer/themes/train/index.js"
   ]
 }

@@ -3,5 +3,6 @@
   "name": { "zh": "走廊", "en": "Corridor" },
   "version": "1.0.0",
   "author": "Shin Azabu",
-  "api": 1
+  "api": 1,
+  "supports": ["groups"]
 }

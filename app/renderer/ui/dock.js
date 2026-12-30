@@ -3,7 +3,10 @@
 // card on an empty floor that offers a new space right there. Text from the world (space names, folders, agent names,
 // terminal titles) is set with textContent.
 
+import { setMark } from "./attention.js";
 import { mk, btn, isTransport } from "./dialog.js";
+import { groupIcon } from "./icons.js";
+import { can, linked } from "../source.js";
 import { t } from "../i18n.js";
 
 /** Close / Dismiss ask first; the confirming click counts only this long after the asking one (a double click is not a yes). */
@@ -54,7 +57,7 @@ export const roomMembers = (st, roomId) => [...(st?.people ?? []), ...(st?.shell
 export class Dock {
   /**
    * host; getState(); getFloor() → shown machine; request(op, args); connected(); zoneColor(roomId) → css colour|null;
-   * actions: { newFloor(), newRoom(machine), hire(roomId), ports(roomId|undefined), settings(), look(roomId), forget(address)? (after a dismiss),
+   * actions: { group(id)? (a group's panel), newFloor(), newRoom(machine), hire(roomId), ports(roomId|undefined), settings(), look(roomId), forget(address)? (after a dismiss),
    *            roomClosed(addresses)? (after a space closed: its agents' and terminals' addresses), fullscreen()? (no button without it),
    *            openPerson(address), openTerminal(address) (a name in Manage),
    *            portsOpen() → bool, closePorts(), settingsOpen()? → bool, closeSettings()? }: the space list, the ports panel and
@@ -118,6 +121,12 @@ export class Dock {
     });
     this.list.addEventListener("keyup", (e) => { if (e.key === " " || e.key === "Enter") this._holdStop(); });
   }
+  /** What in Settings needs the person (attention.js). */
+  setAttention(list) {
+    setMark(this.setBtn, list.length > 0);
+    this.setBtn.title = list.length ? t("设置：{n} 项需要处理", { n: list.length }) : t("设置");
+    this.setBtn.setAttribute("aria-label", this.setBtn.title);
+  }
   toggleList(on = !this.listOpen) {
     if (on) this.actions.closePorts?.();
     this.listOpen = on; this.list.hidden = !on; this.roomsBtn.classList.toggle("on", on);
@@ -142,14 +151,16 @@ export class Dock {
     this.roomsBtn.textContent = t("空间 · {n}", { n: rooms.length });
     this.portsBtn.hidden = floor == null;
     // an empty floor (once the world is known) offers a new space right there
-    this.empty.hidden = !this.loaded || rooms.length > 0;
+    this.empty.hidden = !this.loaded || rooms.length > 0 || !can(st, "rooms");
     this.emptyTitle.textContent = t("{floor} 这一层还没有空间", { floor: floor ?? this.localLabel ?? t("本机") });
     if (!this.listOpen) return;
     const online = this.connected();
     const allowed = st.secretary?.enabled === true ? st.secretary.spaces ?? {} : null;   // the switches show only while the secretary is on
     const reads = allowed && rooms.map(({ room: r }) => Object.hasOwn(allowed, r.id));
     const managed = this.manageOpen != null && rooms.some(({ room: r }) => r.id === this.manageOpen) ? manageItems(st, this.manageOpen) : null;
-    const sig = JSON.stringify([floor, online, this.armed, this.confirmClose, [...this.closing], this.notes, this.manageOpen, managed, this.confirmEnd, [...this.ending], this.endNotes,
+    const groups = floor == null ? st.groups ?? [] : [];
+    const closed = floor == null ? st.closed ?? [] : [];
+    const sig = JSON.stringify([groups, closed, this.reopening, floor, online, this.armed, this.confirmClose, [...this.closing], this.notes, this.manageOpen, managed, this.confirmEnd, [...this.ending], this.endNotes,
       this.risk, this.holding?.address ?? null, reads, this.confirmSeal, [...this.switching],
       rooms.map(({ room: r, people }) => [r.id, r.name, r.folder, r.online, people, this.zoneColor(r.id)])]);
     if (sig === this.sig) return;
@@ -166,18 +177,18 @@ export class Dock {
       const c = this.zoneColor(r.id);
       if (c) dot.style.background = c;
       const names = mk("span", "dock-names");
-      names.append(mk("span", "dock-name", r.name || r.id), mk("span", "dock-folder", r.folder || "~"));
+      names.append(mk("span", "dock-name", r.name || r.id), can(st, "rooms") ? mk("span", "dock-folder", r.folder || "~") : "");
       look.append(dot, names, mk("span", "dock-count", r.online === false ? t("离线") : people ? t("{n} 人", { n: people }) : t("空")));
       const acts = mk("div", "dock-acts");
       const act = (text, a, title, dis) => { const b = btn("btn dock-act", text, title); b.dataset.act = a; b.dataset.room = r.id; b.disabled = !!dis; acts.append(b); };
       const off = r.online === false || !online;
-      act(t("招人"), "hire", t("在这个空间里加一个 agent"), off);
+      if (can(st, "hire")) act(t("招人"), "hire", t("在这个空间里加一个 agent"), off);
       act(t("管理"), "manage", t("这个空间里的 agent 和终端"), false);
       if (this.manageOpen === r.id) acts.lastChild.classList.add("on");
       if (r.machine) act(t("端口"), "ports", t("这个空间的端口"), false);
       const asking = this.confirmClose === r.id, closing = this.closing.has(r.id);
-      act(closing ? t("关闭中…") : asking ? t("确认关闭") : t("关闭"), "close", asking ? t("再点一次：结束这个空间里的所有终端并关掉它") : t("关闭这个空间（会结束它里面的终端）"), off || closing);
-      if (asking) acts.lastChild.classList.add("danger", ...(this.armed ? [] : ["arming"]));
+      if (can(st, "rooms")) act(closing ? t("关闭中…") : asking ? t("确认关闭") : t("关闭"), "close", asking ? t("再点一次：结束这个空间里的所有终端并关掉它") : t("关闭这个空间（会结束它里面的终端）"), off || closing);
+      if (asking && can(st, "rooms")) acts.lastChild.classList.add("danger", ...(this.armed ? [] : ["arming"]));
       row.append(look, acts);
       if (allowed) {
         const on = Object.hasOwn(allowed, r.id), sealing = on && this.confirmSeal === r.id, name = r.name || r.id;
@@ -194,9 +205,21 @@ export class Dock {
       if (this.manageOpen === r.id) row.append(this._manageList(managed ?? [], off));
       frag.append(row);
     }
-    const add = btn("dock-add", t("＋ 在这层新建空间"));
-    add.dataset.act = "new";
-    frag.append(add);
+    if (groups.length) frag.append(mk("div", "dock-head", t("{n} 个组群", { n: groups.length })));
+    for (const g of groups) {
+      const row = mk("div", "dock-room"), look = btn("dock-look", null, t("看看这个组群"));
+      look.dataset.act = "group"; look.dataset.group = g.id;
+      const names = mk("span", "dock-names"); names.append(mk("span", "dock-name", g.name || t("组群")));
+      look.append(groupIcon(), names, mk("span", "dock-count", t("{n} 人", { n: g.members.length }))); row.append(look); frag.append(row);
+    }
+    if (closed.length) frag.append(mk("div", "dock-head", t("已关闭的项目")));
+    for (const c of closed) {
+      const row = mk("div", "dock-room dock-closed"), b = btn("btn dock-act", t("重新打开"), t("重新打开这个项目")); b.dataset.act = "reopen"; b.dataset.room = c.id; b.disabled = !online || this.reopening === c.id;
+      row.append(mk("span", "dock-name", c.name), b); frag.append(row);
+    }
+    if (can(st, "projects")) { const add = btn("dock-add", t("＋ 新建 bot"), t("在 Orca 里完成")); add.dataset.act = "newbot"; frag.append(add); }
+    if (can(st, "groups")) { const add = btn("dock-add", t("＋ 新建组群")); add.dataset.act = "newgroup"; add.disabled = !online; frag.append(add); }
+    if (can(st, "rooms")) { const add = btn("dock-add", t("＋ 在这层新建空间")); add.dataset.act = "new"; frag.append(add); }
     // the redraw makes new buttons: the keyboard stays on the switch it was on, for its second press
     const focused = this.list.ownerDocument.activeElement;
     const keep = focused && this.list.contains(focused) && focused.dataset.act === "sec" ? focused.dataset.room : null;
@@ -221,11 +244,22 @@ export class Dock {
     return sw;
   }
 
+  async _reopen(id) {
+    this.reopening = id; this.update(); let error = null;
+    try { const r = await this.request("project_open", { room: id }); if (r?.ok === false) error = r.error ?? ""; } catch (e) { error = isTransport(e) ? t("没有等到回应，不确定是否改好了，请在 Orca 里确认") : e.message; }
+    this.reopening = null; this.update();
+    if (error !== null) this.actions.toast?.({ level: "error", title: t("重新打开"), body: error });
+  }
+
   _click(e) {
     const b = e.target?.closest?.("button");
     if (!b || !this.list.contains(b) || b.disabled) return;
     const id = b.dataset.room, a = b.dataset.act;
     if (a === "new") { this.toggleList(false); this.actions.newRoom(this.getFloor()); }
+    else if (a === "newbot") { this.toggleList(false); this.actions.newBot?.(); }
+    else if (a === "newgroup") { this.toggleList(false); if (linked(this.getState())) this.actions.newGroup?.(); else this.actions.linkFirst?.(); }
+    else if (a === "reopen") this._reopen(id);
+    else if (a === "group") { this.toggleList(false); this.actions.group?.(b.dataset.group); }
     else if (a === "look") this.actions.look(id);
     else if (a === "hire") { this.toggleList(false); this.actions.hire(id); }
     else if (a === "ports") { this.toggleList(false); this.actions.ports(id); }
@@ -348,7 +382,7 @@ export class Dock {
         end.classList.add("holding");
         end.style.animationDelay = `${-(this.now() - this.holding.at)}ms`;   // a redraw mid-hold keeps the fill where it was
       }
-      line.append(end);
+      if (can(this.getState(), "hire")) line.append(end);
       box.append(line);
       const warn = asking ? riskText(it.kind, risk) : null;
       if (warn) box.append(mk("div", "dock-note warn", warn));

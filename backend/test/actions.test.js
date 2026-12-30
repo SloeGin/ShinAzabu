@@ -459,7 +459,7 @@ if (args[0] === "app-server") {
   const argv = JSON.parse(line);
   assert.equal(result, "connected");
   assert.equal(argv[0], "--remote");
-  assert.ok(argv[1].startsWith("unix://" + home + "/.cache/shinazabu/codex/pane."));
+  assert.ok(argv[1].startsWith("unix://" + home + "/.cache/agent-remote/codex/pane."));
   assert.deepEqual(argv.slice(-2), ["resume", "abc-1"]);
   assert.ok(!argv.includes("--no-daemon"));
   const pane = path.dirname(argv[1].slice(7));

@@ -13,7 +13,7 @@ const start = async (t, args, more) => { const c = await configWith({}), a = awa
 const people = (a, n) => until(async () => (await a.page.eval("window.__office?.people?.heads().length ?? 0")) >= n, 20000, `${n} people`);
 const picture = async (a, name) => { if (pictures) writeFileSync(join(pictures, `${name}.png`), Buffer.from((await a.page.send("Page.captureScreenshot", { format: "png" })).data, "base64")); };
 
-for (const theme of ["azabu", "ship", "corridor"]) test(`${theme}: opens with its people, no errors, a conversation opens`, PACKED, async (t) => {
+for (const theme of ["azabu", "ship", "train", "corridor"]) test(`${theme}: opens with its people, no errors, a conversation opens`, PACKED, async (t) => {
   const a = await start(t, ["--theme", theme, "--usage", "3"]); await people(a, 5); assert.equal(!!(await a.targets()).find((x) => x.url.startsWith("shinazabu-scene:")), theme === "corridor", "an imported theme runs in its frame");
   await new Promise((r) => setTimeout(r, 1500)); await picture(a, theme);
   const [x, y] = await a.page.eval("(() => { const p = __office.people.heads()[0], v = new THREE.Vector3(p.x, p.y - 0.3, p.z).project(__office.camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; })()");

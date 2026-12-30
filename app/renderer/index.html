@@ -31,6 +31,12 @@
   .floor-tab.add { padding: 7px 10px; font-size: 14px; color: #b9b2a6; }   /* ＋: add a machine (a new floor) */
   .floor-tab .dot { width: 8px; height: 8px; border-radius: 50%; background: #8f9bb3; }
   .floor-tab .dot.busy { background: #7fd1ff; } .floor-tab .dot.blocked { background: #ff9f5a; } .floor-tab .dot.done { background: #5fd0b8; }
+  #floornotice { position: fixed; top: 58px; left: 50%; transform: translateX(-50%); z-index: 8; display: flex; align-items: center; gap: 10px;
+                 padding: 5px 5px 5px 12px; white-space: nowrap; color: #d9d2c4; background: rgba(21, 17, 31, 0.55); border: 1px solid rgba(255, 255, 255, 0.12);
+                 border-radius: 12px; backdrop-filter: blur(6px); font: 600 12px/1 "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif; }
+  #floornotice[hidden] { display: none; }
+  #floornotice button { padding: 7px 12px; border: 0; border-radius: 8px; cursor: pointer; background: #e6e1d7; color: #2e3242; font: inherit; }
+  #floornotice button:focus-visible { outline: 2px solid #5fd0b8; outline-offset: 1px; }
   #floorfade { position: fixed; inset: 0; z-index: 7; pointer-events: none; opacity: 0; transition: opacity 0.22s ease-in;
                background: radial-gradient(circle at 50% 45%, #2a2540 0%, #15111f 70%); display: flex; align-items: center; justify-content: center; }
   #floorfade.on { opacity: 1; transition: opacity 0.22s ease-out; }
@@ -43,6 +49,7 @@
 <div id="office"></div>
 <div id="floorfade"><span class="floor-label"></span></div>
 <nav id="floors"></nav>
+<div id="floornotice" role="status" hidden></div>
 <div id="debug" hidden></div>
 <div id="ui"></div>
 <script src="vendor/three/three.min.js"></script>

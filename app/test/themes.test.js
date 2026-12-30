@@ -12,6 +12,7 @@ const EXCEPTIONS = {
     "legs hang free before a sofa": "its sofa is drawn over the legs; its look stays as recorded", "feet do not go through the floor": "the same sofa, 0.44 high",
     "few draw calls": "it was drawn piece by piece before there were themes",
     "a space that grows moves nobody else": "the same as below: a larger floor, or a pod that no longer fits its lane",
+    "groups: a group that comes, grows or goes moves no space": "the same: a larger floor, and every pod is placed again",
     "keeps places": "today's office places every pod again when its floor grows, when a new one does not fit beside the others, and at narrow desks",
     "a space that was away a moment gets its place back, its people their slots": "the same: today's office may grow its floor when the space comes back" },
 };

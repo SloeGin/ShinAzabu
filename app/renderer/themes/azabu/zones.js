@@ -61,6 +61,7 @@ import { toon, toonMat, outlineMaterial, ctex, glowSprite, lightPool, FONT_SANS,
 import * as plants from "../shared/plants.js";
 import { hash32 } from "../../hash.js";
 import { CHAIR_SEAT_Y } from "./places.js";
+import { createTables } from "./tables.js";
 
 const R = () => globalThis.THREE;
 const PI = Math.PI;
@@ -593,12 +594,13 @@ export function buildZones(ctx, plan, { detail = 3 } = {}) {
 
   const units = new Map();
   let plan_ = plan, snap = null, disposed = false;
+  const tables = createTables(ctx.scene);
 
   const api = {
     group: root, detail, get plan() { return plan_; }, units,
     setState(p, people, { force = false } = {}) {
       if (disposed) return { built: [], removed: [] };
-      plan_ = p ?? plan_;
+      plan_ = p ?? plan_; tables.setState(plan_);
       const built = [], removed = [];
       for (const [id, u] of units) {
         if (force || !plan_.zones[id] || zoneKey(plan_, id) !== u.key) { u.dispose(); units.delete(id); removed.push(id); }
@@ -631,6 +633,7 @@ export function buildZones(ctx, plan, { detail = 3 } = {}) {
         for (const x of xs) for (const y of ys) for (const z of zs) { const p = new T.Vector3(x, y, z).applyMatrix4(m); out.push({ x: p.x, y: p.y, z: p.z }); }
         return out;
       };
+      if (target?.group != null) return tables.corners(target.group);
       if (target?.sign != null) {
         const pk = units.get(target.sign)?.signPick;
         return pk ? corners(pk.matrixWorld, [-0.5, 0.5], [-0.5, 0.5], [-0.5, 0.5]) : null;
@@ -658,6 +661,8 @@ export function buildZones(ctx, plan, { detail = 3 } = {}) {
       const hit = meshes.length ? raycaster.intersectObjects(meshes, false)[0] : null;
       return hit ? { room: hit.object.userData.room, distance: hit.distance } : null;
     },
+    /** The group whose table or sign the ray hits first, or null. */
+    pickGroup: (raycaster) => tables.pick(raycaster),
     deskAnchor(zoneId, slot) {
       const dk = plan_.zones?.[zoneId]?.deskList?.[slot];
       return dk ? { position: new T.Vector3(dk.chair[0], SEAT_Y, dk.chair[1]), facing: dk.facing, desk: dk.pos } : null;
@@ -673,7 +678,7 @@ export function buildZones(ctx, plan, { detail = 3 } = {}) {
       if (disposed) return;
       disposed = true;
       for (const u of units.values()) u.dispose();
-      units.clear();
+      units.clear(); tables.dispose();
       ctx.scene.remove(root);
       for (const g of Object.values(geo)) g.dispose();
       K.toon.dispose(); K.lidMat.dispose(); K.lidScrMat.dispose(); K.pickMat.dispose();

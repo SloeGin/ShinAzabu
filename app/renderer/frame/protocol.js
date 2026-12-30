@@ -1,6 +1,8 @@
 // @ts-check
 // The border between the office's page and the frame an imported theme runs in (pure). forFrame: all a theme may ever know. fromFrame: a
 // theme can send whatever it likes, so every message is rebuilt from the parts that make sense, or dropped.
+import { buddiesOf, listed } from "../buddies.js";
+import { groupsOfWorld } from "../groups.js";
 import { roomName } from "../layout.js";
 import { SECRETARY, secretaryFigure } from "../secretary.js";
 
@@ -9,16 +11,18 @@ const MAX_HEADS = 500, FAR = 1e6, SLOTS = /** @type {const} */ (["near", "meetin
 /** @param {any} v */ const copy = (v) => (v === undefined ? null : JSON.parse(JSON.stringify(v)));
 
 /**
- * The world as the frame gets it. Of an agent: address, space, kind, state, and whose helper they are. No names, titles, activity, folders,
+ * The world as the frame gets it. Of an agent: address, space, kind, state, whose helper they are, the group they are busy in, how many buddies they have and whether there is a list of them. No names, titles, activity, folders,
  * conversations. Always new objects.
  * @param {any} w
  */
 export function forFrame(w) {
   const at = w?.weather && typeof w.weather === "object" ? { kind: w.weather.kind ?? null, fog: w.weather.fog ?? null } : null;
+  const groups = groupsOfWorld({ groups: list(w?.groups), people: list(w?.people) });
   return {
+    ...(groups.length ? { groups } : {}),
     machines: list(w?.machines).map((m) => ({ name: m.name ?? null, state: m.state ?? null, temporary: m.temporary === true })),
     rooms: list(w?.rooms).map((r) => ({ id: r.id, machine: r.machine ?? null, name: roomName(r), online: r.online !== false })),
-    people: list(w?.people).map((p) => ({ address: p.address, room: p.room, kind: p.kind ?? null, state: p.state ?? null, parent: p.parent ?? null })),
+    people: list(w?.people).map((p) => ({ address: p.address, room: p.room, kind: p.kind ?? null, state: p.state ?? null, parent: p.parent ?? null, ...(p.at != null ? { at: p.at } : {}), ...(buddiesOf(p) ? { buddies: { ...buddiesOf(p), ...(listed(p) ? { listed: true } : {}) } } : {}) })),
     shells: list(w?.shells).filter((s) => s.embedded === true).map((s) => ({ address: s.address, room: s.room, embedded: true })),
     mods: list(w?.mods).map((m) => ({ id: m.id, name: m.name ?? "", version: m.version ?? null, icon: m.icon ?? null, enabled: m.enabled === true, status: m.status ?? null, area: m.area ?? null, glass: m.glass !== false, manifestArea: copy(m.manifestArea), state: m.state ?? null, unread: Number(m.unread) || 0 })),
     usage: list(w?.usage).map((u) => ({ app: u.app, name: u.name, code: u.code, icon: u.icon ?? null, stale: u.stale === true, windows: list(u.windows).map((x) => ({ span: x.span, left: x.left, timeLeft: x.timeLeft ?? null, resetsAt: x.resetsAt ?? null })) })),
@@ -29,7 +33,7 @@ export function forFrame(w) {
 /** What the page itself knows, to hold the frame's words against. @param {any} w */
 export function knownOf(w) {
   return {
-    addresses: new Set([SECRETARY, ...[...list(w?.people), ...list(w?.shells)].map((p) => String(p.address))]), rooms: new Set(list(w?.rooms).map((r) => String(r.id))),
+    addresses: new Set([SECRETARY, ...[...list(w?.people), ...list(w?.shells)].map((p) => String(p.address))]), rooms: new Set(list(w?.rooms).map((r) => String(r.id))), groups: new Set(list(w?.groups).map((g) => String(g.id))),
     mods: new Set(list(w?.mods).map((m) => String(m.id))), machines: new Set([null, ...[...list(w?.machines).map((m) => m.name), ...list(w?.rooms).map((r) => r.machine)].filter((m) => m != null).map(String)]),
   };
 }
@@ -62,7 +66,7 @@ const READ = {
     const pages = whole(p.pages, 1, 1000);
     return { gen, plan: {
       machine: oneOf(known.machines, p.machine), center: { x: num(p.center.x), z: num(p.center.z) }, page: whole(p.page, 0, pages - 1), pages,
-      seats: entries(p.seats, known.addresses, (s) => ({ pos: [num(s.pos[0]), num(s.pos[1])] })), zones: entries(p.zones, known.rooms, (z) => ({ rect: rect(z.rect), color: whole(z.color, 0, 0xffffff) })),
+      seats: entries(p.seats, known.addresses, (s) => ({ pos: [num(s.pos[0]), num(s.pos[1])] })), zones: entries(p.zones, known.rooms, (z) => ({ rect: rect(z.rect), color: whole(z.color, 0, 0xffffff) })), ...(p.groups ? { groups: entries(p.groups, known.groups, (g) => ({ rect: rect(g.rect) })) } : {}),
       modSlots: Object.fromEntries(SLOTS.map((k) => [k, { plot: rect(p.modSlots[k].plot) }])),
     } };
   },
@@ -70,6 +74,8 @@ const READ = {
     if (m.type === "person") return { type: "person", address: oneOf(known.addresses, m.address) };
     const at = { x: num(m.x, 1e5), y: num(m.y, 1e5) };
     if (m.type === "sign") return { type: "sign", room: oneOf(known.rooms, m.room), ...at };
+    if (m.type === "buddies") return { type: "buddies", address: oneOf(known.addresses, m.address), ...at };
+    if (m.type === "group") return { type: "group", group: oneOf(known.groups, m.group), ...at };
     if (m.type === "thing" && (m.thing === "reception" || (typeof m.thing === "string" && m.thing.startsWith("mod:") && known.mods.has(m.thing.slice(4))))) return { type: "thing", thing: m.thing, ...at };
     throw new Bad();
   },

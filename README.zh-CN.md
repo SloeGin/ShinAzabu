@@ -50,6 +50,13 @@ Shin Azabu 是独立的客户端，与 Herdr 官方无关。
   Linux 上用 Ctrl+Shift+C 复制选中的文字。关掉抽屉后 shell 继续运行，点显示器就能重新打开。在 shell 里输入 `exit` 会移除工位。
   直接在 Herdr 里开的 shell 在它的空间里也有工位。
   在 shell 里启动 agent 后，可以在对话和终端之间切换。agent 退出回到 shell 后，工位会重新变成办公室终端。
+- **在办公室里回答**：在“设置 → Agent”里点“开启…”，Claude Code 就会通过 hook 把审批和提问直接交给办公室，不用再读屏。写入 Claude Code
+  设置的内容会先给你看。从办公室雇的 Codex 不用设置。
+- **遥控器**：在“设置 → 遥控器”里可以让办公室接管 [PSV Agent Remote](https://github.com/SloeGin/PSV_Agent_Remote)：审批、提问、消息、照片和语音都经过
+  MQTT broker，它可以在任何一台电脑上，也支持 TLS 和登录。办公室关着时照样能用。点“添加遥控器…”就能配对：扫一个码，
+  或输入遥控器上的六位数字。之后只有配对过的遥控器能看和回答，内容全程加密。不配对时，能连上 broker 的人都能批准命令。broker 在局域网里时，macOS 会问一次是否允许 Shin Azabu 查找本地网络上的设备，请点“允许”。想给别的设备写
+  遥控器，见 [它的协议](https://github.com/SloeGin/PSV_Agent_Remote/blob/main/docs/remote-protocol.md)。语音需要这台电脑上有
+  `whisper-cli`（whisper.cpp）。没有装办公室的电脑，可以用 PSV Agent Remote 仓库里的 `agent-remote` 在终端里设置和配对。
 - **收件箱**：等你批准的在前，然后是你没在看时做完的 agent（跟着 Herdr 的“已读”走）。
 - **模组**：模组就是放进 `~/.config/shinazabu/mods/` 的一个文件夹。它可以在办公室的近处角落或会议室里放一个小模型（比如一台传真机），
   在会话窗旁边打开自己的面板，往收件箱加条目，发系统通知。设置 → 模组 里启用（要先确认授权）、分配区域、查看状态；前台的电脑
@@ -62,10 +69,18 @@ Shin Azabu 是独立的客户端，与 Herdr 官方无关。
   走完才消失；这期间新开的空间会直接用那组桌子。
 - **首次启动**：在一间假的“Welcome”办公室里做一遍动手的欢迎引导（招人、发消息、处理权限请求、开 shell），结束后窗口重新打开，
   进入你真实的办公室。设置 → 通用 →“重新播放新手引导”可以再看一遍。引导另有网页演示版，构建到 `app/dist-web/`（只有英文，仅桌面）。
-- **主题**：设置 → 主题：麻布办公室，或者一艘飞船，工作台沿着长长的船舱排开，窗外是一颗带光环的行星；那里的雨是流星雨，雪是极光，
-  雾是宇宙尘埃。两个主题里的 agent、空间和 mod 都一样。想要一间自己专属的办公室：填好
+- **主题**：设置 → 主题：麻布办公室、飞船，或者海上列车。飞船里，工作台沿着长长的船舱排开，窗外是一颗带光环的行星；那里的雨是流星雨，
+  雪是极光，雾是宇宙尘埃。海上列车是一列大正风格的火车，极慢地驶过平静的海面；转动视角，能看到远处的红色鸟居。三个主题里的 agent、空间和 mod 都一样。想要一间自己专属的办公室：填好
   [`docs/theme-prompt.md`](docs/theme-prompt.md) 的第 1 节，在本仓库的副本里把它交给你的 agent 去做，再把做好的文件夹放进
   `~/.config/shinazabu/themes/`，到 设置 → 主题 里选用。
+- **用 Orca 的 bot 代替 herdr**（实验性功能）：在 设置 → 数据源 里，可以把办公室切到这台电脑上 [Orca](https://www.onorca.dev) 的 bot，也能切回来；
+  一次只用一个。bot 坐在自己的项目那里，没有项目的坐在“没有项目”那组。每个组群有一张桌子：打开它的群聊，bot 就会过来，
+  开始工作时回自己的工位。点桌边的立牌能打开群聊（可以群发，@ 点名），也能让 bot 加入、退出，或关闭组群；新组群在空间列表里建。Orca 只让你本人改组群，所以要先在“设置 → 数据源”里
+  用 Orca 设置中的 **Local-only link** 连接一次。项目可以关闭（只在 Orca 里隐藏，不删任何东西），也能重新打开。新建和删除 bot 要在 Orca 里
+  完成，办公室的按钮会打开它。bot 的抽屉里每个对话一个标签页：主对话，加上每个组群一个。打开“设置 → Agent”里的在办公室里回答后，
+  Claude bot 的审批和提问可以在办公室回答；其他 bot 的要在 Orca 里回答（点“在 Orca 中打开”）。Orca 没有运行时，可以点按钮让它在后台
+  启动，办公室关闭时一起结束；办公室不会自己启动它。用 Orca 时没有：新建空间、改名、让 bot 停下、终端、端口、其他机器的楼层和秘书。
+  在 macOS 上用 Orca 1.4.324 试过。
 - **语言**：默认英文；设置 → 通用 → 语言 可以切到中文。
 
 ## 秘书
@@ -137,6 +152,7 @@ Standup 和对话是同一页上的两个标签，背面是 TA 的终端（按 C
 - 连接真实办公室需要安装 [herdr-core](https://github.com/herdrdev/herdr-core)。Shin Azabu 会先检查 `SHINAZABU_HC` 指定的
   `hc` 可执行文件完整路径，然后依次查找 `PATH`、`~/.local/bin`、`/opt/homebrew/bin` 和 `/usr/local/bin`。
   如果连接失败，客户端会尝试运行 `hc server start`，无需提前打开 Herdr 应用。
+- 或者把数据源换成 Orca，这时需要安装 Orca。在 Linux 上，请把它的 `orca` 命令放进 `PATH`，或把完整路径写进 `SHINAZABU_ORCA`。
 
 ## 下载
 
@@ -167,6 +183,8 @@ Open-Meteo 会收到天气查询所用的坐标。如果填写了城市名，也
 如果还没安装 `hc`，只想体验引导，可以在 `app/` 下把最后一条命令换成 `npm start -- --world welcome`。
 
 再次正常启动会把已有窗口切到前台。关闭窗口时，Shin Azabu 的后端也会退出。
+有一个小的后台程序 `agent-remote` 会继续运行：它把 agent 的提问转给办公室或遥控器。只有在有 Codex agent、开启了“在办公室里回答”，或开启了遥控器时才会启动。
+要停掉它，点 设置 → Agent → 后台程序 → **停止**。
 设置保存在 `~/.config/shinazabu/config.json`，可用 `SHINAZABU_CONFIG_DIR` 指定其他目录。
 
 ## Linux
@@ -182,7 +200,7 @@ Open-Meteo 会收到天气查询所用的坐标。如果填写了城市名，也
 ## 本机和 SSH 远程 Codex 会话
 
 在“新建空间”和“招人”中启动或恢复 Codex 时，Office 通过 herdr-core 的 terminal.run 在目标机器上为每个终端启动独立的 App Server。SSH 连接仍由 herdr-core 管理，远程机器无需另装启动器。
-终端通过 `~/.cache/shinazabu/codex/pane.XXXXXXXX/` 下的 Unix 套接字连接，退出时一并关闭服务器。
+终端通过 `~/.cache/agent-remote/codex/pane.XXXXXXXX/` 下的 Unix 套接字连接，退出时一并关闭服务器。
 运行在同一台目标机器上的 PSV Agent Remote 等客户端可以通过该接口读取并控制会话。此功能不开放 TCP 端口。
 
 服务器启动失败时会回退到 `codex --no-daemon`。如需让所有房间使用原来的独立 CLI，在启动 Office 后端时设置 `SHINAZABU_CODEX_SERVER=0`。

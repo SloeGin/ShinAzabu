@@ -24,6 +24,6 @@ test("a theme's files import their own, themes/shared/, scene/ and the pure file
   assert.ok(all.some((f) => f.startsWith("shared/")));
   for (const f of all) for (const [, path] of readFileSync(new URL(f, dir), "utf8").matchAll(/(?:from|import)\s*\(?\s*["'](\.[^"']*)["']/g)) {
     const to = new URL(path, new URL(f, dir)).pathname.slice(ROOT.pathname.length), own = `themes/${f.split("/")[0]}/`;
-    assert.ok(to.startsWith(own) || to.startsWith("themes/shared/") || to.startsWith("scene/") || to.startsWith("contracts/") || ["layout.js", "hash.js"].includes(to), `${f} imports ${to}`);
+    assert.ok(to.startsWith(own) || to.startsWith("themes/shared/") || to.startsWith("scene/") || to.startsWith("contracts/") || ["layout.js", "hash.js", "buddies.js"].includes(to), `${f} imports ${to}`);
   }
 });

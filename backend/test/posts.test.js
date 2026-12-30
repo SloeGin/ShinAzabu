@@ -427,3 +427,37 @@ test("posts: the first list of an agent whose plan waits shows its reply, not an
   h.state.people = [{ address: "t1", state: "blocked", plan: true, since: 2, turn: 1 }]; h.posts.observe(h.state);
   assert.deepEqual((await h.posts.list("t1")).map((p) => [p.kind, p.markdown]), [["done", "the plan"]]);
 });
+
+test("posts: an answer to the agent's question is a post of its own, not the prompt again", async () => {
+  const h = harness(), P = "Ask me", A = "Which drink? → Coffee", B = "Milk? → No";
+  let reply = { markdown: "Coffee", source: "transcript", prompt: `${P}\n\n${A}` };
+  h.posts.fetchReply = async () => reply;
+  h.set("working", 1); h.posts.addPrompt("t1", P);
+  h.state.inbox = [{ address: "t1", question: "Which drink?", ask: { kind: "question" } }];
+  h.set("blocked", 2); await h.advance(ASK_WAIT_MS); h.set("working", 3); h.set("done", 4); await h.advance(SETTLE_MS);
+  const of = async () => (await h.posts.list("t1")).map((p) => [p.kind, p.markdown]).reverse();
+  const first = [["prompt", P], ["blocked", "Which drink?"], ["prompt", A], ["done", "Coffee"]];
+  assert.deepEqual(await of(), first);
+  assert.deepEqual((await h.posts.list("t1")).map((p) => [p.question, "full" in p]), [[undefined, false], [undefined, false], [true, false], [undefined, false]]);
+  // the same turn read again adds nothing; one more answer in it adds only that
+  h.posts.addPrompt("t1", reply.prompt, { source: "transcript" }); assert.deepEqual(await of(), first);
+  h.posts.addPrompt("t1", `${reply.prompt}\n\n${B}`, { source: "transcript" }); assert.deepEqual((await of()).at(-1), ["prompt", B]);
+  // the same words sent again are a new prompt
+  h.posts.addPrompt("t1", P); assert.deepEqual((await of()).at(-1), ["prompt", P]);
+  h.posts.addPrompt("t1", reply.prompt, { source: "transcript" }); assert.deepEqual((await of()).at(-1), ["prompt", A]);
+});
+test("posts: the transcript's turns are not added again beside a prompt kept in parts", async () => {
+  const h = harness(), full = "Ask me\n\nWhich? → A";
+  h.posts.fetchReply = async () => ({ markdown: "A", source: "transcript", prompt: full });
+  h.posts.fetchHistory = async () => ({ session: "s", turns: [{ prompt: full, promptAt: 5, reply: "A", at: 6, last: true }] });
+  h.set("working", 1); h.posts.addPrompt("t1", "Ask me"); h.set("done", 2); await h.advance(SETTLE_MS);
+  assert.deepEqual((await h.posts.list("t1")).map((p) => p.markdown), ["A", "Which? → A", "Ask me"]);
+});
+
+test("posts: a question the agent does not wait for is its reply, recorded once", async () => {
+  const events = [], h = harness({ replies: ["Which?\n- A", "Which?\n- A"], onRecord: (e) => events.push(e.kind) });
+  h.set("working", 1);
+  h.state.inbox = [{ address: "t1", question: "Which?", ask: { kind: "question", later: true } }];
+  h.set("blocked", 2); await h.advance(ASK_WAIT_MS + SETTLE_MS);
+  assert.deepEqual((await h.posts.list("t1")).map((p) => [p.kind, p.markdown]), [["done", "Which?\n- A"]]); assert.deepEqual(events, ["done"]);
+});

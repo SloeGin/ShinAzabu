@@ -1,8 +1,9 @@
 // @ts-check
-import { EventEmitter } from "node:events";
+import { Board } from "./board.js";
 import { roomsFrom, secretarysIn } from "./rooms.js";
 
-const COALESCE_MS = 100;
+/** @type {import("../contracts/source.d.ts").SourceInfo} */
+export const HERDR = Object.freeze({ id: "herdr", can: Object.freeze({ hire: true, terminal: true, rooms: true, ports: true, machines: true, files: true, rename: true, stop: true, secretary: true, reveal: false, groups: false, projects: false }) });
 // a core (herdr) can clear an agent's status whenever the root shell is briefly in the foreground (e.g. as a turn ends) and
 // may restore it without an event; for this long a cleared status stays the last one, so a blink does not make the agent leave and come back
 export const STATUS_GRACE_MS = 4000;
@@ -13,11 +14,11 @@ export const agentsIn = (state) => [...(state?.people ?? []), ...(state?.secreta
 /** @import { Agents, AgentStatus } from "../contracts/agents.d.ts" */
 /** @import { Machine, RoomRecord, Terminal } from "../contracts/terminals.d.ts" */
 
-/** Holds the latest terminals, room records and machines; derives state; emits "change" at most once per 100 ms. */
-export class World extends EventEmitter {
+/** Holds the latest terminals, room records and machines; the scene is derived from them. */
+export class World extends Board {
   /** @param {{ agents: Agents, now?: () => number, statusGraceMs?: number }} deps */
   constructor({ agents, now = Date.now, statusGraceMs = STATUS_GRACE_MS }) {
-    super();
+    super({ source: HERDR });
     this.agents = agents;
     this.now = now; this.statusGraceMs = statusGraceMs;
     this.cleared = new Map();   // address → { status, at }: an agent whose status just cleared (see STATUS_GRACE_MS)
@@ -37,16 +38,9 @@ export class World extends EventEmitter {
     this.turnEnded = new Map(); // see roomsFrom
     this.plans = new Map();     // address → the turn whose plan waits for the person; see roomsFrom
     this.wasAgent = new Set();  // addresses that had an agent status since this backend started; see roomsFrom
-    this.inbox = [];
     this.forwards = {};
-    this.weather = null;
-    this.usage = [];
-    this.mods = [];             // see mods/manager.js
-    this.postsVer = {};
     this.secretaryKey = null;   // see roomsFrom
     this.secretarys = new Map();   // address → the secretary it belongs to (see secretarysIn), kept when it is removed
-    this.secretary = { enabled: false, app: null, spaces: {}, status: "off", error: null, standup: null };
-    this.timer = null;
     agents.on("change", (address) => { const x = this.terminals.get(address); if (x) this.#put([x], this.terminals); });
   }
 
@@ -67,7 +61,7 @@ export class World extends EventEmitter {
     }
     for (const m of [this.terminals, this.statuses, this.models, this.wasAgent, this.plans, this.cleared]) m.delete(address);
     this.knowSecretarys();
-    this.#dirty();
+    this.changed();
   }
   /** What the agent in it does, as told now (without the grace); null when none is known. @param {string | null} address */
   statusOf(address) { return this.statuses.get(address ?? "") ?? null; }
@@ -84,16 +78,16 @@ export class World extends EventEmitter {
   setRooms(machine, records, version) {
     this.records[machine || ""] = records;
     this.docVersions[machine || ""] = version;
-    this.#dirty();
+    this.changed();
   }
   /** Whether a machine has answered about its rooms. @param {string | null} machine */
   roomsArrived(machine) { return (machine || "") in this.records; }
   /** Whether it has said which rooms it has. @param {string | null} machine */
   roomsListed(machine) { return !!this.records[machine || ""]; }
-  setMachines(list) { this.machines = list ?? []; this.#dirty(); }
+  setMachines(list) { this.machines = list ?? []; this.changed(); }
   setActivity(address, text) {
     if (text == null) delete this.activity[address]; else this.activity[address] = text;
-    this.#dirty();
+    this.changed();
   }
   setModel(address, info) {
     const pane = this.terminals.get(address);
@@ -103,37 +97,25 @@ export class World extends EventEmitter {
     const next = { model, effort, app: this.statusOf(address)?.app, pid: pane.foreground?.pid };
     if (previous?.model === model && previous.effort === effort && previous.app === next.app && previous.pid === next.pid) return;
     this.models.set(address, next);
-    this.#dirty();
+    this.changed();
   }
   /** at: when the turn ended (ms, 0 when unknown); null: it has not. */
   setTurnEnded(address, at) {
     if (at === (this.turnEnded.get(address) ?? null)) return;
     if (at != null) this.turnEnded.set(address, at); else this.turnEnded.delete(address);
-    this.#dirty();
+    this.changed();
   }
   /** Whether the plan of the agent's current turn waits for the person's go-ahead. */
   setPlanWaiting(address, on) {
     const turn = on ? this.turnOf(address) : null;
     if (turn === (this.plans.get(address) ?? null)) return;
     if (on) this.plans.set(address, turn); else this.plans.delete(address);
-    this.#dirty();
+    this.changed();
   }
-  setInbox(entries) { this.inbox = entries ?? []; this.#dirty(); }
-  setForwards(state) { this.forwards = state ?? {}; this.#dirty(); }
-  setPostsVersion(address, v) { this.postsVer[address] = v; this.#dirty(); }
-  setWeather(w) { this.weather = w ?? null; this.#dirty(); }
-  setUsage(list) { this.usage = list ?? []; this.#dirty(); }
-  setMods(list) { this.mods = list ?? []; this.#dirty(); }
-  setSecretaryKey(key) { this.secretaryKey = key; this.#dirty(); }
-  /** What is published about the secretary, but for `person`: that always comes from the terminals. A copy, so that
-   *  a caller editing its object later does not change a state already sent (the diff would miss it). */
-  setSecretary(info) {
-    const { person, ...rest } = info;
-    this.secretary = structuredClone(rest);
-    this.#dirty();
-  }
-
-  get() {
+  setForwards(state) { this.forwards = state ?? {}; this.changed(); }
+  setSecretaryKey(key) { this.secretaryKey = key; this.changed(); }
+  /** @returns {import("../contracts/source.d.ts").Scene} */
+  scene() {
     const { rooms, people, shells, secretary } = roomsFrom({ records: this.records, terminals: [...this.terminals.values()], statuses: this.#statusesSeen(), machines: this.machines, turnEnded: this.turnEnded, plans: this.plans, wasAgent: this.wasAgent, secretaryKey: this.secretaryKey, secretarys: this.secretarys });
     for (const p of secretary ? [...people, secretary] : people) {
       p.activity = this.activity[p.address] ?? null;
@@ -144,11 +126,7 @@ export class World extends EventEmitter {
       if (model) p.model = model;
       if (info?.model === model && info?.effort) p.effort = info.effort;
     }
-    return {
-      rooms, people, shells, secretary: { ...this.secretary, person: secretary },
-      machines: this.machines, inbox: this.inbox, forwards: this.forwards, weather: this.weather, usage: this.usage, mods: this.mods,
-      docVersions: { ...this.docVersions },
-    };
+    return { rooms, people, shells, secretary, machines: this.machines, forwards: this.forwards, docVersions: { ...this.docVersions } };
   }
 
   /**
@@ -168,7 +146,7 @@ export class World extends EventEmitter {
       else if (before && !this.cleared.has(a)) { this.cleared.set(a, { status: before, at: this.now() }); this.#graceLater(); }
     }
     this.knowSecretarys();
-    this.#dirty();
+    this.changed();
   }
   /** The statuses as the rooms see them: one cleared less than the grace ago is still the last one. */
   #statusesSeen() {
@@ -178,16 +156,7 @@ export class World extends EventEmitter {
   }
   #graceLater() {
     if (this.graceTimer) return;
-    this.graceTimer = setTimeout(() => { this.graceTimer = null; this.#dirty(); if (this.cleared.size) this.#graceLater(); }, this.statusGraceMs + 50);
+    this.graceTimer = setTimeout(() => { this.graceTimer = null; this.changed(); if (this.cleared.size) this.#graceLater(); }, this.statusGraceMs + 50);
     this.graceTimer.unref?.();
-  }
-
-  #dirty() {
-    if (this.timer) return;
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      this.emit("change", this.get());
-    }, COALESCE_MS);
-    this.timer.unref?.();
   }
 }

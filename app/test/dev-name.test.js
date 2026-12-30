@@ -5,7 +5,9 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { nameBundle } from "../scripts/name-dev-app.mjs";
+import { createRequire } from "node:module";
+import { nameBundle, ownProgram } from "../scripts/name-dev-app.mjs";
+import afterPack, { putUuid, uuidOf } from "../scripts/own-identity.mjs";
 
 const mac = { skip: process.platform !== "darwin" && "macOS only" };
 function bundle(t) {
@@ -26,4 +28,26 @@ test("npm start names it first, and a bundle that cannot be named does not keep 
   const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   assert.equal(pkg.scripts.prestart, "node scripts/name-dev-app.mjs");
   assert.equal(nameBundle("/nowhere/Electron.app", "Shin Azabu"), false);
+});
+
+// ---- an identity of its own for macOS's Local Network permission ----
+const ID = "io.github.sloegin.shinazabu", uuid = (f) => execFileSync("dwarfdump", ["--uuid", f], { encoding: "utf8" }).match(/UUID: (\S+)/)[1].replaceAll("-", "").toLowerCase();
+test("the UUID: the same for a name every time, another for another name", () => {
+  assert.deepEqual(uuidOf(ID), uuidOf(ID)); assert.notDeepEqual(uuidOf(ID), uuidOf(`${ID}.dev`)); assert.equal(uuidOf(ID).length, 16);
+  for (const b of [Buffer.alloc(0), Buffer.alloc(64), Buffer.from("#!/bin/sh\necho this is no program of that kind\n")]) assert.throws(() => putUuid(b, uuidOf(ID)));
+});
+test("the working copy's Electron gets it, runs with it, and is left alone the next time", mac, (t) => {
+  const b = bundle(t), file = path.join(b.app, "Contents/MacOS/Electron"); fs.mkdirSync(path.dirname(file)); fs.copyFileSync(createRequire(import.meta.url)("electron"), file);
+  ownProgram(b.app, `${ID}.other`);   // npm start may have given this one its own already
+  assert.equal(ownProgram(b.app, `${ID}.dev`), true); assert.equal(uuid(file), uuidOf(`${ID}.dev`).toString("hex")); assert.equal(fs.statSync(file).mode & 0o111, 0o111);
+  const alone = path.join(path.dirname(b.app), "alone"); fs.copyFileSync(file, alone);   // inside a bundle codesign looks at the whole of it
+  assert.match(execFileSync("sh", ["-c", 'codesign --verify "$1" && codesign -dv "$1" 2>&1', "sh", alone], { encoding: "utf8" }), /Identifier=io\.github\.sloegin\.shinazabu\.dev/);
+  const { ino } = fs.statSync(file); assert.equal(ownProgram(b.app, `${ID}.dev`), false); assert.equal(fs.statSync(file).ino, ino); assert.deepEqual(fs.readdirSync(path.dirname(file)), ["Electron"]);
+  assert.equal(ownProgram("/nowhere/Electron.app", ID), false);
+});
+test("the packed app gets it before it is signed, on macOS only", mac, (t) => {
+  const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).build; assert.equal(pkg.afterPack, "scripts/own-identity.mjs"); assert.match(pkg.mac.extendInfo.NSLocalNetworkUsageDescription, /network/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "own-id-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); const file = path.join(dir, "Shin Azabu.app/Contents/MacOS/Shin Azabu"); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.copyFileSync(process.execPath, file); fs.chmodSync(file, 0o755);
+  const go = (electronPlatformName) => afterPack({ electronPlatformName, appOutDir: dir, packager: { appInfo: { productFilename: "Shin Azabu", id: ID } } });
+  const was = uuid(file); go("linux"); assert.equal(uuid(file), was); go("darwin"); assert.equal(uuid(file), uuidOf(ID).toString("hex"));
 });

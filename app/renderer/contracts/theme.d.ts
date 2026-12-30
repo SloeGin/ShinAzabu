@@ -6,7 +6,8 @@
 
 export type XZ = [number, number];
 export interface Rect { name?: string; x0: number; x1: number; z0: number; z1: number }
-/** `near` takes models up to 1.2 m high, `meeting` up to 2.6 m; both hold a box of 3.8 (x) × 3.0 (z). */
+/** `near` takes models up to 1.2 m high, `meeting` up to 2.6 m; both hold a box 3.8 wide and 3.0 deep, seen from
+ * its front: 3.8 (x) × 3.0 (z) for a facing of 0 or π, 3.0 × 3.8 for ±π/2. */
 export type ModSlotName = "near" | "meeting";
 
 /** A text of the theme's own, in the languages of the office. */
@@ -21,6 +22,11 @@ export interface Theme {
   /** The line under "Follow the real weather" in Settings: what rain, snow and fog look like here. */
   weatherHint: Text;
   slots: SlotRules;
+  /**
+   * Places for groups: a table, a compartment, a carriage, whatever suits the theme. most: how many places there can be; seats: the
+   * most seats one can have. Without it groups have no place, and somebody busy in one has its mark over the head.
+   */
+  groups?: { most: number; seats: number };
   /** Where everything stands. Pure: no THREE, no DOM, no clock; the same input gives the same result. */
   arrange(spaces: SpaceNeed[], prev: Plan | null, opts: ArrangeOpts): Arrangement;
   /** The shell is rebuilt when this changes. */
@@ -31,6 +37,20 @@ export interface Theme {
   /** Floor, furniture and the view outside. Reads the plan's floor, places and `own`, never its spaces or seats. */
   buildShell(ctx: SceneCtx, plan: Plan, opts: BuildOpts): Shell;
   buildDesks(ctx: SceneCtx, plan: Plan, opts: BuildOpts): Desks;
+  /** The helpers people have at work: balloons, drones, whatever suits the theme. Without it a number stands beside the person. */
+  buildBuddies?(ctx: SceneCtx): Buddies;
+}
+
+/** One person with buddies. working and failed: how many, 0 … 999, not both 0; which ones is not known. */
+export interface BuddyPlace { address: string; working: number; failed: number; chair: XZ; /** Where they stand to wave or cheer: keep it free. */ stand: XZ; facing: number; seatY: number }
+export interface Buddies {
+  /** Everybody at a desk who has some, on every change; a person who is not in the list has none any more. */
+  set(list: BuddyPlace[]): void;
+  /** head: where the top of a person's head is now, null while they are not drawn; they may be on their way. */
+  update(dt: number, t: number, head: (address: string) => { x: number; y: number; z: number } | null): void;
+  /** Whose buddy a ray (THREE.Raycaster) hits, not counting those that leave. Without it they cannot be clicked. */
+  pick?(ray: any): { address: string; distance: number } | null;
+  dispose(): void;
 }
 
 /** How a space's desks are numbered: slots 0 … desks − 1. */
@@ -56,6 +76,15 @@ export interface ArrangeOpts {
   minFloor?: { w: number; d: number } | null;
   /** Spaces that left recently: keep their place free while that costs nothing. */
   away: SpaceNeed[];
+  /** The groups to give a place, never more than the theme's `groups.most`. The same on every page. */
+  groups: GroupNeed[];
+}
+export interface GroupNeed {
+  id: string;
+  /** Seats wanted, never more than the theme's `groups.seats`. */
+  members: number;
+  /** Where this theme last put the group, if it did. */
+  own?: unknown;
 }
 
 /** What a theme returns. It is never written to: plan() (layout.js) makes its own copy with names, colours and people (Plan). */
@@ -66,6 +95,8 @@ export interface Arrangement {
   pages: number;
   /** The spaces on this page. */
   zones: Record<string, ArrangedZone>;
+  /** Where the groups are. */
+  groups?: Record<string, ArrangedGroup>;
   /** Nobody walks through these, walls included. */
   obstacles: Rect[];
   /** At least one. People appear at `inside` and walk on from `outside`. */
@@ -101,6 +132,24 @@ export interface ArrangedZone {
   own?: unknown;
   /** Further fields are the theme's own. */
   [k: string]: any;
+}
+export interface ArrangedGroup {
+  id: string;
+  rect: Rect;
+  sign: { pos: XZ; facing: number };
+  /** At least as many as were wanted. A seat keeps its number when the place grows. */
+  seats: GroupSeat[];
+  own?: unknown;
+  /** Further fields are the theme's own. */
+  [k: string]: any;
+}
+/** As a desk's: chair and seatY to sit, stand to wave or cheer, approach a free point beside it. */
+export interface GroupSeat { chair: XZ; facing: number; seatY: number; stand: XZ; approach: XZ }
+export interface Group extends ArrangedGroup {
+  name: string;
+  color: number;
+  /** Everybody in the group. seat: the number of theirs, null when there are more members than seats. here: they sit there, or are on their way. name may be empty. */
+  members: { address: string; name: string; seat: number | null; here: boolean }[];
 }
 export interface Desk extends ArrangedDesk { occupant: string | null }
 export interface ArrangedDesk {
@@ -140,8 +189,9 @@ export interface Scale {
   shadow?: number;
 }
 
-export interface Plan extends Omit<Arrangement, "zones"> {
+export interface Plan extends Omit<Arrangement, "zones" | "groups"> {
   zones: Record<string, Zone>;
+  groups: Record<string, Group>;
   /** The theme that arranged it. */
   theme: string;
   order: string[];
@@ -217,6 +267,8 @@ export interface Desks {
   deskAnchor(zone: string, slot: number): any;
   pickScreen(ray: any): { address: string; distance: number } | null;
   pickSign(ray: any): { room: string; distance: number } | null;
+  /** A group's place or its sign. */
+  pickGroup?(ray: any): { group: string; distance: number } | null;
   outline(target: any): { x: number; y: number; z: number }[] | null;
   readonly desks: number;
   update(dt: number, t: number): void;

@@ -28,19 +28,19 @@ async function session(url) {
 }
 /**
  * → { page, frame(), log(), stop() }. SHINAZABU_PACKED: the program of a packed app, opened instead of the working copy. hc: a stand-in for herdr's
- * program (SHINAZABU_ARGS: more switches, such as software 3D on a machine without a GPU); then the app runs its own backend over it instead of a fake world (args must have --shot: only that keeps it apart from a real office).
+ * program (SHINAZABU_ARGS: more switches, such as software 3D on a machine without a GPU); then the app runs its own backend over it instead of a fake world (args must have --shot, or live the variables of an acting office with a home of its own: only that keeps it apart from a real office).
  */
-export async function open(config, args = [], { hc = null } = {}) {
-  if (hc && !args.includes("--shot")) throw new Error("hc: only with --shot"); const packed = process.env.SHINAZABU_PACKED;
+export async function open(config, args = [], { hc = null, live = null } = {}) {
+  if (hc && !live && !args.includes("--shot")) throw new Error("hc: only with --shot"); const packed = process.env.SHINAZABU_PACKED;
   const electron = packed || createRequire(join(APP, "package.json"))("electron"), theme = args.includes("--theme") ? [] : ["--theme", "corridor"], world = hc || args.includes("--world") ? [] : ["--world", "demo"];
-  const c = spawn(electron, ["--remote-debugging-port=0", "--disable-backgrounding-occluded-windows", ...(packed ? [] : [APP]), ...(process.env.SHINAZABU_ARGS?.split(" ") ?? []), ...world, "--time", "11:00", ...theme, ...args], { env: { ...process.env, SHINAZABU_CONFIG_DIR: config, ...(hc ? { SHINAZABU_HC: hc, SHINAZABU_NO_NET: "1" } : {}) }, stdio: ["ignore", "pipe", "pipe"] }); let log = "", port = null;
+  const c = spawn(electron, ["--remote-debugging-port=0", "--disable-backgrounding-occluded-windows", ...(packed ? [] : [APP]), ...(process.env.SHINAZABU_ARGS?.split(" ") ?? []), ...world, "--time", "11:00", ...theme, ...args], { env: { ...process.env, SHINAZABU_CONFIG_DIR: config, ...(hc ? { SHINAZABU_HC: hc, SHINAZABU_NO_NET: "1" } : {}), ...(live ? { ...live, SHINAZABU_APART: "1" } : {}) }, stdio: ["ignore", "pipe", "pipe"] }); let log = "", port = null;
   for (const s of [c.stdout, c.stderr]) s.on("data", (d) => { log += d; port ??= /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(log)?.[1] ?? null; });
   const gone = new Promise((r) => c.on("close", r)), stop = async () => { c.kill("SIGTERM"); const t = setTimeout(() => c.kill("SIGKILL"), 4000); await gone; clearTimeout(t); };
   try {
     await until(async () => port, 15000, "the app"); const targets = async () => (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
     const find = (test) => until(async () => (await targets()).find(test), 15000, "a page"); const page = await session((await find((t) => t.type === "page" && t.url.endsWith("index.html"))).webSocketDebuggerUrl);
     await until(() => page.send("Emulation.setFocusEmulationEnabled", { enabled: true }), 12000, "the page");   // the window counts as the one in front: keys and focus() behave as for a person at it
-    return { page, frame: async () => session((await find((t) => t.url.startsWith("shinazabu-scene:"))).webSocketDebuggerUrl), targets, log: () => log, stop, gone };
+    return { page, frame: async () => session((await find((t) => t.url.startsWith("shinazabu-scene:"))).webSocketDebuggerUrl), targets, log: () => log, stop, gone, pid: c.pid };
   } catch (e) { await stop(); throw new Error(`${e.message}\n${log.slice(-1500)}`); }
 }
 /** Real mouse and key events, as the system would send them. */

@@ -46,6 +46,10 @@ test("plans: the page shows a floor at once and takes only the digest of that sw
   s.get({ k: "plan", gen: 0, plan: d(null) }); assert.equal(s.r.plans.plan, null, "late, from before the switch"); s.get({ k: "plan", gen: 1, plan: d("10.0.0.20") }); assert.equal(s.r.plans.plan.machine, "10.0.0.20");
   s.get({ k: "plan", gen: 1, plan: d(null) }); assert.equal(s.r.plans.current, null, "that floor went"); s.r.plans.show(null); assert.ok(s.r.plans.plan, "the same floor: its plan stays");
 });
+test("plans: people of another source: the frame forgets the old floor and gets the new world even when it looks the same", () => {
+  const s = setup(); s.r.plans.setWorld(w); s.ready(); s.r.plans.show("10.0.0.20"); const n = s.sent.length;
+  s.r.plans.anew(); assert.equal(s.r.plans.current, null); assert.equal(s.r.plans.plan, null); s.r.plans.setWorld(w); assert.deepEqual(s.sent.slice(n).map((m) => m.fn), ["anew", "setWorld"]);
+});
 test("selection answers at once; the ring's search and the rest are handed in", () => {
   const s = setup(), o = s.r.office; s.r.plans.setWorld(w); s.ready(); o.people.select(P); assert.equal(o.people.selected, P); o.people.select("nobody"); assert.equal(o.people.selected, null); o.people.select(null);
   o.people.summon(P); o.people.setOpen([P]); o.people.setActive(P); o.people.expectReplace(); o.people.placeAtSpots(); o.modEvent("hello-fax", "arrive", 2); assert.equal(o.seek(P, { x: 1, y: 2 }, { width: 5, height: 6 }), true);

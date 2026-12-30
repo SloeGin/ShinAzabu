@@ -11,7 +11,7 @@ a panel with two faces, the fax area).
 ## Install
 
 1. Copy the mod folder into `<configDir>/mods/<id>/`. `configDir` is `~/.config/shinazabu`, or
-   `SHINAZABU_CONFIG_DIR` when set. Settings → Mods → "Open mods folder" opens it.
+   `SHINAZABU_CONFIG_DIR` when set. Settings → Mods → Mods folder → "Open" opens it.
 2. Settings → Mods → Rescan. A mod that fails the checks below is listed as invalid, with the reason.
 3. Turn the mod on. The first time, the office says what a mod can do (use its own folder, the network, inbox entries,
    system notifications) and asks you to confirm; the process starts only after that.
@@ -76,9 +76,11 @@ Every floor, local or ssh, has the same two areas and shows the same mod models.
 
 The names `near` and `meeting` mean "the low place" and "the tall place"; where they are depends on the theme. The table is for
 the Azabu office. On the spaceship `near` replaces the plants and `meeting` the sleeping pods, both without glass (`glass` has
-no effect there), with the same box and height limits, so a model needs no change. `pal:` colours follow the theme.
+no effect there), with the same box and height limits, so a model needs no change. On the sea train `near` replaces the dining corner and
+`meeting` the luggage rack, turned by a quarter, also without glass. `pal:` colours follow the theme.
 
-Both plots have the same box for the model, 3.8 m (x) by 3.0 m (z). In the meeting room it is placed 0.6 m in from
+Both plots have the same box for the model, 3.8 m (x) by 3.0 m (z). A theme may turn a place by a quarter turn; the model turns with it
+and needs no change. In the meeting room it is placed 0.6 m in from
 the plot's left edge and 0.2 m from its back edge, inside the glass, clear of the corner column and the meeting room's
 door swing and lane. The near plot is just the box with 0.2 m to spare on every side.
 A model of 1.2 m or less fits both areas; a taller one (up to 2.6 m) fits only the meeting room. The office checks this

@@ -41,7 +41,7 @@ async function open({ options, manifest }) {
     try { on[m.on][m.fn](...m.args); } catch (x) { fail(x); }
   };
   office.onAreaResult((r) => say({ k: "area", id: r.id, ...(r.error ? { error: why(r.error) } : { fits: r.fits }) }));
-  for (const type of ["person", "sign", "thing"]) addEventListener(`${type}-click`, ({ detail: d }) => say({ k: "click", type, address: d.address, room: d.room, thing: d.thing, x: d.x, y: d.y }));
+  for (const type of ["person", "buddies", "sign", "group", "thing"]) addEventListener(`${type}-click`, ({ detail: d }) => say({ k: "click", type, address: d.address, room: d.room, group: d.group, thing: d.thing, x: d.x, y: d.y }));
   say({ k: "ready", meta: { slotNames: theme.slotNames, weatherHint: theme.weatherHint } });
   const each = () => {
     requestAnimationFrame(each);

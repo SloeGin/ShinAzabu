@@ -264,7 +264,7 @@ test("every way to their address leads to the one panel", async (t) => {
   c.open("tsec"); assert.equal(shown(), "standup");
   c.open("tsec", { kind: "terminal" }); assert.equal(shown(), "terminal");
   c.open(SECRETARY, { kind: "conversation" }); assert.equal(shown(), "chat");
-  c.switchView("tsec", "terminal"); assert.equal(shown(), "terminal");
+  c.switchView("tsec", "terminal"); assert.equal(shown(), "terminal"); assert.deepEqual([c.viewOf("tsec"), c.viewOf("nobody")], ["terminal", null]);
   assert.equal(c.has(SECRETARY), true); assert.equal(c.has("tsec"), true);
   c.close(SECRETARY); assert.equal(shown(), null);
   assert.equal(c.switchView("tsec", "chat"), null, "not open: nothing opens");

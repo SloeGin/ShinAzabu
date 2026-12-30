@@ -52,6 +52,7 @@ import {
 } from "../characters.js";
 import { walkGrid, findPath, waitingSpots, idleSpots } from "../walk.js";
 import { layoutKey } from "../layout.js";
+import { helped } from "../buddies.js";
 import { hash32 } from "../hash.js";
 import { SECRETARY } from "../secretary.js";
 import { ctex, mulberry32 } from "./style.js";
@@ -219,7 +220,7 @@ varying vec2 vUv;
 void main() {
   vec2 q = position.xy - vec2(0.5, 0.0);
   vec3 wp = iPos + (uRight * q.x + uUp * q.y) * iCell.y;
-  vUv = vec2((iCell.x + position.x) * 0.5, position.y);
+  vUv = vec2((iCell.x + position.x) * 0.25, position.y);
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
 }`;
 const BUBBLE_FS = `
@@ -231,9 +232,9 @@ void main() {
   gl_FragColor = vec4(c.rgb * min(vec3(1.0), uLight * 1.06), c.a);
 }`;
 
-/** Bubble art: cell 0 = "！" (amber, approval needed), cell 1 = speech bubble with a green check (done). */
+/** Bubble art: cell 0 = "！" (amber, approval needed), cell 1 = speech bubble with a green check (done), cell 2 = three heads (busy in a group, not at its place). */
 function bubbleTexture() {
-  return ctex(256, 128, (g) => {
+  return ctex(512, 128, (g) => {
     if (!g.beginPath) return;   // node canvas stub
     const cell = (cx, draw) => { g.save(); g.translate(cx, 0); draw(); g.restore(); };
     const round = (x, y, w, h, r) => { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); };
@@ -256,6 +257,11 @@ function bubbleTexture() {
       bubble("#fbf7ee");
       g.strokeStyle = "#1c9c8c"; g.lineWidth = 11; g.lineCap = "round"; g.lineJoin = "round";
       g.beginPath(); g.moveTo(44, 50); g.lineTo(58, 64); g.lineTo(86, 34); g.stroke();
+    });
+    cell(256, () => {
+      bubble("#dfe6ff");
+      g.fillStyle = "#4c5a8f";
+      for (const [x, y, r] of [[42, 46, 8], [86, 46, 8], [64, 38, 10]]) { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); g.beginPath(); g.ellipse(x, y + r * 2.6, r * 1.5, r * 1.3, 0, Math.PI, 0); g.fill(); }
     });
   });
 }
@@ -295,11 +301,11 @@ const put = (a, o, x, y, z, w) => { a[o] = x; a[o + 1] = y; a[o + 2] = z; if (w 
 /**
  * ctx: { scene, weather? } (office ctx). opts: { camera, canvas? (picking), getFloor? () → office floor (elevator
  * doors), bodies: makeBodies(...) result, onClick?(address), dom?: false to skip pointer listeners,
- * pickExtra?(ray) → { address, distance }, pickSign?(ray) → { room, distance },
+ * pickExtra?(ray) → { address, distance }, pickSign?(ray) → { room, distance }, pickGroup?(ray) → { group, distance }, pickBuddies?(ray) → { address, distance },
  * pickThing?(ray) → { thing, distance } (a mod's entry object "mod:<id>", the reception computer "reception"),
  * onThingHover?(thing | null) when the thing under the pointer changes }.
  */
-export function createPeople(ctx, { camera, canvas = null, getFloor = () => null, bodies, onClick = null, pickExtra = null, pickSign = null, pickThing = null, onThingHover = null, wander: wanderOn = true } = {}) {
+export function createPeople(ctx, { camera, canvas = null, getFloor = () => null, bodies, onClick = null, pickExtra = null, pickSign = null, pickGroup = null, pickBuddies = null, pickThing = null, onThingHover = null, wander: wanderOn = true } = {}) {
   const T = R();
   if (!bodies?.length) throw new Error("createPeople: no character bodies");
   const group = new T.Group(); group.name = "office-people";
@@ -383,7 +389,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
       pose: null, poseT: 0, phase: rnd() * 2, rnd,
       facing: "front", mirror: false, flipT: FLIP_S, fromFacing: "front", fromMirror: false,
       thinkNext: 0, thinkUntil: -1, cheerUntil: -1, cheerPending: false, cheerMod: 0, removed: false,
-      home: null, spot: null, nextWander: Infinity, holdUntil: -1, tripLeft: 0,
+      home: null, spot: null, mark: false, called: false, nextWander: Infinity, holdUntil: -1, tripLeft: 0,
       // last drawn billboard, for picking
       px: 0, py: 0, pz: 0, l0: 0, l1: 0, b0: 0, b1: 0, rx: 1, rz: 0, drawn: false,
     };
@@ -393,7 +399,9 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
   const span = (rec, [a, b]) => a + rec.rnd() * (b - a);
   const freeSpot = (rec) => { if (rec.spot && taken.get(rec.spot.id) === rec.address) taken.delete(rec.spot.id); rec.spot = null; };
   function remove(rec) { activeAt.delete(rec.address); freeSpot(rec); release(rec); rec.removed = true; recs.delete(rec.address); const j = list.indexOf(rec); if (j >= 0) list.splice(j, 1); if (selected === rec.address) selected = null; if (hovered === rec.address) hovered = null; }
-  function place(rec, target) { if (target.kind !== "spot") freeSpot(rec); rec.target = target; rec.x = target.pos[0]; rec.z = target.pos[1]; rec.mode = "here"; rec.route = null; rec.leaving = false; release(rec); }
+  let tablesVer = 0;
+  const goes = (rec, target) => { if ((rec.target?.group ?? null) !== (target.group ?? null)) tablesVer++; rec.target = target; };
+  function place(rec, target) { if (target.kind !== "spot") freeSpot(rec); goes(rec, target); rec.x = target.pos[0]; rec.z = target.pos[1]; rec.mode = "here"; rec.route = null; rec.leaving = false; release(rec); }
   /** Way out of the spot the person sits / stands at (its lane reversed, to the approach point), else []. */
   const backOut = (rec) => (rec.mode === "here" && rec.target?.kind === "spot" ? [...rec.target.via].reverse().concat([rec.target.approach]) : []);
   /** Path from where the person is to a target: out of a spot first, A* to the target's approach, in along its lane. */
@@ -407,17 +415,19 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
   function routeTo(rec, target) {
     const path = pathTo(rec, target);
     if (target.kind !== "spot") freeSpot(rec);
-    rec.target = target; rec.leaving = false;
+    goes(rec, target); rec.leaving = false;
     if (!path) return place(rec, target);
     rec.route = path; rec.seg = 0; rec.mode = "walk";
   }
+  /** Somebody looks at them: whoever is out, or was left at a group's table, goes to the desk. Called to the table, they stay. */
+  const toDesk = (rec) => { if (rec?.home && !rec.leaving && !rec.called && (rec.target?.kind === "spot" || rec.target?.group != null)) routeTo(rec, rec.home); };
   /** Idle outing: from the desk, 1–3 spots one after another, then back to the desk. */
   function wander(rec) {
     const atSpot = rec.target?.kind === "spot";
     if (!atSpot) { const [a, b] = PERSON.wander.trip; rec.tripLeft = a + Math.floor(rec.rnd() * (b - a + 1)); }
     if (atSpot && rec.tripLeft <= 0) { routeTo(rec, rec.home); return; }
     const free = idlePts.filter((sp) => !taken.has(sp.id) && sp.id !== rec.spot?.id);
-    if (!free.length) { if (atSpot) routeTo(rec, rec.home); else rec.nextWander = clock + span(rec, PERSON.wander.deskStay); return; }
+    if (!free.length) { if (atSpot || rec.target?.group != null) routeTo(rec, rec.home); else rec.nextWander = clock + span(rec, PERSON.wander.deskStay); return; }
     const sp = free[Math.floor(rec.rnd() * free.length)];
     const target = { kind: "spot", id: sp.id, what: sp.kind, pos: sp.pos, facing: sp.facing, sit: sp.sit, seatY: sp.seatY, approach: sp.approach, via: sp.via };
     freeSpot(rec);
@@ -425,9 +435,9 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     rec.nextWander = Infinity;                 // set on arrival
     routeTo(rec, target);
   }
-  const canWander = (rec) => wanderOn && rec.kind !== "terminal" && rec.state === "idle" && rec.home?.kind === "seat" && !rec.leaving && rec.missingT < 0 && rec.address !== selected && !opened.has(rec.address) && clock >= rec.holdUntil;
+  const canWander = (rec) => wanderOn && rec.kind !== "terminal" && rec.state === "idle" && !rec.helped && !rec.called && rec.home?.kind === "seat" && !rec.leaving && rec.missingT < 0 && rec.address !== selected && !opened.has(rec.address) && clock >= rec.holdUntil;
   function enter(rec, target) {
-    rec.target = target;
+    goes(rec, target);
     const d = doors[hash32("door:" + rec.address) % Math.max(1, doors.length)];
     const path = d && grid ? findPath(grid, d.outside, target.pos) : null;
     if (!path) return place(rec, target);
@@ -474,8 +484,11 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     for (const person of people ?? []) {
       if (!person || person.address == null) continue;
       const a = String(person.address), s = p.seats?.[a];
-      let target = null;
-      if (s) target = { kind: "seat", zone: s.zone, pos: s.pos, facing: s.facing, seatY: s.seatY, stand: s.stand };
+      /** @type {any} */ let target = null;
+      // called to a group that has a place: their seat there; without one the group's mark stands over their head
+      const g = person.at != null ? p.groups?.[person.at] : null, n = g?.members.find((m) => m.address === a)?.seat, gs = n != null ? g.seats[n] : null;
+      if (gs) target = { kind: "seat", group: String(person.at), zone: s?.zone ?? null, pos: gs.chair, facing: gs.facing, seatY: gs.seatY, stand: gs.stand };
+      else if (s) target = { kind: "seat", zone: s.zone, pos: s.pos, facing: s.facing, seatY: s.seatY, stand: s.stand };
       else if (ovIx.has(a) && spots[ovIx.get(a)]) { const sp = spots[ovIx.get(a)]; target = { kind: "wait", pos: sp.pos, facing: sp.facing }; }
       let rec = recs.get(a);
       if (!target) { if (rec) remove(rec); continue; }      // on another page of this floor: not shown
@@ -491,14 +504,19 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
         if (instant || floorChanged || swap || rec.kind === "terminal") place(rec, target); else enter(rec, target);   // terminals never walk
       } else {
         rec.missingT = -1; rec.name = person.name ?? rec.name;
-        const home = rec.home ?? rec.target;
-        const moved = !home || home.kind !== target.kind || Math.hypot(home.pos[0] - target.pos[0], home.pos[1] - target.pos[1]) > 0.02;
+        const now = rec.target, near = (u, v) => Math.hypot(u[0] - v[0], u[1] - v[1]) <= 0.02;
+        const moved = !now || now.kind !== target.kind || now.group !== target.group || !near(now.pos, target.pos);
         rec.home = target;
-        const away = rec.target?.kind === "spot", state = person.state ?? null;
+        const away = now?.kind === "spot", state = person.state ?? null;
+        // its chat is left: no hurry to get up from the table, only work or boredom (tick) ends it, or a table that is gone
+        const seat = now?.group != null ? p.groups?.[now.group]?.seats[p.groups[now.group].members.find((m) => m.address === a)?.seat ?? -1] : null;
+        const stays = !!seat && person.at == null && !helped(person) && state !== "working" && state !== "blocked" && near(seat.chair, now.pos);
+        if (stays && rec.called) rec.nextWander = clock + span(rec, PERSON.wander.deskStay);
         if (floorChanged) { rec.recall = false; place(rec, target); }
         else if (rec.leaving) { release(rec); routeTo(rec, target); }          // came back while walking out: turn round
-        else if (rec.recall || (away && state !== "idle")) { rec.recall = false; routeTo(rec, target); }   // work (or a new layout) calls a wanderer back
+        else if (rec.recall || (away && (state !== "idle" || gs))) { rec.recall = false; routeTo(rec, target); }   // work, a group or a new layout calls a wanderer back
         else if (away) { /* still wandering: only the way home changed */ }
+        else if (stays) { /* at the table still: only the way home changed */ }
         else if (moved) { if (rec.kind === "terminal") place(rec, target); else if (rec.mode === "door") enter(rec, target); else routeTo(rec, target); }
         else rec.target = target;
         if (state !== rec.state) {
@@ -509,6 +527,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
           if (state === "idle") rec.nextWander = clock + span(rec, PERSON.wander.deskStay);
         }
       }
+      rec.mark = person.at != null && !gs; rec.called = person.at != null; rec.helped = helped(person);   // buddies at work: no strolling
     }
     for (const r of [...recs.values()]) {
       if (seen.has(r.address)) continue;
@@ -570,6 +589,8 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
       }
     }
     if (rec.mode === "here" && rec.target && clock >= rec.nextWander && canWander(rec)) wander(rec);
+    // left at a group's table and never to stroll (done and not looked at yet, their panel open all the time, or strolling is off): to the desk after the same time
+    else if (rec.mode === "here" && rec.target?.group != null && !rec.called && clock >= rec.nextWander && (rec.state !== "idle" || !wanderOn || rec.address === selected || opened.has(rec.address) || rec.home?.kind !== "seat")) routeTo(rec, rec.home);
     else if (rec.mode === "here" && rec.target?.kind === "spot" && !canWander(rec) && !rec.leaving && rec.home) routeTo(rec, rec.home);
     rec.poseT += dt;
     rec.flipT += dt;
@@ -623,7 +644,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
         else { hx = dx; hz = dz; }
       }
     }
-    drawSticker(rec, x, y, z, hx, hz, seat, bub, sx, sz);
+    drawSticker(rec, x, y, z, hx, hz, seat, bub || (rec.mark ? 3 : 0), sx, sz);
   }
   /** One sticker instance + its shadow (+ bubble) at (x, y, z) heading (hx, hz); seat: the seat anchor, else the feet. */
   function drawSticker(rec, x, y, z, hx, hz, seat, bub, sx, sz) {
@@ -703,7 +724,7 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     }
     if (pickAt) {
       const h = target(pickAt[0], pickAt[1]);
-      pickAt = null; setHover(h?.address ?? null, !!h?.room || !!h?.thing, h?.thing ?? null);   // a space's sign and a thing are clickable too
+      pickAt = null; setHover(h?.address ?? null, !!h?.room || !!h?.group || !!h?.buddies || !!h?.thing, h?.thing ?? null);   // a space's sign and a thing are clickable too
     }
   }
 
@@ -712,13 +733,15 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
   function pick(nx, ny) { return pickHit(nx, ny)?.address ?? null; }
   /** pickExtra / pickSign answers: { address | room, distance }; a bare id counts as behind every sticker. */
   const hitOf = (v, key) => (v == null ? null : typeof v === "object" ? (v[key] != null ? { [key]: v[key], distance: v.distance ?? Infinity } : null) : { [key]: v, distance: Infinity });
+  /** Somebody's buddies, told apart from the person: { buddies: address, distance }. */
+  const buddiesHit = () => { const h = hitOf(pickBuddies?.(ray), "address"); return h && { buddies: h.address, distance: h.distance }; };
   /** What a click at (nx, ny) lands on: the nearest to the camera of a sticker, someone's computer (pickExtra), a
    *  space's sign (pickSign) and a thing (pickThing: a mod's entry object, the reception computer)
-   *  → { address } | { room } | { thing } | null. The reception computer comes before the secretary, who may be in front of it. */
+   *  → { address } | { buddies } | { room } | { group } | { thing } | null. The reception computer comes before the secretary, who may be in front of it. */
   function target(nx, ny) {
     const p = pickHit(nx, ny), thing = hitOf(pickThing?.(ray), "thing");
     let best = p && !(p.address === SECRETARY && thing?.thing === "reception") ? { address: p.address, distance: p.t } : null;
-    for (const h of [hitOf(pickExtra?.(ray), "address"), hitOf(pickSign?.(ray), "room"), thing]) if (h && (!best || h.distance < best.distance)) best = h;
+    for (const h of [hitOf(pickExtra?.(ray), "address"), buddiesHit(), hitOf(pickSign?.(ray), "room"), hitOf(pickGroup?.(ray), "group"), thing]) if (h && (!best || h.distance < best.distance)) best = h;
     return best;
   }
   /** { address, t } of the nearest sticker under (nx, ny) (t: distance along the ray), or null; leaves `ray` set. */
@@ -761,9 +784,11 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     if (moved > 5) return;                                       // an orbit drag, not a click
     const [x, y] = toNdc(ev), h = target(x, y);                  // whichever is nearest the camera: sticker, computer, sign
     if (h?.address) { api.emitClick(h.address); return; }
-    const room = h?.room ?? null, thing = h?.thing ?? null;
-    if ((room || thing) && typeof window !== "undefined" && window.dispatchEvent && typeof CustomEvent === "function") {
+    const room = h?.room ?? null, group = h?.group ?? null, thing = h?.thing ?? null, whose = h?.buddies ?? null;
+    if ((room || group || whose || thing) && typeof window !== "undefined" && window.dispatchEvent && typeof CustomEvent === "function") {
       if (room) window.dispatchEvent(new CustomEvent("sign-click", { detail: { room, x: ev.clientX, y: ev.clientY } }));
+      else if (whose) window.dispatchEvent(new CustomEvent("buddies-click", { detail: { address: whose, x: ev.clientX, y: ev.clientY } }));
+      else if (group) window.dispatchEvent(new CustomEvent("group-click", { detail: { group, x: ev.clientX, y: ev.clientY } }));
       else window.dispatchEvent(new CustomEvent("thing-click", { detail: { thing, x: ev.clientX, y: ev.clientY } }));   // "mod:<id>" | "reception"
     }
   };
@@ -796,13 +821,13 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
         if (!was.has(a) && r?.home && !r.leaving && r.target?.kind === "spot") routeTo(r, r.home);
       }
     },
-    select(address) { selected = address != null && known(String(address)) ? String(address) : null; return selected; },
+    select(address) { selected = address != null && known(String(address)) ? String(address) : null; if (selected != null) toDesk(recs.get(selected)); return selected; },
     /** Call a (wandering) agent back to their desk; they stay there for PERSON.wander.summonHold s. → false if unknown. */
     summon(address) {
       const r = recs.get(String(address));
       if (!r) return false;
       r.holdUntil = clock + PERSON.wander.summonHold;
-      if (r.home && !r.leaving && r.target !== r.home) routeTo(r, r.home);
+      toDesk(r);
       return true;
     },
     /** Idle people at the idle spots at once, seats first (pictures of a theme: --idle spots); they stay there. */
@@ -815,6 +840,9 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
     },
     /** People on this floor whose desk is in a zone (walking out included): a closed space waits for this to be 0. */
     inZone(zoneId) { let n = 0; for (const r of recs.values()) if (!r.removed && r.home?.zone === zoneId) n++; return n; },
+    /** The group whose table somebody sits at or is on the way to, or null; tablesVer changes with any of them. */
+    tableOf(address) { return recs.get(String(address))?.target?.group ?? null; },
+    get tablesVer() { return tablesVer; },
     /** Where each wanderer is (tests, debug): address → spot kind | null. */
     get wandering() { const o = {}; for (const r of recs.values()) if (r.target?.kind === "spot") o[r.address] = r.target.what; return o; },
     get spots() { return idlePts; },
@@ -824,6 +852,8 @@ export function createPeople(ctx, { camera, canvas = null, getFloor = () => null
       for (const r of recs.values()) if (r.drawn && !r.removed) out.push({ address: r.address, x: r.px, y: r.py + r.b1, z: r.pz });
       return out;
     },
+    /** The top of one person's head as drawn (a pose can lean to a side), or null when not drawn. */
+    headOf(address) { const r = recs.get(address); return r?.drawn && !r.removed ? { x: r.px + r.rx * (r.l0 + r.l1) / 2, y: r.py + r.b1, z: r.pz + r.rz * (r.l0 + r.l1) / 2 } : null; },
     /** The secretary's, as in heads(), which leaves them out: { address: SECRETARY, x, y, z } | null (not drawn). */
     secretaryHead() { return sec?.drawn ? { address: SECRETARY, x: sec.px, y: sec.py + sec.b1, z: sec.pz } : null; },
     /** World position of a person's anchor (feet, or the seat while sitting), for F6 panels; kind: "agent" | "terminal" | "secretary". */

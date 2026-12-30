@@ -18,6 +18,10 @@ export function approvalView(entry, local = {}) {
   const note = local.note ?? null, busy = !!local.busy;
   if (!entry) return { mode: "none", askId: null, question: "", buttons: [], busy, note };
   if (entry.plan === true) return { mode: "plan", askId: null, question: "", buttons: [], busy, note };
+  if (entry.ask) {   // told by the agent itself: its answers go by its id (told-ask.js)
+    const mode = entry.remote ? "remote" : entry.terminal ? "terminal" : local.answeredAskId && local.answeredAskId === entry.askId ? "answered" : "told";
+    return { mode, askId: entry.askId ?? null, question: String(entry.question ?? ""), buttons: [], busy, note };
+  }
   const readable = entry.readable === true && typeof entry.askId === "string" && entry.askId.length > 0 && Array.isArray(entry.options) && entry.options.length > 0;
   if (!readable) return { mode: "unreadable", askId: null, question: String(entry.question ?? ""), buttons: [], busy, note };
   if (local.answeredAskId && local.answeredAskId === entry.askId) return { mode: "answered", askId: entry.askId, question: String(entry.question ?? ""), buttons: [], busy, note };
@@ -46,6 +50,14 @@ const REASONS = () => ({
 });
 /** Polite text for a refused answer: only for the backend's {ok:false, reason} result or a local refusal (no key was pressed). */
 export const reasonText = (reason) => REASONS()[reason] ?? t("没有送达（{reason}），没有按任何键。", { reason: String(reason ?? t("未知原因")) });
+
+const TOLD = () => ({
+  gone: t("这个请求已经结束了，回答没有送出。"), late: t("时间快到了，回答没有送出。请在终端里回答。"),
+  undelivered: t("它没有收到这个回答。请到终端里看看。"), "not-offered": t("它不接受这个回答。请在终端里回答。"),
+});
+/** @param {any} reason @param {{ terminal: boolean }} [place] source.js: no terminal means Orca */
+export const toldText = (reason, place) => (place && !place.terminal && reason !== "gone" ? t("回答没有送到。请到 Orca 里看看。") : null) ?? TOLD()[reason] ?? t("回答没有送到（{reason}）。请到终端里看看。", { reason: String(reason ?? t("未知原因")) });
+export const toldLostText = (err, place) => (place && !place.terminal ? t("连接中断，不确定回答有没有送到，请在 Orca 里确认。") : t("连接中断，不确定回答有没有送到，请在终端里确认。")) + (err?.message ? ` (${String(err.message)})` : "");
 
 /** A rejected request (connection closed, timeout): it may already have reached the backend and pressed the key. Never claim it didn't. */
 export const transportText = (err) => t("连接中断，不确定是否已按键，请在终端里确认。") + (err?.message ? ` (${String(err.message)})` : "");

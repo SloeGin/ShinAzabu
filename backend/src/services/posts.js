@@ -3,6 +3,7 @@
 // the panel shows the newest few plus a live "working" line (that one is not stored). The person's own prompts are
 // posts too (kind "prompt"): what they sent from the office, and for Claude Code the turn's prompt read from its
 // transcript when the reply is read (typed in the terminal); the same text twice in a row is kept once.
+import { FRAME } from "../../../hub/src/claude-turn.js";
 import { t } from "../i18n.js";
 import { agentsIn } from "../model/world.js";
 
@@ -70,7 +71,7 @@ export class Posts {
       if ((p.plan || w.plan) && was !== "working" && p.state !== "working" && turn === w.turn) continue;
       // as it is now: by the time the reply is read the agent may be gone, or moved to another space
       const ended = { person: snapshot(p), at: t, turn };
-      if (p.state === "blocked" && !p.plan) this.#later(ASK_WAIT_MS, () => this.#addAsk(p.address, p.since, ended));
+      if (p.state === "blocked" && !p.plan) this.#later(ASK_WAIT_MS, () => this.#addAsk(p.address, p.since, ended, was === "working"));
       else if (p.state === "done" || p.plan || (was === "working" && p.state === "idle")) this.#later(SETTLE_MS, () => this.#addReply(p.address, "done", p.since, turn, { ended }));
     }
   }
@@ -111,7 +112,7 @@ export class Posts {
     if (!have) return [];
     const kept = this.#trim(have, max);
     if (kept.length !== have.length) this.byAddr.set(address, kept);
-    return kept.map(({ seeded, ...x }) => x);   // copies, without the internal mark
+    return kept.map(({ seeded, full, ...x }) => (x.kind === "prompt" && x.text.startsWith(FRAME) ? { ...x, remote: true, text: x.text.slice(FRAME.length), markdown: x.text.slice(FRAME.length) } : x));   // copies, without the internal marks
   }
 
   /**
@@ -134,7 +135,7 @@ export class Posts {
     // each recorded post stands for one transcript entry, the newest with its text (the same prompt sent twice is two);
     // a post seeded when the panel opened takes the transcript's time (it was stamped with the moment it was read)
     const known = new Map();
-    for (const x of list) { const k = `${x.kind === "prompt" ? "prompt" : "done"}\n${x.kind === "prompt" ? x.text : x.markdown}`; known.set(k, [...(known.get(k) ?? []), x]); }
+    for (const x of list) { const k = `${x.kind === "prompt" ? "prompt" : "done"}\n${x.kind === "prompt" ? x.full ?? x.text : x.markdown}`; known.set(k, [...(known.get(k) ?? []), x]); }
     const seen = (k, at) => {
       const x = known.get(k)?.shift();
       if (x?.seeded) { if (at != null) x.at = at; delete x.seeded; }
@@ -173,10 +174,13 @@ export class Posts {
     try { this.onRecord(event); } catch (e) { this.log("record failed:", e?.message ?? e); }
   }
   /** ended: { person, at, turn } when the agent just stopped, null when read because a panel opened. */
-  async #addAsk(address, since, ended = null) {
+  async #addAsk(address, since, ended = null, worked = false) {
     const entry = (this.world.get().inbox ?? []).find((e) => e.address === address);
+    // its turn is over, and the question is in its last words
+    if (entry?.ask?.later) { await this.#addReply(address, "done", since, ended?.turn ?? null, { ended: worked ? ended : null }); return; }
     const text = entry?.question?.trim() ? entry.question.trim() : t("需要你决定。");
     if (ended) this.#record({ kind: "blocked", ...ended, text, source: "ask" });
+    if (entry?.ask?.kind === "question") { this.#push(address, { kind: "blocked", question: true, markdown: text, source: "ask", since }); return; }
     this.#push(address, { kind: "blocked", markdown: "```\n" + text.replace(/```/g, "ˋˋˋ") + "\n```", source: "ask", since });
   }
   /** seeded: read because a panel opened, not because a turn just ended (the transcript's time replaces its own). */
@@ -213,7 +217,7 @@ export class Posts {
     if (!Array.isArray(r?.turns) || (known && r.session && r.session !== known)) return;
     const list = [...(this.byAddr.get(address) ?? [])];
     const put = (post) => {
-      if (list.some((x) => x.kind === post.kind && x.markdown === post.markdown)) return;
+      if (list.some((x) => x.kind === post.kind && (x.full ?? x.markdown) === post.markdown)) return;
       const i = list.findIndex((x) => x.at <= post.at);
       list.splice(i < 0 ? list.length : i, 0, { id: `${address}#${++this.seq}`, source: "transcript", since: null, ...post });
     };
@@ -233,8 +237,12 @@ export class Posts {
       if (p) this.#record({ kind: "prompt", person: snapshot(p), text: t, source, at: this.now(), turn: Number(p.turn) || 0 });
     }
     const last = (this.byAddr.get(address) ?? []).find((x) => x.kind === "prompt");
-    if (last && last.text === t) return;                 // sent from the office and found again in the transcript
-    this.#push(address, { kind: "prompt", text: t, markdown: t, source, since: null, ...(seeded ? { seeded } : {}) });
+    const had = last ? last.full ?? last.text : null;
+    if (had === t || last?.text === t) return;           // sent from the office and found again in the transcript
+    // the transcript's prompt carries what was answered to the agent's questions since: only that is new
+    const rest = source === "transcript" && had && t.startsWith(`${had}\n\n`) ? t.slice(had.length + 2) : "";
+    const isAnswer = rest.split("\n", 1)[0].includes(" → "), said = isAnswer ? rest : t;
+    this.#push(address, { kind: "prompt", text: said, markdown: said, ...(isAnswer ? { full: t } : {}), source, since: null, ...(seeded ? { seeded } : {}) });
   }
   #push(address, post) {
     if (this.prev && !this.last.has(address)) return;  // gone for good meanwhile

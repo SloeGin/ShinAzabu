@@ -3,6 +3,7 @@
 // lounge, the secretary and the hologram; then the spaces; then the tail, which goes with the right end: sleeping pods, plants,
 // kitchen, tanks, airlock. places.js decides which column a space gets; here it all becomes metres.
 import { placeAll, PITCH, MARGIN, HEAD, TAIL } from "./places.js";
+import { capsule, placeLength, TABLE } from "../shared/capsule.js";
 import { MOD_BOX } from "../../scene/modbox.js";
 
 /** @typedef {import("../../contracts/theme.d.ts").XZ} XZ */
@@ -22,13 +23,18 @@ const r3 = (/** @type {number} */ v) => Math.round(v * 1000) / 1000;
 /** Slot s is in column s >> 1; even slots look at the camera, odd ones face them. */
 export const SLOTS = Object.freeze({ max: 24, step: 2, distance: (/** @type {number} */ a, /** @type {number} */ b) => Math.abs((a >> 1) - (b >> 1)) + (a % 2 === b % 2 ? 0 : 0.5) });
 
+/** Groups: at most four tables, the longest for twelve. */
+export const GROUPS = Object.freeze({ most: 4, seats: 12 });
+/** Columns a table takes, and the name of its place beside the spaces' own. */
+const tableCols = (/** @type {number} */ members) => Math.ceil((placeLength(members) - 2 * MARGIN) / PITCH), GROUP = "group ";
 /** How wide the sign of a space is. */
 export const signWidth = (/** @type {import("../../contracts/theme.d.ts").Rect} */ r) => Math.min(2.1, r.x1 - r.x0 - 0.3);
 
 /** @type {import("../../contracts/theme.d.ts").Theme["arrange"]} */
 export function arrange(needs, prev, opts) {
   const before = prev?.dealt.rooms ?? {}, cols = (/** @type {number} */ desks) => Math.ceil(desks / 2);
-  const { at, pages: ids, length } = placeAll(needs.map((n) => ({ id: n.id, cols: cols(n.desks), own: /** @type {At | undefined} */ (n.own), present: !!before[n.id] })), opts.away, { least: opts.minFloor?.w });
+  const { at, pages: ids, length } = placeAll([...needs.map((n) => ({ id: n.id, cols: cols(n.desks), own: /** @type {At | undefined} */ (n.own), present: !!before[n.id] })),
+    ...(opts.groups ?? []).map((g) => ({ id: GROUP + g.id, cols: tableCols(g.members), own: /** @type {At | undefined} */ (g.own), present: true, every: true }))], opts.away, { least: opts.minFloor?.w });
   const page = Math.max(0, Math.min(ids.length - 1, Math.floor(opts.page))), w = length(ids[page]);
   const L = opts.center.x + LEFT, oz = opts.center.z, right = L + w, X = right - TAIL, B = oz - DEPTH / 2, F = oz + DEPTH / 2;
   /** @type {import("../../contracts/theme.d.ts").Rect[]} */ const obstacles = [];
@@ -52,6 +58,16 @@ export function arrange(needs, prev, opts) {
     zones[n.id] = { id: n.id, desks: n.desks, rect, deskList, sign: { pos: xz(sx, z + ROW.sign), facing: 0 }, own: a };
     block(`desk:${n.id}`, x0 + 0.3, x1 - 0.3, z - 0.95, z + 0.95);
     block(`sign:${n.id}`, sx - sw / 2, sx + sw / 2, z + ROW.sign - 0.1, z + ROW.sign + 0.1);
+  }
+  /** @type {Record<string, import("../../contracts/theme.d.ts").ArrangedGroup>} */ const groups = {};
+  for (const g of opts.groups ?? []) {
+    const a = at[GROUP + g.id]; if (!a) continue;
+    delete at[GROUP + g.id];
+    const x0 = L + HEAD + a.u * PITCH + 0.2, x1 = x0 + placeLength(g.members), z = oz + a.side * ROW.middle - 0.1;
+    const rect = { x0: r3(x0), x1: r3(x1), z0: r3(z - TABLE.half), z1: r3(z + TABLE.half) }, sw = signWidth(rect), sx = x0 + sw / 2, table = capsule(g.members, { x: x0 + TABLE.half, z, seatY: CHAIR_Y });
+    groups[g.id] = { id: g.id, rect, sign: { pos: xz(sx, oz + a.side * ROW.middle + ROW.sign), facing: 0 }, seats: table.seats, table, own: a };
+    block(`table:${g.id}`, x0 + TABLE.half - TABLE.top, x1 - TABLE.half + TABLE.top, z - TABLE.top, z + TABLE.top);
+    block(`sign:${g.id}`, sx - sw / 2, sx + sw / 2, oz + a.side * ROW.middle + ROW.sign - 0.1, oz + a.side * ROW.middle + ROW.sign + 0.1);
   }
 
   const slot = (/** @type {string} */ name, /** @type {number} */ x, /** @type {number} */ z, /** @type {number} */ facing) => {
@@ -82,7 +98,7 @@ export function arrange(needs, prev, opts) {
   // how far off the camera starts: a short ship is nearly as deep as it is long, so it needs more than its length
   const far = Math.max(w * 1.02, 15.5 + w * 0.55);
   return {
-    floor: { w, d: DEPTH }, center: { x: r3(L + w / 2), z: oz }, page, pages: ids.length, zones, places: at, obstacles, modSlots, spots,
+    floor: { w, d: DEPTH }, center: { x: r3(L + w / 2), z: oz }, page, pages: ids.length, zones, groups, places: at, obstacles, modSlots, spots,
     doors: [{ i: 0, inside: xz(right - 0.1, oz), outside: xz(right - 1.9, oz) }],
     waiting: Array.from({ length: 24 }, (_, i) => ({ pos: xz(right - 2.6 - 0.65 * (i % 8), oz + 1.0 + 0.6 * Math.floor(i / 8)), facing: PI / 4 })),
     secretary: { pos: xz(L + 5.9, oz + 4.1), facing: PI / 4, seatY: CHAIR_Y, stand: xz(L + 6.5, oz + 3.45) },

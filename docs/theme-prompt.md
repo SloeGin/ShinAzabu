@@ -11,6 +11,11 @@ you did not have made yourself.
 
 ## 1. The design (you fill this in; leave out what you do not mind)
 
+- **Used with:** herdr only, or Orca's bots too? With herdr only, leave out the next two; nothing will be missing. The office tells you if
+  you change to a source your theme has no parts for.
+- **Groups** (Orca): where the bots of a group chat come together: a table, a sofa corner, a carriage.
+- **Working buddies** (helpers an agent has at work, sometimes twenty and more): what appears beside the agent (balloons on the chair,
+  floating drones …), how one leaves when it is done (it flies up and bursts, goes through a portal …), and how a failed one looks.
 - **Place:** what and where it is, in one or two sentences.
 - **Style:** materials, colours, mood.
 - **Layout:** how spaces lie (each space is a project with 1 to many agents); what happens as there are more of them.
@@ -42,12 +47,15 @@ you did not have made yourself.
 ## 3. The folder
 
 ```text
-<id>/theme.json   { "id": "<id>", "name": { "zh": "…", "en": "…" }, "version": "1.0.0", "author": "…", "api": 1 }
+<id>/theme.json   { "id": "<id>", "name": { "zh": "…", "en": "…" }, "version": "1.0.0", "author": "…", "api": 1, "supports": [] }
 <id>/index.js     export default function (sdk) { return { …the theme… }; }
 <id>/*.js, *.png, *.webp, README.md
 ```
 
 - The id is the folder's name: a letter, then lowercase letters, digits, dashes. Up to 100 files, 5 MB together.
+- `supports` lists the optional parts the theme has: `"groups"` (`groups` in the theme) and `"buddies"` (`buildBuddies`), or `[]`. The office
+  tells the person what is missing for the source they use; `check` compares the list with the code. Build only the parts section 1 asks for;
+  if "Used with" is left out, none. The example has `groups`: take them out when they are not asked for.
 - Files import only each other, with plain `import … from "./file.js"` at the top. Everything of the office comes in `sdk`.
 - No network, page, storage, timers or `eval`: a theme draws what it is asked to and nothing else. Motion happens in `update(dt, t)`.
 - The theme runs with the 3D scene in a frame of its own that the browser shuts off: no network of any kind, no storage, no other window, nothing of the office's page. It gets the
@@ -68,8 +76,15 @@ Metres; world `[x, z]`; y is up. A facing φ looks along (sin φ, cos φ): 0 = +
   - Nobody may be moved by what somebody else does. Keep a space where `own` says; look for a free place only for new ones and for those
     that no longer fit; keep the place of `away` spaces while it costs nothing. Copy `place()` from the example and change its geometry.
   - `desks` comes in multiples of `slots.step` and counts open terminals too: a space of 2 agents may ask for 3 or more.
-  - A mod place is always 3.8 along x and 3.0 along z, so its `facing` is 0 or π. `near` need not be near the camera.
+  - A mod place is 3.8 wide and 3.0 deep, seen from its front: 3.8 along x and 3.0 along z when its `facing` is 0 or π, 3.0 along x and
+    3.8 along z when it is π/2 or −π/2. Other angles are not possible. `near` need not be near the camera.
   - When the floor is full, spaces go on another page (`page`, `pages`).
+  - **Groups** (optional). Agents can belong to groups; while a group's chat is open, those without work come to that group's place. What a place is, you
+    decide: a table, a sofa corner, a compartment, a carriage. Say `groups: { most, seats }` in the theme (how many places, how many seats
+    the largest has); then `opts.groups` holds up to `most` groups with `id`, the seats wanted (`members`) and `own`, and `arrange` returns
+    `groups: { [id]: { id, rect, sign, seats, own } }`: at least as many seats as wanted, each like a desk's `chair`, `facing`, `seatY`,
+    `stand` and `approach`. The same place on every page; a place that grows moves nobody else, and a seat keeps its number. Name what
+    stands there `…:<group id>` in `obstacles`. Without `groups`, a mark over the head shows who is called to one.
   - `obstacles`: everything one cannot walk through, walls included. People keep about 0.3 m away, so leave walkways 1.0 m wide or more.
   - `approach` (desks), `front` (spots), `outside` (doors) and `waiting` are free floor. A person appears at a door's
     `inside`, in the doorway, and walks into the office from `outside`, a step before it. Do not make chairs obstacles. `via` leads from `front` to `pos` past the thing
@@ -100,8 +115,21 @@ Metres; world `[x, z]`; y is up. A facing φ looks along (sin φ, cos φ): 0 = +
     working, orange for blocked, green for done.
   - A person of `kind: "terminal"` is not an agent but an open terminal, shown as a small robot: no chair there; put
     `sdk.stands.standMesh(sdk.stands.standFor(address))` at `chair`, turned by `facing + π`. The office lifts the robot onto it.
-  - `outline(target)`: the corners, as world points, of what is under the pointer: `{ computer: address }` or `{ sign: spaceId }`.
+  - `outline(target)`: the corners, as world points, of what is under the pointer: `{ computer: address }`, `{ sign: spaceId }` or `{ group: groupId }` (that group's sign).
+  - `plan.groups[id]`: your place with `name`, `color` and `members` (`{ address, name, seat, here }`; `name` may be empty, `seat` is `null`
+    when there are more members than seats, `here`: they sit there now). Draw the furniture, a sign with the name and "here / members", and
+    something at every seat that shows whose it is and whether they are there. `pickGroup(ray)` → `{ group, distance }` or `null`, for the
+    place and its sign.
   - An invisible larger box takes the click for a sign: `new THREE.MeshBasicMaterial({ visible: false, transparent: true })`.
+- `buildBuddies(ctx)`: optional; without it the office puts a number beside the person. Helpers a person has at work, as small things that
+  suit the theme (balloons on the chair, drones, birds), never as people. → `{ set(list), update(dt, t, head), pick?(ray), dispose() }`; `pick(ray)`:
+  `{ address, distance }` of the one a `THREE.Raycaster` hits, or `null` (without it they cannot be clicked); `head(address)`: the top of
+  the head now, `{ x, y, z }`, or `null`. `list`:
+  `{ address, working, failed, chair, stand, facing, seatY }` of everybody at a desk who has some, on every change; who is not in it has none
+  any more. There can be hundreds: draw a few and write the number of all on one of them. Failed ones must stand out. Keep the face, the
+  mark over the head and `stand` free, move slowly, and use instanced meshes (for twenty people at most 60 drawn objects).
+  When a number gets smaller, let one or two leave in the way of the place, within about three seconds, also while only the number of all
+  is shown; then free what they used. `preview` takes two pictures of it, a second apart: `buddies-office`.
 - `ctx`: `scene` (add your group to it), `lights`, `now()` (the local time as the office sees it: use it, not `new Date()`), `look`.
   Leave `fader`, `weather` and `detail` alone: they are today's office's.
 - `ctx.lights.add({ type: "stall", point: { color, intensity, distance, x, y, z, parent }, sprites, pools, glows })` → a lamp;
@@ -216,12 +244,20 @@ gives the same material, so do not recolour one; take `toonMat` or a new `MeshBa
 - `a page turned and back: everybody has the desk they had` · `a space that closes on a page nobody looks at gets its people's desks back`
 - `a space that takes over a closed one gets its place` · `after another theme, everybody keeps the slot that still fits`
 
+**Groups** (only for a theme with `groups`)
+- `groups: how many places and seats is said in whole numbers` · `groups: each has its place on every page, with a seat for every member`
+- `groups: every seat can be reached from the doors and from every desk, and has room` · `groups: their places keep clear of everything else and inside the floor`
+- `groups: a group that comes, grows, shrinks or goes moves no other group` · `groups: a group that comes, grows or goes moves no space`
+- `groups: no two faces of their places lie in one plane` · `groups: a sign one can click, a place that follows who is there, and nothing left behind`
+
 **What the office needs from the scene**
 - `the shell's key changes with everything the shell is built from, and with nothing else` · `shell and desks leave nothing behind`
 - `mod slots: the right box, inside the plot; the shell gives a group there and takes it back`
 - `it has a name, and names its mod places and its weather, in both languages`
 - `where the shell shows the mods and the weather itself, it takes any number and any kind`
 - `where the shell shows the usage, it takes none to three, and frees what it drew`
+- `supports in theme.json names the optional parts the theme has`
+- `where the theme shows working buddies, it takes one to many, stays cheap, and frees what it drew`
 - `the look answers every hour and weather, and colours every palette key`
 - `instanced meshes that share a material all have colours of their own, or none has`: otherwise the office's window crashes.
 - `few draw calls`: under 150 objects in the shell; `bake` and instancing.
@@ -241,6 +277,7 @@ gives the same material, so do not recolour one; take `toonMat` or a new `MeshBa
 **Look (no rule sees these)**
 - Chairs: the person sits on it, not in it: legs hang before the cushion, as on a sofa (the rule looks at sofas only); a back higher than 0.3 m above the seat hides them from behind.
 - Doors are set into their wall, with a level sill; an open leaf goes into the wall, not through it.
+- A group's sign and name plates: the sign is beside its people as the first view sees them, not in front of them.
 - No large empty areas: with 1 space the floor is short; one space of 8 among spaces of 2 leaves no hole.
 - Nothing important lies under the bars at the top of the window. Turn the camera too (`--view rotated`).
 - A long floor with 20 spaces: can one still read the signs? Prefer a deeper floor or another page.
@@ -261,6 +298,6 @@ this prompt was unclear.
 
 ## Using it
 
-Put the folder into `~/.config/shinazabu/themes/<id>/` (Settings, Theme, "Open themes folder"), press "Rescan", pick it and save. The office shows `preview.png` (at most
+Put the folder into `~/.config/shinazabu/themes/<id>/` (Settings, Theme, Themes folder, "Open"), press "Rescan", pick it and save. The office shows `preview.png` (at most
 1 MB), name, author and version, says what a theme can see and do, and asks once for exactly these files: change one byte and it asks again. An agent
 can read the code first, so keep it easy to follow: no minified files, no encoded data.

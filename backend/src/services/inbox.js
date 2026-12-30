@@ -6,14 +6,18 @@ const sig = (plan) => (plan?.options ?? []).map((o) => `${o.n}:${o.label}`).join
 // What the person is shown: the question text and the option lines. An answer is only pressed for this exact id.
 const askIdOf = (plan) => `${plan.question}\n--\n${sig(plan)}`;
 
+/** An ask in a line or some, for the inbox and the chat. @param {import("../../../hub/src/ask.d.ts").Ask} a */
+const textOf = (a) => (a.kind === "question" ? a.questions.map((q) => q.question) : a.runs.map((r) => r.text)).join("\n");
+
 /**
  * Pending asks and finished work, for the UI. Episode key (as approve.js: id|since) = `${address}|${person.since}`;
  * ask identity includes both the question and the numbered options. Unreadable or changed ask -> no keys are sent.
  */
 export class Inbox {
-  /** @param {{ agents: import("../contracts/agents.d.ts").Agents, world: import("../model/world.js").World, conversations: { markSeen(address: string): Promise<unknown> }, now?: () => number }} deps */
-  constructor({ agents, world, conversations, now = Date.now }) {
-    this.agents = agents; this.world = world; this.conversations = conversations; this.now = now;
+  /** @param {{ agents: import("../contracts/agents.d.ts").Agents, world: import("../model/world.js").World, conversations: { markSeen(address: string): Promise<unknown> }, hub?: import("./hub-asks.js").HubAsks | null, now?: () => number }} deps */
+  constructor({ agents, world, conversations, hub = null, now = Date.now }) {
+    this.agents = agents; this.world = world; this.conversations = conversations; this.hub = hub; this.now = now;
+    hub?.on("change", () => this.#publish(agentsIn(this.world.get())));
     this.entries = new Map();   // address -> { key, at, plan, screen, tries, answered, answeredAt, busy }
     this.readSeen = new Map();  // address -> { key, at }
     this.running = false; this.last = "";
@@ -26,8 +30,9 @@ export class Inbox {
     if (this.running) return;
     this.running = true;
     try {
-      const people = agentsIn(this.world.get());
-      const blocked = people.filter((p) => p.state === "blocked" && !p.plan);   // a plan's numbered lines are no options
+      for (const p of agentsIn(this.world.get())) this.hub?.seen(p.address);
+      const people = agentsIn(this.world.get());   // an ask that ended just now has changed its person
+      const blocked = people.filter((p) => p.state === "blocked" && !p.plan && !this.hub?.covers(p.address));   // a plan's numbered lines are no options
       const live = new Set(blocked.map((p) => p.address));
       for (const a of [...this.entries.keys()]) if (!live.has(a)) { this.entries.delete(a); this.readSeen.delete(a); }
       await Promise.all(blocked.map((p) => this.#refresh(p)));
@@ -63,7 +68,17 @@ export class Inbox {
   #publish(people) {
     const now = this.now(), asks = [], dones = [];
     for (const p of people) {
-      if (p.plan) {   // answered in the chat or the terminal: no keys
+      const open = this.hub?.of(p.address) ?? [], away = this.hub?.away(p.address), left = this.hub?.inTerminal.get(p.address);
+      if (open.length) {   // told by the agent itself: whole, and answered by the ask's id (ask_answer)
+        const { ask, since } = open[0];
+        asks.push({ address: p.address, kind: "ask", since, question: textOf(ask), askId: ask.id, open: open.map((o) => ({ id: o.ask.id, question: o.ask.kind === "question" && !o.ask.later })), options: [], readable: true, ask, waiting: open.length });
+      } else if (away) {
+        asks.push({ address: p.address, kind: "ask", since: away.since, question: textOf(away.ask), askId: null, options: [], readable: false, ask: away.ask, remote: true });
+      } else if (left) {
+        asks.push({ address: p.address, kind: "ask", since: left.since, question: textOf(left.ask), askId: null, options: [], readable: false, ask: left.ask, terminal: true });
+      } else if (this.hub?.covers(p.address) && p.state === "blocked") {
+        continue;   // just answered: wait for the state to catch up
+      } else if (p.plan) {   // answered in the chat or the terminal: no keys
         asks.push({ address: p.address, kind: "ask", plan: true, since: p.since, question: "", askId: null, options: [], readable: false });
       } else if (p.state === "blocked") {
         const e = this.entries.get(p.address);

@@ -21,7 +21,7 @@ test("world names: the three, and sizes; everything else is unknown", () => {
   assert.deepEqual(sizesOf("sizes:8,2"), [8, 2]);
 });
 test("a launch with an unknown world, or a theme folder without a fake world, is an error", () => {
-  assert.match(launchError({ world: "one" }), /--world one.*demo, busy, welcome, sizes:/); assert.match(launchError({ world: "" }), /--world/);
+  assert.match(launchError({ world: "one" }), /--world one.*demo, busy, welcome, bots, sizes:/); assert.match(launchError({ world: "" }), /--world/); for (const w of ["bots", "bots:3,8,12"]) assert.equal(launchError({ world: w }), null, w); for (const w of ["bots:", "bots:0", "bots:3,", "bots:99"]) assert.match(launchError({ world: w }), /bots:</, w);
   assert.match(launchError({ themeDir: "x" }), /--theme-dir.*fake world/); assert.match(launchError({ themeDir: "x", world: "welcome" }), /--theme-dir/);
   for (const ok of [{}, { world: null }, { world: "demo" }, { world: "sizes:3", themeDir: "x" }]) assert.equal(launchError(ok), null);
 });

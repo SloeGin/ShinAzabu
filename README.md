@@ -72,10 +72,21 @@ Building, tests, development flags and the code layout: [docs/development.md](do
 - **First launch**: a hands-on welcome tour in a fake "Welcome" office (hire an agent, send it a message, answer a
   permission ask, open a shell), then the window reopens in your real office. Settings → General → "Replay welcome tour"
   runs it again. A web demo of the tour is built into `app/dist-web/` (English, desktop only).
-- **Themes**: Settings → Theme: the Azabu office, or a spaceship whose spaces line a long work bay, with a ringed
-  planet outside. There rain is a meteor shower, snow an aurora and fog cosmic dust. Agents, spaces and mods are the same in both.
+- **Themes**: Settings → Theme: the Azabu office, a spaceship or a sea train. The spaceship's spaces line a long work bay, with a ringed
+  planet outside; there rain is a meteor shower, snow an aurora and fog cosmic dust. The sea train is a Taisho-era carriage that crosses
+  a calm sea very slowly; turn the view to find the red torii far out. Agents, spaces and mods are the same in all three.
   Want an office of your own? Fill in section 1 of [`docs/theme-prompt.md`](docs/theme-prompt.md) and give the file to your agent in
   a checkout of this repository. Put the folder it makes into `~/.config/shinazabu/themes/` and pick it in Settings → Theme.
+- **Orca's bots instead of herdr** (experimental): Settings → Source switches the office to the bots of [Orca](https://www.onorca.dev) on this
+  computer, and back; one source at a time. A bot sits at its project, or at "No project". Every group has a table: open its chat
+  and its bots come to the table, and each goes back to its desk to work, or some time after the chat is left. A click on the table's sign opens the group chat (one message to everybody, @ names somebody), and lets bots join or leave or closes the group;
+  new groups are made in the spaces list. Orca lets only you change groups, so connect it once in Settings → Source with a **Local-only
+  link** from Orca's settings. A project can be closed (hidden in Orca, nothing is deleted) and reopened. A bot is made or deleted in Orca
+  itself: the office's buttons open it. A bot's drawer has a tab for each chat, its
+  main one and one for each group. What Claude bots ask can be answered in the office once **Settings → Agent** is turned on; the others are
+  answered in Orca (**Open in Orca**). While Orca does not run, a button starts it without a window until the office closes; the office never
+  starts it by itself. Not available with Orca: new spaces, renaming, stopping a bot, terminals, ports, floors for other machines and
+  the secretary. Tried with Orca 1.4.324 on macOS.
 - **Language**: English by default; Settings → General → Language switches to 中文.
 
 ## Secretary
@@ -157,6 +168,7 @@ Cmd is Ctrl off the Mac, except Cmd+W, Cmd+O and Cmd+arrow keys, which are Alt+W
 - For your real office, install [herdr-core](https://github.com/herdrdev/herdr-core). Shin Azabu looks for `hc` in
   `SHINAZABU_HC` (full executable path), then on `PATH`, then in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`.
   If it cannot connect, it tries `hc server start`. You can leave the Herdr app closed.
+- Or, with Orca as the source, the Orca app. On Linux, put its `orca` command on `PATH`, or its full path in `SHINAZABU_ORCA`.
 
 ## Download
 
@@ -188,6 +200,8 @@ and any city you enter for geocoding. Disable live weather under Settings → Ge
 launch with `SHINAZABU_NO_NET=1 npm start` and turn off live weather before restarting. The web tour makes no weather requests.
 
 A second normal launch focuses the existing window. Closing the window stops the Shin Azabu backend.
+One small background program, `agent-remote`, goes on: it carries what agents ask to the office or to a remote. It starts only when there is
+a Codex agent, or when answering in the office or a remote is turned on. Settings → Agent → Background program → **Stop** ends it.
 Settings live in `~/.config/shinazabu/config.json`. Set `SHINAZABU_CONFIG_DIR` to use another directory.
 
 ## Linux
@@ -205,7 +219,7 @@ Settings live in `~/.config/shinazabu/config.json`. Set `SHINAZABU_CONFIG_DIR` t
 New space and Hire use herdr-core's terminal.run for both local and SSH rooms.
 Each new or resumed Codex terminal starts its own App Server on the target machine.
 No launcher installation is required there. The terminal connects through a Unix socket under
-`~/.cache/shinazabu/codex/pane.XXXXXXXX/`. The server exits with its terminal.
+`~/.cache/agent-remote/codex/pane.XXXXXXXX/`. The server exits with its terminal.
 Compatible local clients such as PSV Agent Remote can connect to these sockets
 to read and control sessions. No TCP listener is opened.
 
@@ -218,6 +232,15 @@ start the Office backend with `SHINAZABU_CODEX_SERVER=0`.
   When a reply has to be read from the terminal screen, its Markdown may include fragments of the terminal interface.
 - Codex history requires a unique open session file or an explicit resume ID. Otherwise the drawer falls back to
   the terminal screen. Two agents in the same folder can have different conversations.
+- **Answer in the office:** Settings → Agent → **Turn on…** lets Claude Code hand its approvals and questions to the office through a
+  hook, instead of being read from the screen. You see what is written into Claude Code's settings first. Codex hired in the office needs
+  no setting.
+- **Remote control:** Settings → Remote lets the office handle a [PSV Agent Remote](https://github.com/SloeGin/PSV_Agent_Remote): approvals, questions,
+  messages, photos and voice, through an MQTT broker on any computer, with TLS and a login if you want. It goes on while the office is closed. **Add
+  a remote…** pairs one: it scans a code or shows six digits. From then on only paired remotes are heard, and all they say and hear is sealed
+  between them and this computer. Without pairing, anybody who reaches the broker can approve commands. With the broker on your network, macOS asks once whether Shin Azabu may find devices there: allow it. To write a
+  remote for another device, see [its protocol](https://github.com/SloeGin/PSV_Agent_Remote/blob/main/docs/remote-protocol.md). Voice needs `whisper-cli` (whisper.cpp) on this computer.
+  A computer without the office can be set up from a terminal, with `agent-remote` from the PSV Agent Remote repository.
 - If Shin Azabu cannot read the approval options, choose **Switch to terminal** to answer there. If the connection
   drops while sending an answer, check the terminal before trying again.
 - New space and Hire can continue one of the agent's three most recent sessions in that folder (Claude Code, Codex,
@@ -233,5 +256,5 @@ start the Office backend with `SHINAZABU_CODEX_SERVER=0`.
 
 MIT, see [LICENSE](LICENSE). See also the [agent icon notices](app/renderer/assets/agents/LICENSES.md).
 Vendored libraries keep their own licenses, next to them in `app/renderer/vendor/`:
-three.js r128 (MIT), marked (MIT), DOMPurify (Apache-2.0 or MPL-2.0), xterm.js 5.5.0 + addon-fit 0.10.0 + addon-webgl 0.18.0 (MIT). Weather data comes from
+three.js r128 (MIT), marked (MIT), DOMPurify (Apache-2.0 or MPL-2.0), xterm.js 5.5.0 + addon-fit 0.10.0 + addon-webgl 0.18.0 (MIT), qrcode-generator 2.0.4 (MIT). Weather data comes from
 [Open-Meteo](https://open-meteo.com/) (CC BY 4.0; its free API is for non-commercial use).

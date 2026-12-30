@@ -194,3 +194,11 @@ test("a waiting plan says so; closing its panel is no finished turn", async () =
   n.observe(snap([person("t1", "done")]));
   assert.deepEqual(posted, ["Ann 的计划等你批准"]);
 });
+
+test("a person whose ask came back from the remote is announced again, though the state is the same", async () => {
+  const r = recorder(), n = notifier({ platform: "darwin", exec: r.exec, settings: {} }), s = snap([person("t1", "blocked")]);
+  n.observe(s); n.observe(s); n.called(s, "t1"); n.called(s, "gone");
+  await new Promise((res) => setImmediate(res));
+  assert.equal(r.calls.find(([c]) => c === "osascript")[1][1], 'display notification "Work" with title "Ann 需要你"');
+  assert.deepEqual(r.calls.filter(([c]) => c === "afplay"), [["afplay", ["/System/Library/Sounds/Ping.aiff"]]]);
+});

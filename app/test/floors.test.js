@@ -182,3 +182,24 @@ test("forget (a dismiss from Manage): the dismissed agents' desks are not kept, 
   assert.equal(f.plan.zones.sp1.desks, 2, "dismissed on purpose: the pod shrinks");
   assert.deepEqual(stay.map((p) => f.plan.seats[p.address].slot).sort(), [0, 1]);
 });
+
+test("another source is another floor: it fades, everybody is placed at once, nothing of the old one stays", async () => {
+  const office = fakeOffice(), on = new Set(), label = {}, fade = { classList: { add: (c) => on.add(c), remove: (c) => on.delete(c) }, querySelector: () => label };
+  const f = new Floors({ office, host: null, fade }), a = { ...demoWorld(), source: { id: "herdr" } };
+  office.people.inZone = () => 1;   // the old people are all still there
+  const b = { rooms: [{ id: "p", name: "Shop" }], people: [{ address: "ada", room: "p", kind: "agent", state: "idle" }], source: { id: "orca" } };
+  f.setWorld(a); f.switchTo(M); await wait(600); const n = office.applied.length;
+  f.setWorld(b); assert.equal(on.has("on"), true); assert.match(label.textContent, /Orca/); assert.equal(office.applied.length, n, "the old floor stays while it gets dark");
+  f.setWorld({ ...b, people: [{ ...b.people[0], state: "working" }] }); assert.equal(office.applied.length, n);
+  await wait(280); const x = office.applied.at(-1); assert.equal(x.opts.reset, true); assert.equal(x.opts.force, true); assert.deepEqual(x.persons.map((p) => [p.address, p.state]), [["ada", "working"]], "the newest");
+  assert.equal(f.current, null); assert.deepEqual(Object.keys(f.plan.zones), ["p"], "no Open Space"); assert.deepEqual([...f.plans.keys()], [null]);
+  await wait(400); assert.equal(on.has("on"), false); assert.equal(f.switching, false);
+  const m = office.applied.length; f.setWorld({ ...b }); assert.equal(office.applied.at(-1).opts.reset, false); assert.ok(office.applied.length > m, "as before again");
+  f.setWorld({ ...b, source: undefined }); assert.equal(f.switching, false, "a world that does not say changes nothing");
+});
+test("the source changes while a floor is being changed: one after the other", async () => {
+  const office = fakeOffice(), f = new Floors({ office, host: null, fade: null });
+  f.setWorld({ ...demoWorld(), source: { id: "herdr" } }); f.switchTo(M); await wait(50);
+  f.setWorld({ rooms: [{ id: "p", name: "Shop" }], people: [], source: { id: "orca" } }); await wait(1300);
+  assert.equal(f.current, null); assert.deepEqual(Object.keys(f.plan.zones), ["p"]); assert.equal(f.switching, false);
+});

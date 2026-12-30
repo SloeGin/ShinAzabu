@@ -15,7 +15,9 @@
 // - Stable: with the same floor size, zones keep their exact rect (pinned) while they all still fit.
 
 import { planFloor, MIN_FLOOR } from "./floorplan.js";
-import { places, deskStand } from "./places.js";
+import { places, deskStand, CHAIR_SEAT_Y } from "./places.js";
+import { capsule, placeLength, TABLE } from "../shared/capsule.js";
+import { atLongTable, LONG_TABLE } from "./tables-plan.js";
 import { zoneColor } from "../../layout.js";
 
 export const FLOOR_STEPS = Object.freeze([[20, 20], [24, 22], [28, 24], [32, 26], [36, 28], [40, 30]].map(([w, d]) => Object.freeze({ w, d })));
@@ -36,6 +38,12 @@ const even = (n) => 2 * Math.ceil(n / 2);
 
 export const podLen = (cols, S) => 2 * S.margin + S.sign + cols * S.deskW;
 export const podAcross = (S) => 2 * (S.deskD + S.chair) + 2 * S.margin;
+
+/** Groups: the long table and up to three more, the longest for twelve. */
+export const GROUPS = Object.freeze({ most: 4, seats: 12 });
+const GROUP = "\u0000group:";
+/** A table is made as wide as a pod. */
+const tableSize = (S) => podAcross(S) / (2 * TABLE.half);
 
 /** Rotate (lx, lz) by yaw θ (three.js rotation.y) and add the origin. */
 export function toWorld(o, th, lx, lz) {
@@ -178,7 +186,9 @@ export function arrange(needs, prev, opts) {
   const center = { x: opts.center?.x ?? 0, z: opts.center?.z ?? 0 };
   const sizes = sizeList(opts);
   const cap = sizes[sizes.length - 1];
-  const reqsFor = (S) => needs.map((n) => ({ id: n.id, len: r3(podLen(n.desks / 2, S)) }));
+  // one small group has the long table: whoever has it, else the first that is new. The others stand in the lanes, as pods do
+  const all = opts.groups ?? [], small = all.filter((g) => g.members <= LONG_TABLE.seats), long = small.find((g) => g.own?.long) ?? small.find((g) => !g.own), tables = all.filter((g) => g !== long);
+  const reqsFor = (S) => [...needs.map((n) => ({ id: n.id, len: r3(podLen(n.desks / 2, S)) })), ...tables.map((g) => ({ id: GROUP + g.id, len: placeLength(g.members, tableSize(S)) }))];
 
   const geo = (sz) => planFloor(Math.max(MIN_FLOOR.w, sz.w), Math.max(MIN_FLOOR.d, sz.d));
   const fits = (sz, S) => {
@@ -205,6 +215,7 @@ export function arrange(needs, prev, opts) {
   const here = (own) => (own && own.floor.w === size.w && own.floor.d === size.d && own.floor.compress === compress ? { lane: own.lane, u: own.u, len: own.len } : null);
   const pins = {};
   for (const n of needs) { const at = here(n.own); if (at) pins[n.id] = at; }
+  for (const g of tables) { const at = g.own?.floor && here(g.own); if (at) pins[GROUP + g.id] = at; }
   // ghosts: spaces only briefly away (same floor) keep their spot free while it costs nothing
   const ghosts = [];
   for (const n of opts.away) {
@@ -224,9 +235,10 @@ export function arrange(needs, prev, opts) {
   let pages = 1, page = 0;
   if (res.failed.length) {
     const pagesList = [];
-    let rest = reqs;
+    const every = reqs.filter((q) => q.id.startsWith(GROUP));        // the tables stand at the same place on every page
+    let rest = reqs.filter((q) => !every.includes(q));
     while (rest.length) {
-      const r = place(rest, lanes, S, "compact");
+      const r = place([...every, ...rest], lanes, S, "compact");
       const placed = rest.filter((q) => r.at[q.id]);
       if (!placed.length && opts.minFloor) return arrange(needs, prev, { ...opts, minFloor: null });   // too shallow a floor was asked for
       if (!placed.length) { pagesList.push({ at: {}, ids: rest.map((q) => q.id), dropped: true }); break; }
@@ -270,8 +282,18 @@ export function arrange(needs, prev, opts) {
       deskList, own: { lane: lane.id, u: at.u, len: r3(len), floor: { w: size.w, d: size.d, compress } },
     };
   }
+  /** @type {Record<string, any>} */ const groups = {};
+  for (const g of tables) {
+    const at = res.at[GROUP + g.id]; if (!at) continue;
+    const lane = lanes.find((l) => l.id === at.lane), k = tableSize(S), len = placeLength(g.members, k), cm = (lane.c0 + lane.c1) / 2, along = lane.axis === "z";
+    const rect = along ? { x0: r3(cm - A / 2), x1: r3(cm + A / 2), z0: at.u, z1: r3(at.u + len) } : { x0: at.u, x1: r3(at.u + len), z0: r3(cm - A / 2), z1: r3(cm + A / 2) };
+    const first = at.u + TABLE.half * k, table = capsule(g.members, { x: along ? cm : first, z: along ? first : cm, ry: along ? -Math.PI / 2 : 0, k, seatY: CHAIR_SEAT_Y });
+    // the sign at the corner that is on the left as the camera first sees it: in front of nobody
+    groups[g.id] = { id: g.id, rect, sign: { pos: [r3(rect.x0 + 0.25), r3(rect.z1 - 0.25)], facing: SIGN_YAW }, seats: table.seats, table, own: { lane: lane.id, u: at.u, len, floor: { w: size.w, d: size.d, compress } } };
+  }
+  if (long) groups[long.id] = { id: long.id, ...atLongTable(P.hub, center, SIGN_YAW), long: true, own: { long: true } };
   const pod = S, moved = (r) => ({ x0: r3(r.x0 + center.x), x1: r3(r.x1 + center.x), z0: r3(r.z0 + center.z), z1: r3(r.z1 + center.z) });
   const own = { pod, entrance: [r3(P.entrance[0] + center.x), r3(P.entrance[1] + center.z)], zoneRects: P.zoneRects.map((r) => ({ name: r.name, ...moved(r) })), hub: moved(P.hub) };
   const floor = { w: size.w, d: size.d, step: idx, compress, cap: { w: cap.w, d: cap.d } };
-  return { floor, center, page, pages, zones, own, ...places({ floor, center, zones, pod }) };
+  return { floor, center, page, pages, zones, groups, own, ...places({ floor, center, zones, pod, groups }) };
 }

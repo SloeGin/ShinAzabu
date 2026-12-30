@@ -20,7 +20,7 @@ test("isExternalHttp", () => {
 });
 
 // ---- launch mode (I2): single instance, passive tools, no backend for fake worlds ----
-import { launchMode, backendEnv, backendArgs, hostMessage } from "../mode.js";
+import { launchMode, restartDelay, backendEnv, backendArgs, hostMessage } from "../mode.js";
 import { WORLD_NAMES } from "../renderer/worldname.js";
 import { fakeWorld } from "../renderer/fakeworld.js";
 
@@ -203,4 +203,11 @@ test("welcomeTransition: finish goes to the real office and records the flag; de
   assert.deepEqual(welcomeTransition({ onboard: "1" }, "finish", { devWelcome: true }), { world: "welcome" });
   assert.deepEqual(welcomeTransition({ world: "welcome", dev: "1" }, "finish", { devWelcome: true }), { world: "welcome", dev: "1" }, "dev stays marked");
   assert.deepEqual(o, { time: "12:00", world: "welcome" });   // a copy: the input is left alone
+});
+
+test("a backend that ends to change its source is started at once and does not count as a failure", () => {
+  assert.deepEqual(restartDelay(75, 4000), { wait: 0, next: 4000 });
+  assert.deepEqual(restartDelay(1, 1000), { wait: 1000, next: 2000 });
+  assert.deepEqual(restartDelay(0, 10000), { wait: 10000, next: 10000 });
+  assert.deepEqual(restartDelay(null, 8000), { wait: 8000, next: 10000 });
 });

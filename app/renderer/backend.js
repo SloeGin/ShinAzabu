@@ -2,7 +2,7 @@
 const BACKOFF_MIN = 1000, BACKOFF_MAX = 10000;
 
 /** How many times the usual limit: herdr holds a message back while the person has a draft in that terminal (the backend gives up after 90 s). */
-const SLOW = { send: 4 };
+const SLOW = { orca_start: 2, send: 4, orca_link: 3, orca_unlink: 3, group_new: 3, group_join: 3, group_leave: 3, group_close: 3, group_send: 3, group_replies: 3, group_room: 2, project_close: 3, project_open: 3, orca_open: 2 };
 
 export class Backend {
   constructor({ WebSocketImpl, getBackend, timeoutMs = 30000 } = {}) {

@@ -7,7 +7,7 @@
 
 import path from "node:path";
 
-import { knownWorld, WORLD_NAMES, USAGE_NAMES } from "./renderer/worldname.js";
+import { knownWorld, WORLD_NAMES, USAGE_NAMES, ASK_NAMES } from "./renderer/worldname.js";
 
 /** The value of --name in argv, written "--name value" or "--name=value"; "" when the value is missing, null without the option. */
 export function optionOf(argv, name) {
@@ -15,10 +15,12 @@ export function optionOf(argv, name) {
   return null;
 }
 /** Why this launch must not go on, or null. A wrong world name would otherwise open the person's real office. */
-export function launchError({ world = null, themeDir = null, usage = null } = {}) {
-  if (world !== null && !knownWorld(world)) return `--world ${world}: no such fake world (${WORLD_NAMES.join(", ")}, sizes:<people>,<people>…)`;
+export function launchError({ world = null, themeDir = null, usage = null, ask = null } = {}) {
+  if (world !== null && !knownWorld(world)) return `--world ${world}: no such fake world (${WORLD_NAMES.join(", ")}, sizes:<people>,<people>…, bots:<members>,<members>…)`;
   if (usage !== null && !USAGE_NAMES.includes(usage)) return `--usage ${usage}: one of ${USAGE_NAMES.join(", ")}`;
   if (usage !== null && world === null) return "--usage: only with a fake world (--world demo, busy or sizes:…)";
+  if (ask !== null && !ASK_NAMES.includes(ask)) return `--ask ${ask}: one of ${ASK_NAMES.join(", ")}`;
+  if (ask !== null && world === null) return "--ask: only with a fake world (--world demo, busy or sizes:…)";
   if (themeDir === "") return "--theme-dir: which folder?";
   if (themeDir !== null && (world === null || world === "welcome")) return "--theme-dir: only with a fake world (--world demo, busy or sizes:…)";
   return null;
@@ -51,6 +53,9 @@ export function backendEnv(env, { passive }) {
 export function backendArgs(main) {
   return ["--disable-sigusr1", main];
 }
+
+/** How long to wait before the backend is started again (ms), and the wait after that. 75: it ended by itself to change its source. */
+export const restartDelay = (code, delay) => (code === 75 ? { wait: 0, next: delay } : { wait: delay, next: Math.min(delay * 2, 10000) });
 
 /** A backend stdout line after the first: { notify: { title, body, address|null, entryId? } }, or null for anything else. */
 export function hostMessage(line) {

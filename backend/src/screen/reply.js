@@ -1,4 +1,6 @@
 // Screen fallbacks for terminals without an associated transcript.
+import { FRAME, remoteWords as wordsOf } from "../../../hub/src/claude-turn.js";
+
 const RULE = /^[─━═—\s-]{12,}$/;
 const COL0_RULE = /^[─━═—-]{12,}$/;
 function isContent(row) {
@@ -243,8 +245,17 @@ export function answeredPrompt(o) {
   return Object.entries(a).filter(([q, v]) => q && v != null && String(v).trim()).map(([q, v]) => `${q.trim()} → ${String(v).trim()}`).join("\n");
 }
 
+/** What comes from the remote reaches Claude through a hook that wakes it: the person's words, still marked (see posts.js). */
+function remoteWords(o) {
+  const c = o.message?.content, text = typeof c === "string" ? c : "", at = text.search(/hook blocking error from command "(?:SessionStart|UserPromptSubmit)[^"\n]*": Message from the user, sent from their /);
+  const words = at < 0 ? null : wordsOf(text.slice(at));
+  return words ? FRAME + words : "";
+}
+
 /** The typed text of one parsed Claude Code transcript line, or "" when it is not a prompt the person typed. */
 export function typedPrompt(o) {
+  const said = o?.type === "user" && !o.isSidechain ? remoteWords(o) : "";
+  if (said) return said;
   if (o?.type !== "user" || o.isCompactSummary || isNotice(o)) return "";
   const c = o.message?.content;
   const t = typeof c === "string" ? c : Array.isArray(c) && !c.some((b) => b.type === "tool_result") ? c.filter((b) => b.type === "text" && b.text).map((b) => b.text).join("\n\n") : "";
@@ -313,15 +324,18 @@ export function codexPrompt(o) {
 /** Newest completed Codex turns. Older rollouts can record the same prompt in both formats. */
 export function codexHistory(jsonl, n) {
   const turns = [];
-  let prompts = [], promptAt = null, pending = false;
+  let prompts = [], asked = [], promptAt = null, pending = false;
   const ms = (o) => { const v = Date.parse(o?.timestamp ?? ""); return Number.isFinite(v) ? v : null; };
   for (const line of String(jsonl ?? "").split("\n")) {
     let o; try { o = JSON.parse(line); } catch { continue; }
     const p = o?.type === "event_msg" ? o.payload : null;
+    // a question it does not wait for is no reply of its own to Codex
+    if (p?.type === "item_completed" && p.item?.delivery === "async" && Array.isArray(p.item.content)) { asked.push(p.item.content.map((b) => String(b?.text ?? "")).join("\n").trim()); continue; }
     if (p?.type === "task_started" || p?.type === "turn_aborted" || p?.type === "task_complete") {
-      const reply = p.type === "task_complete" && typeof p.last_agent_message === "string" ? p.last_agent_message.trim() : "";
+      const words = typeof p.last_agent_message === "string" ? p.last_agent_message.trim() : "";
+      const reply = p.type === "task_complete" ? [words, ...asked.filter((q) => q !== words)].filter(Boolean).join("\n\n") : "";
       if (reply) turns.push({ prompt: prompts.join("\n\n"), promptAt, reply, at: ms(o) ?? promptAt });
-      prompts = []; promptAt = null; pending = !reply;
+      prompts = []; asked = []; promptAt = null; pending = !reply;
       continue;
     }
     const text = p?.type === "user_message" ? String(p.message ?? "").trim() : codexPrompt(o);
@@ -370,7 +384,7 @@ export const codexTranscriptScript = [
   'fi',
   'case "$f" in *"\n"*) exit 3;; esac',
   // Only user messages and turn boundaries travel, excluding tool output.
-  '[ -n "$f" ] && [ -f "$f" ] && echo "@session $f" && grep -E \'"type":"(user_message|task_started|turn_aborted|task_complete)"|"role":"user"\' "$f" | tail -n "${2:-400}"',
+  '[ -n "$f" ] && [ -f "$f" ] && echo "@session $f" && grep -E \'"type":"(user_message|task_started|turn_aborted|task_complete)"|"role":"user"|"delivery":"async"\' "$f" | tail -n "${2:-400}"',
 ].join("\n");
 
 /**

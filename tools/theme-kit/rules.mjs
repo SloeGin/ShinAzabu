@@ -173,7 +173,9 @@ export function rulesFor(theme) {
       const p = pagesOf(n)[0], ctx = context(T), shell = theme.buildShell(ctx, p, { detail: 3 });
       for (const which of ["near", "meeting"]) {
         const { box, plot, facing } = p.modSlots[which];
-        assert.ok(Math.abs(box.x1 - box.x0 - 3.8) < 1e-3 && Math.abs(box.z1 - box.z0 - 3) < 1e-3, which); assert.ok(inside(box, plot));
+        const side = Math.abs(Math.sin(facing)), [w, d] = side > 0.5 ? [3, 3.8] : [3.8, 3];
+        assert.ok(Math.min(side, 1 - side) < 1e-6, `${which}: facing ${facing}; only quarter turns are possible`);
+        assert.ok(Math.abs(box.x1 - box.x0 - w) < 1e-3 && Math.abs(box.z1 - box.z0 - d) < 1e-3, `${which}: the box is ${(box.x1 - box.x0).toFixed(2)} × ${(box.z1 - box.z0).toFixed(2)}; for this facing it must be ${w} along x and ${d} along z`); assert.ok(inside(box, plot));
         assert.equal(shell.modSlotGroup(which), null);
         const g = shell.setModSlot(which, { glass: true }); assert.equal(shell.modSlotGroup(which), g);
         g.updateWorldMatrix(true, true);
@@ -243,20 +245,106 @@ export function rulesFor(theme) {
     for (const k of Object.keys(MOD_PALETTE)) assert.ok(Number.isInteger(modPalette[k]), k);
   });
 
+  // ---- places for groups, in a theme that has them (Theme.groups)
+
+  const MOST = theme.groups?.most ?? 0, SEATS = theme.groups?.seats ?? 0;
+  /** Groups g0, g1, … of these sizes; the first person of the first space is in g0 and busy there. */
+  const groupsOf = (sizes, name = "group") => sizes.map((n, i) => ({ id: `g${i}`, name: `${name}-${i}`, last: i, members: Array.from({ length: n }, (_, j) => (i + j ? `m${i}-${j}` : "r0-0")) }));
+  const busy = (ps) => ps.map((x) => (x.address === "r0-0" ? { ...x, at: "g0", name: "Bot" } : x));
+  const withGroups = (n, sizes, prev = null, opts = {}) => run(rooms(n), busy(people(rooms(n))), prev, { groups: groupsOf(sizes), ...opts });
+  const MIXES = MOST ? [[1], [Math.min(3, SEATS)], Array.from({ length: MOST }, (_, i) => Math.max(1, Math.min(SEATS, [3, 8, SEATS, 6][i % 4]))), Array(MOST).fill(SEATS)] : [];
+  const groupRule = (name, run) => rule(name, () => (MOST ? run() : undefined));
+  const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  rule("groups: how many places and seats is said in whole numbers", () => { if (theme.groups) assert.ok(Number.isInteger(MOST) && MOST > 0 && Number.isInteger(SEATS) && SEATS > 0, `most ${MOST}, seats ${SEATS}`); });
+  groupRule("groups: each has its place on every page, with a seat for every member", () => {
+    for (const n of [0, 1, 5, 20, 70]) for (const sizes of MIXES) {
+      const first = withGroups(n, sizes);
+      for (let page = 0; page < first.pages; page++) {
+        const p = page ? withGroups(n, sizes, null, { page }) : first;
+        sizes.forEach((size, i) => {
+          const g = p.groups[`g${i}`], what = `${n} spaces, a group of ${size}, page ${page + 1}`;
+          assert.ok(g, `${what}: no place`); assert.ok(g.seats.length >= size, `${what}: ${g.seats.length} seats`); assert.deepEqual(g.rect, first.groups[`g${i}`].rect, `${what}: elsewhere than on the first page`);
+          for (const s of g.seats) { assert.ok([...s.chair, ...s.stand, ...s.approach, s.facing, s.seatY].every(Number.isFinite), what); assert.ok(s.seatY >= 0.47, `${what}: seatY ${s.seatY}; a sitting person reaches 0.47 below the seat`); }
+        });
+      }
+      const zones = Array.from({ length: first.pages }, (_, page) => Object.keys((page ? withGroups(n, sizes, null, { page }) : first).zones)).flat(); assert.equal(new Set(zones).size, n, `${n} spaces: the groups cost a space its place`);
+    }
+  });
+  groupRule("groups: every seat can be reached from the doors and from every desk, and has room", () => {
+    for (const n of [1, 8, 20]) for (const sizes of MIXES) {
+      const p = withGroups(n, sizes), g = walkGrid(p), from = [...p.doors.map((d) => [`door ${d.i}`, d.outside]), ...Object.values(p.zones).map((z) => [`the desks of ${z.id}`, z.deskList[0].approach])];
+      for (const [id, { seats }] of Object.entries(p.groups)) seats.forEach((s, i) => {
+        const what = `${n} spaces, groups of ${sizes.join(", ")}: seat ${i} of ${id}`, f = nearestFree(g, ...s.approach);
+        assert.ok(f && gap([g.x0 + (f[0] + 0.5) * g.step, g.z0 + (f[1] + 0.5) * g.step], s.approach) <= 0.4, `${what}: its approach is not on free floor`);
+        assert.ok(gap(s.approach, s.chair) <= 3, `${what}: the approach is ${gap(s.approach, s.chair).toFixed(1)} m off`);
+        for (const [who, at] of from) assert.ok(findPath(g, at, s.approach), `${what}: no way from ${who}`);
+        for (const o of seats.slice(i + 1)) assert.ok(gap(o.chair, s.chair) >= 0.6, `${what}: ${gap(o.chair, s.chair).toFixed(2)} m from another; 0.6 are needed`);
+      });
+    }
+  });
+  groupRule("groups: their places keep clear of everything else and inside the floor", () => {
+    for (const n of [0, 5, 20]) for (const sizes of MIXES) {
+      const p = withGroups(n, sizes), f = { x0: p.center.x - p.floor.w / 2, x1: p.center.x + p.floor.w / 2, z0: p.center.z - p.floor.d / 2, z1: p.center.z + p.floor.d / 2 }, all = Object.values(p.groups);
+      all.forEach((g, i) => {
+        const what = `${n} spaces, groups of ${sizes.join(", ")}: ${g.id}`;
+        assert.ok(inside(g.rect, f), `${what} leaves the floor`); for (const s of g.seats) assert.ok(inside(at(s.chair), g.rect), `${what}: a seat is outside its rect`);
+        for (const [name, r] of [...Object.values(p.zones).map((z) => [z.id, z.rect]), ...Object.entries(p.modSlots).map(([k, s]) => [k, s.plot]), ...all.slice(i + 1).map((o) => [o.id, o.rect]), ...p.obstacles.filter((o) => !o.name?.includes(g.id)).map((o) => [o.name, o])]) assert.ok(!overlap(g.rect, r), `${what} overlaps ${name}`);
+      });
+    }
+  });
+  groupRule("groups: a group that comes, grows, shrinks or goes moves no other group", () => {
+    let p = withGroups(5, []);
+    const steps = [...Array.from({ length: MOST }, (_, i) => Array(i + 1).fill(2)), ...Array.from({ length: SEATS }, (_, k) => [k + 1, ...Array(MOST - 1).fill(2)]), [1, ...Array(MOST - 1).fill(2)], Array(MOST - 1).fill(2)];
+    let was = [];
+    for (const sizes of steps) {
+      const q = withGroups(5, sizes, p);
+      if (p.floor.w === q.floor.w && p.floor.d === q.floor.d) sizes.forEach((n, i) => { if (was[i] === n) assert.deepEqual(q.groups[`g${i}`].rect, p.groups[`g${i}`].rect, `groups of ${was.join(", ")}, then ${sizes.join(", ")}: g${i} moved`); });
+      p = q; was = sizes;
+    }
+  });
+  groupRule("groups: a group that comes, grows or goes moves no space", () => {
+    for (const n of [1, 8, 20]) { let p = withGroups(n, []); for (const sizes of [...MIXES, []]) { const q = withGroups(n, sizes, p); assert.deepEqual(moved(p, q), [], `${n} spaces, groups of ${sizes.join(", ")}`); p = q; } }
+  });
+
   // ---- how it looks
 
   /** The page with n spaces, drawn: fn(plan, shell, desks, scene, camera of the first view). */
-  const drawn = async (n, fn) => {
-    const T = await three(), rs = rooms(n), ps = people(rs), p = run(rs, ps), ctx = context(T), shell = theme.buildShell(ctx, p, { detail: 3 }), desks = theme.buildDesks(ctx, p, { detail: 3 });
+  const drawn = async (n, fn, sizes = []) => {
+    const T = await three(), rs = rooms(n), ps = busy(people(rs)), p = run(rs, ps, null, { groups: groupsOf(sizes) }), ctx = context(T), shell = theme.buildShell(ctx, p, { detail: 3 }), desks = theme.buildDesks(ctx, p, { detail: 3 });
     desks.setState(p, ps); shell.update(0.1, 0.1); desks.update(0.1, 0.1); ctx.scene.updateMatrixWorld(true);
     try { return await fn(p, shell, desks, ctx.scene, firstView(T, p)); } finally { desks.dispose(); shell.dispose(); }
   };
   const where = (v) => (v.isVector3 ? v.toArray() : v).map((x) => +x.toFixed(2)).join(", ");
-  rule("no two faces lie in one plane, where they would flicker", async () => {
-    for (const n of [1, 8]) await drawn(n, async (p, shell, desks, scene) => {
+  const flicker = async (n, sizes) => drawn(n, async (p, shell, desks, scene) => {
       const bad = coplanar(await three(), scene);
       assert.ok(!bad.length, `${n} spaces, ${bad.length} places: ${bad.map((b) => `${b.materials.join(" and ")} at (${b.at.join(", ")}), facing (${b.normal.join(", ")})`).join("\n")}`);
-    });
+  }, sizes);
+  rule("no two faces lie in one plane, where they would flicker", async () => { for (const n of [1, 8]) await flicker(n, []); });
+  groupRule("groups: no two faces of their places lie in one plane", async () => {
+    const T = await three(), seen = new Set(), key = (b) => `${b.at.join()}|${b.materials.join()}`;
+    await drawn(2, (p, shell, desks, scene) => { for (const b of coplanar(T, scene)) seen.add(b.materials.join()); });     // what the rest of the office already has is another rule's
+    for (const sizes of MIXES.slice(1)) await drawn(2, (p, shell, desks, scene) => { const bad = coplanar(T, scene).filter((b) => !seen.has(b.materials.join())); assert.ok(!bad.length, bad.map(key).join("\n")); }, sizes);
+  });
+  groupRule("groups: a sign one can click, a place that follows who is there, and nothing left behind", async () => {
+    const T = await three(), ctx = context(T), rs = rooms(3), ps = busy(people(rs)), sizes = MIXES[2];
+    const p = run(rs, ps, null, { groups: groupsOf(sizes) }), desks = theme.buildDesks(ctx, p, { detail: 3 }), cam = firstView(T, p), ray = new T.Raycaster(); ray.camera = cam;
+    const right = new T.Vector3().setFromMatrixColumn(cam.matrixWorld, 0), up = new T.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+    desks.setState(p, ps); ctx.scene.updateMatrixWorld(true); assert.equal(typeof desks.pickGroup, "function", "buildDesks gives no pickGroup");
+    for (const g of Object.values(p.groups)) {
+      let hits = 0;
+      for (let a = -2; a <= 2.001; a += 0.05) for (let b = -0.5; b <= 2.501; b += 0.05) { ray.set(cam.position, new T.Vector3(g.sign.pos[0], 0, g.sign.pos[1]).addScaledVector(right, a).addScaledVector(up, b).sub(cam.position).normalize()); if (desks.pickGroup(ray)?.group === g.id) hits++; }
+      assert.ok(hits * 0.0025 >= 0.2, `${g.id}: around its sign ${(hits * 0.0025).toFixed(2)} m² answer a click from the first view; 0.2 are needed`);
+    }
+    // textures that came with the groups must go with them
+    const maps = () => { const s = new Set(); ctx.scene.traverse((o) => { for (const m of [o.material].flat()) if (m?.map && !isSharedTexture(m.map)) s.add(m.map); }); return s; };
+    const nobody = run(rs, ps, p, { groups: [] }); desks.setState(nobody, ps); const before = maps(), left = new Set();
+    for (const [who, groups] of [[ps, sizes], [ps.map((x) => ({ ...x, at: null })), sizes], [ps, sizes.map((n) => Math.max(1, n - 2))], [ps, sizes]]) {
+      desks.setState(run(rs, who, p, { groups: groupsOf(groups) }), who);
+      for (const m of maps()) if (!before.has(m) && !left.has(m)) { left.add(m); m.addEventListener("dispose", () => left.delete(m)); }
+    }
+    desks.setState(nobody, ps); ctx.scene.updateMatrixWorld(true);
+    ray.set(cam.position, new T.Vector3(p.groups.g0.sign.pos[0], 0.3, p.groups.g0.sign.pos[1]).sub(cam.position).normalize()); assert.equal(desks.pickGroup(ray), null, "a group that is gone still answers a click");
+    desks.dispose(); assert.equal(ctx.scene.children.length, 0); assert.equal(left.size, 0, `${left.size} textures drawn for groups were never disposed`);
   });
   rule("legs hang free before a sofa", async () => {
     const T = await three();
@@ -295,30 +383,33 @@ export function rulesFor(theme) {
     /** Convex outline on the floor, counter-clockwise. */
     const hull = (pts) => { const s = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]), half = (l) => { const o = []; for (const p of l) { while (o.length > 1 && (o.at(-1)[0] - o.at(-2)[0]) * (p[1] - o.at(-2)[1]) - (o.at(-1)[1] - o.at(-2)[1]) * (p[0] - o.at(-2)[0]) <= 1e-9) o.pop(); o.push(p); } o.pop(); return o; }; return [...half(s), ...half(s.reverse())]; };
     const within = (h, x, z) => h.length > 2 && h.every(([ax, az], i) => { const [bx, bz] = h[(i + 1) % h.length]; return (bx - ax) * (z - az) - (bz - az) * (x - ax) > 0; });
-    for (const n of [1, 5, 20]) await drawn(n, (p, shell, desks) => {
+    const through = (n, sizes) => drawn(n, (p, shell, desks) => {
       const g = walkGrid(p), spots = idleSpots(p, g), ray = new T.Raycaster(); ray.camera = new T.PerspectiveCamera();
       const signs = [], untold = new Set();
       for (const id of Object.keys(p.zones)) { const o = desks.outline({ sign: id }); if (o) signs.push([id, hull(o.filter((c) => c.y < LOW).map((c) => [c.x, c.z]))]); else untold.add(id); }
+      for (const id of Object.keys(p.groups)) { const o = desks.outline({ group: id }); if (o) signs.push([id, hull(o.filter((c) => c.y < LOW).map((c) => [c.x, c.z]))]); }
       const hits = (a, b) => {
         const len = Math.hypot(b[0] - a[0], b[1] - a[1]), steps = Math.ceil(len / 0.04);
         for (let i = 0; i <= steps; i++) { const k = steps ? i / steps : 0, x = a[0] + (b[0] - a[0]) * k, z = a[1] + (b[1] - a[1]) * k, s = signs.find(([, h]) => within(h, x, z)); if (s) return s[0]; }
         if (untold.size && len > 1e-6) for (const y of [0.3, 0.6, 0.9, 1.2]) { ray.set(new T.Vector3(a[0], y, a[1]), new T.Vector3((b[0] - a[0]) / len, 0, (b[1] - a[1]) / len)); const h = desks.pickSign(ray); if (h && h.distance <= len && untold.has(h.room)) return h.room; }
         return null;
       };
-      const goals = [...p.doors.map((d) => [`door ${d.i}`, [d.outside, d.inside]]), ...spots.map((s) => [s.id, [s.approach, ...s.via, s.pos]]), ...waitingSpots(p, 3, g).map((w, i) => [`waiting place ${i}`, [w.pos]])];
+      const goals = [...p.doors.map((d) => [`door ${d.i}`, [d.outside, d.inside]]), ...spots.map((s) => [s.id, [s.approach, ...s.via, s.pos]]), ...waitingSpots(p, 3, g).map((w, i) => [`waiting place ${i}`, [w.pos]]), ...Object.values(p.groups).flatMap((q) => q.seats.map((s, i) => [`seat ${i} of ${q.id}`, [s.approach, s.chair]]))];
       const legs = Object.entries(p.seats).flatMap(([who, s]) => [[`${who}, at the desk`, [s.pos, s.approach]], ...goals.map(([to, way]) => [`${who} to ${to}`, [...(findPath(g, s.approach, way[0]) ?? []), ...way]])]);
       for (const [what, way] of legs) for (let i = 1; i < way.length; i++) { const id = hits(way[i - 1], way[i]); assert.ok(!id, `${n} spaces, ${what}: through the sign of ${id}, near (${way[i].map((v) => v.toFixed(1)).join(", ")}); stand it beside the way out, and make it an obstacle`); }
-    });
+    }, sizes);
+    for (const n of [1, 5, 20]) await through(n, []);
+    for (const sizes of MIXES) await through(5, sizes);
   });
   rule("nothing hides the secretary", async () => {
     const T = await three();
-    for (const n of [1, 20]) await drawn(n, (p, shell, desks, scene, cam) => {
+    for (const [n, sizes] of [[1, []], [20, []], [3, MIXES.at(-1) ?? []]]) await drawn(n, (p, shell, desks, scene, cam) => {
       for (const [what, [x, z], y] of [["sitting", p.secretary.pos, p.secretary.seatY + 0.75], ["standing", p.secretary.stand, 1.3]]) {
         const head = new T.Vector3(x, y, z), d = head.clone().sub(cam.position), ray = new T.Raycaster(cam.position, d.clone().normalize(), 0.1, d.length() - 0.15); ray.camera = cam;
         const hit = ray.intersectObject(scene, true).find((h) => shown(h.object) && !h.object.isSprite && !h.object.isPoints && !h.object.isLine && !h.object.material.transparent);
         assert.ok(!hit, `${n} spaces, ${what}: something at (${hit && where(hit.point)}) is between the first view and their head`);
       }
-    });
+    }, sizes);
   });
   rule("large surfaces do not glow", async () => {
     const T = await three(), ch = (c, i) => ((c >> (16 - 8 * i)) & 255) / 255, light = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -359,6 +450,14 @@ export function rulesFor(theme) {
       for (const m of [o.material].flat()) { const own = !!o.instanceColor; assert.ok((has.get(m) ?? own) === own, `${o.name || o.parent?.name || "an InstancedMesh"} (#${m.color?.getHexString()}): give the meshes with setColorAt a material of their own`); has.set(m, own); }
     });
   }));
+  rule("where the theme shows working buddies, it takes one to many, stays cheap, and frees what it drew", async () => {
+    if (!theme.buildBuddies) return;
+    const T = await three(), ctx = context(T), rs = rooms(20), ps = people(rs), p = run(rs, ps), b = theme.buildBuddies(ctx), left = new Set();
+    const list = (f) => Object.entries(p.seats).map(([address, s], i) => ({ address, chair: s.chair, stand: s.stand, facing: s.facing, seatY: s.seatY, ...f(i) })), go = (s) => { for (let i = 0; i < s * 10; i++) b.update(0.1, i / 10); };
+    const drawn = () => { let n = 0; ctx.scene.traverseVisible((o) => { if (o.isMesh || o.isPoints || o.isSprite || o.isLine) n++; for (const m of [o.material].flat()) if (m?.map && !isSharedTexture(m.map) && !left.has(m.map)) { left.add(m.map); m.map.addEventListener("dispose", () => left.delete(m.map)); } }); return n; };
+    for (const f of [() => ({ working: 1, failed: 0 }), () => ({ working: 23, failed: 0 }), () => ({ working: 0, failed: 999 }), (i) => ({ working: i % 9, failed: 1 + i % 3 })]) { const l = list(f); b.set(l); go(2); const n = drawn(); assert.ok(n <= 20 + 2 * l.length, `${n} drawn objects for ${l.length} people; use instanced meshes`); }
+    b.set([]); go(10); b.dispose(); assert.equal(ctx.scene.children.length, 0, "something stays in the scene after dispose"); assert.equal(left.size, 0, `${left.size} textures were never disposed`);
+  });
   rule("few draw calls", () => drawn(0, (p, shell) => {
     let n = 0; shell.group.traverseVisible((o) => { if (o.isMesh || o.isPoints || o.isSprite || o.isLine) n++; });
     assert.ok(n < 150, `the shell is ${n} drawn objects; merge what never moves (sdk.shapes.bake), 150 is the most`);

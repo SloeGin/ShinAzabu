@@ -22,10 +22,12 @@ stop_child() {
 }
 
 [ -n "$HOME" ] || standalone "$@"
-root="$HOME/.cache/shinazabu/codex"
+root="$HOME/.cache/agent-remote/codex"
 (umask 077; mkdir -p "$root") || standalone "$@"
 dir=$(mktemp -d "$root/pane.XXXXXXXX") || standalone "$@"
 socket="$dir/control.sock"
+# Whose server it is: the hub (hub/src/codex.js) finds this person by it.
+(umask 077; printf '%s\n' "$HC_TERMINAL_ID" > "$dir/terminal")
 terminal=$$
 (
   trap '' INT QUIT
@@ -34,7 +36,7 @@ terminal=$$
     if [ -n "$server" ]; then
       stop_child "$server" 20
     fi
-    rm -f "$socket"
+    rm -f "$socket" "$dir/terminal"
     rmdir "$dir" 2>/dev/null
   }
   server=

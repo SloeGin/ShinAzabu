@@ -131,7 +131,7 @@ test("Secretary tab: type, then switch with its sentence; the replacing hint onl
   const { box, q, set } = await tabEnv();
   const after = (a, b) => !!(a.compareDocumentPosition(b) & 4);   // b follows a
   assert.ok(after(q(".dlg-seg"), box), "read from top to bottom");
-  assert.match(box.closest("label").textContent, /只有.*打开了开关的空间/);
+  assert.match(q(".sec-scope").textContent, /只备份.*打开了开关的空间/);
   assert.equal(q(".sec-need-app"), null);
   assert.equal(q(".sec-type-hint").hidden, true);
   set({ app: "claude", enabled: true, status: "ready" });
@@ -154,7 +154,7 @@ test("Secretary tab: failed shows the error; a refused op is shown and the switc
 test("Secretary tab: says what is backed up, that this is no sandbox, what stays, and Claude Code's trust question", async () => {
   const { view, q, set } = await tabEnv();
   const text = () => view.el.textContent;
-  assert.match(text(), /只有.*打开了开关的空间.*从打开的那一刻起/);
+  assert.match(text(), /只备份.*打开了开关的空间.*从打开的那一刻起/);
   assert.match(text(), /不是沙箱/);
   assert.match(text(), /agent 程序自己的会话记录/);
   assert.match(text(), /换类型.*正在运行的/);
@@ -163,6 +163,8 @@ test("Secretary tab: says what is backed up, that this is no sandbox, what stays
   set({});
   assert.equal(q(".sec-trust").hidden, false);
   assert.match(q(".sec-trust").textContent, /信任.*终端视图/);
+  set({ app: "claude", enabled: true, status: "ready" });
+  assert.equal(q(".sec-trust").hidden, true, "it has been answered");
 });
 
 test("Secretary tab: Open folder and Edit soul send secretary_open", async () => {
@@ -173,7 +175,7 @@ test("Secretary tab: Open folder and Edit soul send secretary_open", async () =>
 
 test("Secretary tab: each clear needs a second click, GUARD_MS on", async () => {
   const { calls, button, clock, q } = await tabEnv({ secretary: sec({ app: "claude" }) });
-  for (const [what, warn] of [["soul", /默认/], ["memory", /记忆清空/], ["records", /全部备份记录.*报告/]]) {
+  for (const [what, warn] of [["soul", /默认/], ["memory", /清空记忆/], ["records", /全部备份记录.*报告/]]) {
     const b = button(`clear-${what}`), n = calls.length;
     const label = b.textContent;
     b.click(); await tick();
@@ -394,7 +396,7 @@ test("the warnings are read with their button", async () => {
   const b = tab.button("clear-memory");
   assert.equal(b.getAttribute("aria-describedby"), null);
   b.click();
-  assert.match(tab.view.el.querySelector(`#${b.getAttribute("aria-describedby")}`).textContent, /记忆清空/);
+  assert.match(tab.view.el.querySelector(`#${b.getAttribute("aria-describedby")}`).textContent, /清空记忆/);
   assert.equal(tab.button("clear-soul").getAttribute("aria-describedby"), null);
   tab.view.forget(); tab.view.render();
   assert.equal(b.getAttribute("aria-describedby"), null);
@@ -402,7 +404,7 @@ test("the warnings are read with their button", async () => {
 
 test("fix round 1 texts: the trust hint, and a space is a space in the refusal", async () => {
   const { view } = await tabEnv({ secretary: sec({ app: "claude" }) });
-  assert.match(view.el.querySelector(".sec-trust").textContent, /要在终端视图里接受，接受之后，TA 才有权直接修改自己文件夹里的文件。/);
+  assert.match(view.el.querySelector(".sec-trust").textContent, /在终端视图里接受，TA 才能修改自己的文件。/);
   const { EN } = await import("../renderer/i18n-en.js");
   assert.equal(EN["未知房间 {id}"], "Unknown space {id}");
 });

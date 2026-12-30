@@ -3,7 +3,7 @@
 
 import { t } from "./i18n.js";
 import { agentsOf, secretaryPerson } from "./secretary.js";
-import { sizesOf } from "./worldname.js";
+import { sizesOf, groupSizesOf } from "./worldname.js";
 
 const REMOTE = "10.0.0.20";
 const room = (id, name, { machine = null, online = true, folder } = {}) => ({
@@ -42,6 +42,37 @@ export function demoWorld() {
   remote(people, rooms);
   // docs-site has a free desk: the terminal takes it; the hello-fax sample holds the near plot
   return { ...world(rooms, people, [officeShell(docs)]), mods: fakeMods(), secretary: fakeSecretary(rooms) };
+}
+
+/** Orca's bots (backend/src/sources/orca/bots.js): three projects and those without one, two groups; Lead is in both. */
+export function botsWorld() {
+  const at = 1796400000000, project = (id, name) => ({ id: `orca:${id}`, machine: null, name, folder: null, madeIn: null, tabs: [], online: true });
+  const web = project("p1", "web-shop"), api = project("p2", "api-gateway"), docs = project("p3", "handbook"), none = { ...project("none", t("没有项目")) };
+  const groups = [{ id: "g-review", name: "Release review", members: ["b-lead", "b-review", "b-test", "b-notes"] }, { id: "g-launch", name: "Launch week", members: ["b-lead", "b-writer", "b-research"] }];
+  const bot = (id, name, app, room, state, focus = "home", more = []) => {
+    const chat = (key, title, kind, k, group) => ({ id: key, title, kind, ...(group && { group }), state: k === focus ? state : "idle", at: at - (k === focus ? 60_000 : 3_600_000) });
+    const chats = [chat(`${id}-home`, "Home", "home", "home"), ...groups.filter((g) => g.members.includes(id)).map((g) => chat(`bot-group-member-${g.id.slice(2)}-${g.members.indexOf(id)}`, g.name, "group", g.id, g.id)), ...more.map((title, i) => chat(`${id}-own${i}`, title, "own", `own${i}`))];
+    const here = chats.find((c) => c.at === at - 60_000);
+    return { address: id, room: room.id, tab: null, name, app, state, seenTurn: 0, turn: 1, since: here.at, created: 0, parent: null, activity: null, title: here.title, background: null, paused: false, chats, focus: here.id, at: state !== "idle" && here.group ? here.group : null };
+  };
+  const people = [
+    bot("b-lead", "Lead", "claude-code", web, "working", "g-launch"), bot("b-review", "Reviewer", "claude-code", web, "blocked", "g-review"), bot("b-test", "Tester", "codex", web, "working", "g-review"),
+    bot("b-notes", "Release notes", "claude-code", api, "done", "home"), bot("b-writer", "Writer", "claude-code", docs, "idle"), bot("b-research", "Research", "codex", none, "working", "own0", ["Prices in March"]), bot("b-errands", "Errands", "antigravity", none, "idle"),
+  ];
+  for (const p of people) if (BUDDIES[p.address]) { const [working, failed] = BUDDIES[p.address][0]; p.buddies = { working, failed }; }
+  const can = { hire: false, terminal: false, rooms: false, ports: false, machines: false, files: false, rename: false, stop: false, secretary: false, reveal: true, groups: true, projects: true };
+  return { rooms: [web, api, docs, none], people, shells: [], groups, inbox: fakeInbox(people), forwards: {}, docVersions: {}, machines: [], closed: [], source: { id: "orca", can, link: "ok", status: null } };
+}
+
+/** "bots:3,8,12": groups of these sizes instead, two of three members busy there. */
+function groupedWorld(sizes) {
+  const w = botsWorld(), [first, , , none] = w.rooms, like = w.people[0], people = [], groups = [];
+  sizes.forEach((n, g) => {
+    const id = `g-${g}`, name = ["Release review", "Launch week", "Everybody", "Prices"][g % 4], members = Array.from({ length: n }, (_, i) => `b-${g}-${i}`);
+    groups.push({ id, name, members });
+    members.forEach((address, i) => { const here = i % 3 !== 2, state = !here ? "idle" : i === 1 ? "blocked" : "working"; people.push({ ...like, address, name: `Bot ${g + 1}.${i + 1}`, room: (g % 2 ? none : first).id, state, at: here ? id : null, chats: [], focus: null }); });
+  });
+  return { ...w, people, groups, inbox: fakeInbox(people) };
 }
 
 /** 15 agents across 8 local spaces (the perf / busy screenshot world), plus the remote floor. */
@@ -91,9 +122,16 @@ export function sizedWorld(sizes) {
   return { ...world(rooms, people, [officeShell(rooms[rooms.length - 1])], []), secretary: { ...fakeSecretary([]), standup: { ...IDLE_STANDUP } } };
 }
 
+/** How many buddies the made-up bots have, step by step: some finish, some fail, new ones come. [working, failed] */
+const BUDDIES = Object.freeze({ "b-lead": [[23, 0], [14, 0], [8, 0], [5, 0], [3, 0], [6, 0], [12, 0]], "b-test": [[3, 0], [2, 0], [1, 0], [3, 0], [4, 0]], "b-notes": [[6, 0], [5, 0], [3, 0], [4, 0]], "b-research": [[4, 1], [3, 1], [2, 2], [3, 0], [5, 0]] });
+/** The world `step` steps on (--world bots). */
+export function buddiesAt(w, step) {
+  return { ...w, people: w.people.map((p) => { const l = BUDDIES[p.address], [working, failed] = l?.[step % l.length] ?? []; return l ? { ...p, buddies: { working, failed } } : p; }) };
+}
+
 export function fakeWorld(name) {
   const sizes = sizesOf(name);
-  return sizes ? sizedWorld(sizes) : name === "busy" ? busyWorld() : name === "demo" ? demoWorld() : name === "welcome" ? welcomeWorld() : null;
+  return sizes ? sizedWorld(sizes) : name === "busy" ? busyWorld() : name === "demo" ? demoWorld() : name === "welcome" ? welcomeWorld() : name === "bots" ? botsWorld() : groupSizesOf(name) ? groupedWorld(groupSizesOf(name)) : null;
 }
 
 /** --usage: made-up subscriptions, as the backend's state.usage has them. */
@@ -180,6 +218,27 @@ export function fakeInbox(people) {
   }
   const by = (a, b) => a.since - b.since;
   return [...asks.sort(by), ...dones.sort(by)];
+}
+
+let fakeRemote = { on: false, hub: "up", state: { on: false, broker: "up", why: "", online: true, mode: "sofa", asleep: false }, broker: { host: "192.168.1.10", port: 1883, user: "", password: false, tls: false }, private: false, agreed: false,
+  voice: { on: true }, voiceState: { state: "off", why: "", by: null }, fetching: null, fetchFailed: "", paired: false, remotes: [], pairing: null, adds: { file: "~/.claude/settings.json", text: JSON.stringify({ hooks: { SessionStart: [{ matcher: "", hooks: [{ type: "command", command: "[ -r '~/.local/share/agent-remote/claude.sh' ] && … event || : # agent-remote", timeout: 5 }] }] } }, null, 2) } };
+let fakeHub = { hook: "off", hub: "off", file: "~/.claude/settings.json", text: JSON.stringify({ hooks: { PermissionRequest: [{ matcher: "", hooks: [{ type: "command", command: "[ -r '~/.config/shinazabu/hub/claude.sh' ] && sh '~/.config/shinazabu/hub/claude.sh' || : # agent-remote", timeout: 130 }] }] } }, null, 2) };
+/** Settings that need the person: outdated hooks,. */
+export function fakeTrouble() {
+  fakeHub = { ...fakeHub, hook: "partly", hub: "up", remote: true, wrong: [{ event: "PermissionRequest", what: "time", from: 130, to: 250 }, { event: "PreToolUse", what: "time", from: 130, to: 250 }] };
+  fakeRemote = { ...fakeRemote, on: true };
+}
+/** The world with its first ask as an agent tells it itself (hub/src/ask.d.ts); name: worldname.js ASK_NAMES. */
+export function fakeAsk(w, name) {
+  const long = Array.from({ length: 24 }, (_, i) => `  --table=orders_${2003 + i} \\`).join("\n");
+  const base = { id: `fake-${name}`, kind: "approval", app: "claude-code", origin: { terminal: null, pid: null, cwd: "/w", session: "s" }, runs: [{ label: "command", text: name === "long" || name === "tall" ? `npm run migrate -- \\\n${long}\n  --env staging` : "npm run migrate -- --env staging" }],
+    says: "Runs the pending migrations", more: [{ name: "run_in_background", value: "true" }], rules: [{ kind: "rule", text: "Bash(npm run migrate:*)" }], cut: name === "long", choices: ["allow", "allow_session", "deny", "deny_note"], questions: [], until: Date.now() + 105_000 };
+  const ask = name !== "question" && name !== "terminal" ? base : { ...base, kind: "question", runs: [], says: "", more: [], rules: [], choices: [], questions: [
+    { header: "Database", question: "Which database should the tests use?", multi: false, freeText: true, options: [{ label: "SQLite", description: "Fast, nothing to install" }, { label: "Postgres", description: "The same as production" }] },
+    { header: "Checks", question: "What should run before each commit?", multi: true, freeText: true, options: [{ label: "Lint", description: "" }, { label: "Unit tests", description: "About 40 seconds" }] }] };
+  const first = w.inbox.findIndex((e) => e.kind === "ask"), remote = name === "remote", terminal = name === "terminal";
+  const text = ask.kind === "question" ? ask.questions.map((q) => q.question).join("\n") : ask.runs[0].text;
+  return { ...w, inbox: w.inbox.map((e, i) => (i !== first ? e : { address: e.address, kind: "ask", since: e.since, question: text, options: [], ask, ...(remote ? { askId: null, readable: false, remote } : terminal ? { askId: null, readable: false, terminal } : { askId: ask.id, open: [{ id: ask.id, question: ask.kind === "question" }], readable: true, waiting: name === "told" ? 2 : 1 }) })) };
 }
 
 export const FAKE_REPLY = [
@@ -337,6 +396,8 @@ export function withManifests(w, manifests) {
  * Mods: modPanel(id, msg) delivers to an open panel, modEvent(id, event) plays an area event; with modEvery (ms) a new
  * fax arrives that often, like the sample's process does (request.stop() ends it).
  */
+/** What was sent to the fake groups, and who answers there. */
+const fakeRooms = new Map(), fakeReplies = new Map();
 export function fakeOps(getWorld, log = (...a) => console.log("[fake]", ...a), { setWorld, toast, modPanel, modEvent, modEvery = 0 } = {}) {
   let settings = { agentView: "chat", notifications: true, sound: false };
   let seq = 0;
@@ -597,6 +658,10 @@ export function fakeOps(getWorld, log = (...a) => console.log("[fake]", ...a), {
         if (!agent) throw new Error("unknown person");
         const at = Date.now();
         if (agent === secretaryPerson(w)) return FAKE_SECRETARY_POSTS(agent.address, at);
+        if (p.chats) {   // Orca tells no times
+          const c = p.chats.find((x) => x.id === (args.chat ?? p.focus)), post = (n, kind, markdown) => ({ id: `${c.id}#${n}`, at: c.at, kind, markdown, source: "orca", noTime: true });
+          return [...(c.state === "blocked" ? [post(3, "blocked", "Ship it today or on Monday?")] : c.state === "working" ? [post(3, "prompt", "Please go through the open points")] : []), post(2, "done", c.state === "done" ? FAKE_REPLY : `All done in **${c.title}**.`), post(1, "prompt", "How far are we?")];
+        }
         const older = [
           { id: `${p.address}#p2`, at: at - 1.5 * 60e3, kind: "prompt", markdown: "Go on and finish the rest", source: "office" },
           { id: `${p.address}#2`, at: at - 25 * 60e3, kind: "done", markdown: `Added the tests for **${p.name}**; \`npm test\` passes.`, source: "transcript" },
@@ -607,6 +672,32 @@ export function fakeOps(getWorld, log = (...a) => console.log("[fake]", ...a), {
         if (p.state === "blocked") return [{ id: `${p.address}#3`, at: at - 60e3, kind: "blocked", markdown: "```\nWaiting for your decision.\n```", source: "ask" }, ...older];
         return [{ id: `${p.address}#3`, at: at - 2 * 60e3, kind: "done", markdown: p.state === "done" ? FAKE_REPLY : `OK, I'll read the code around **${p.name}** first and then report back.`, source: "transcript" }, ...older];
       }
+      case "ask_answer": {
+        const e = (w.inbox ?? []).find((x) => x.address === args.address && x.ask);
+        if (!e || e.askId !== args.id) return { ok: false, reason: "gone" };
+        log(op, args.address, JSON.stringify(args.answer)); return { ok: true };
+      }
+      case "ask_release": case "ask_here": case "ask_shown": log(op, JSON.stringify(args)); return null;
+      case "remote_status": return { ...fakeRemote };
+      case "remote_test": return { result: args.broker?.host ? "ok" : "no-broker" };
+      case "remote_on": case "remote_off": fakeRemote = { ...fakeRemote, on: op === "remote_on", state: { ...fakeRemote.state, on: op === "remote_on", broker: "up", online: true }, voiceState: { state: op === "remote_on" ? "active" : "off", why: "", by: null }, ...(args.paired && { paired: true }) }; return { ok: true };
+      case "remote_save": { const { password, ...b } = args.broker ?? {}; fakeRemote = { ...fakeRemote, ...(args.broker && { broker: { user: "", ...b, password: !!password } }), ...(args.voice && { voice: { ...fakeRemote.voice, ...args.voice } }) }; return { ok: true }; }
+      case "remote_model": return { ok: true };
+      // pairing: 123456 are the right digits; then it asks, and two remotes are there in the end
+      case "remote_pair_start": fakeRemote = { ...fakeRemote, pairing: null }; return { ok: true, code: `AR1.${"FakeCodeOfTheDemoWorld-".repeat(26)}`, until: Date.now() + 120_000, near: 47801 };
+      case "remote_pair_digits": if (args.text !== "123456") return { result: "wrong" }; fakeRemote = { ...fakeRemote, pairing: { step: "asked", name: "PS Vita", device: "vita", check: "4821" } }; return { result: "ok" };
+      case "remote_pair_accept": {
+        const one = (pid, name, here) => ({ pid, name, device: "vita", since: Date.now(), seen: Date.now() - (here ? 0 : 7_200_000), here });
+        fakeRemote = args.yes ? { ...fakeRemote, paired: true, pairing: { step: "done", pid: "a", name: "PS Vita" }, remotes: [one("a", "PS Vita", true), one("b", "Living room", false)], state: { ...fakeRemote.state, by: { pid: "a", name: "PS Vita" } } } : { ...fakeRemote, pairing: { step: "over", why: "no" } };
+        return { ok: true };
+      }
+      case "remote_pair_stop": return { ok: true };
+      case "remote_rename": fakeRemote = { ...fakeRemote, remotes: fakeRemote.remotes.map((r) => (r.pid === args.pid ? { ...r, name: args.name } : r)) }; return { ok: true };
+      case "remote_remove": fakeRemote = { ...fakeRemote, remotes: fakeRemote.remotes.filter((r) => r.pid !== args.pid) }; return { ok: true };
+      case "remote_give": fakeRemote = { ...fakeRemote, remotes: fakeRemote.remotes.map((r) => ({ ...r, here: r.pid === args.pid })) }; return { ok: true };
+      case "hub_status": case "hub_hook": case "hub_stop": case "hub_start":
+        fakeHub = { ...fakeHub, ...(op === "hub_hook" ? (args.on ? { hook: "on", hub: "up", wrong: [] } : { hook: "off" }) : op === "hub_stop" ? { hub: "stopped" } : op === "hub_start" ? { hub: "up" } : {}) };
+        return { ...fakeHub };
       case "approve": {
         const e = (w.inbox ?? []).find((x) => x.address === args.address && x.kind === "ask");
         if (!e?.readable) return { ok: false, reason: "unreadable" };
@@ -619,7 +710,18 @@ export function fakeOps(getWorld, log = (...a) => console.log("[fake]", ...a), {
         setWorld?.({ ...w, people: w.people.map((x) => (x === p ? { ...x, name: name || x.title || x.address } : x)) });
         return { name, tab: false };
       }
-      case "send": case "mark_seen": case "open_url": case "open_path": case "interrupt":
+      case "source_set": log(op, args.id); return { restart: true };
+      case "group_room": {   // Orca's group chat; in --world bots
+        const g = (w.groups ?? []).find((x) => x.id === args.group), said = fakeRooms.get(args.group) ?? [], now = Date.now(); if (!g) return { ok: false, error: "gone" };
+        const of = (a) => w.people.find((x) => x.address === a), first = [{ id: "m1", kind: "me", at: now - 26 * 60e3, text: "What is still open before we ship?" }, ...g.members.slice(0, 2).map((a, i) => ({ id: `m1/${a}`, kind: "said", at: now - (25 - i) * 60e3, bot: a, name: of(a).name, text: i ? "The price list. I need a decision on the **annual plan**." : "Two things:\n\n- the changelog\n- one failing test on Linux" })),
+          { id: "h1", kind: "asked", at: now - 23 * 60e3, bot: g.members[1], name: of(g.members[1]).name, text: of(g.members[2]).name }, { id: "m2", kind: "me", at: now - 3 * 60e3, text: "@everyone Please finish yours today." }, ...g.members.slice(0, 3).map((a, i) => ({ id: `m2/${a}`, kind: i ? "waits" : "said", at: now - 2 * 60e3, bot: a, name: of(a).name, text: i ? "" : "Will do: the changelog is ready for review." }))];
+        return { ok: true, room: { items: [...first, ...said], earlier: null, replies: fakeReplies.get(args.group) ?? "all" } };
+      }
+      case "group_send": await wait(300); log(op, JSON.stringify(args)); fakeRooms.set(args.group, [...(fakeRooms.get(args.group) ?? []), { id: args.id, kind: "me", at: Date.now(), text: args.text }]); return { ok: true };
+      case "group_replies": log(op, JSON.stringify(args)); fakeReplies.set(args.group, args.to); return { ok: true };
+      case "reveal": log(op, JSON.stringify(args)); return { ok: true };
+      case "send": if (p?.chats) { log(op, JSON.stringify(args)); return { ok: true }; }   // falls through
+      case "mark_seen": case "open_url": case "open_path": case "interrupt":
         log(op, JSON.stringify(args)); return null;
       case "mod_set": {
         await wait(120);

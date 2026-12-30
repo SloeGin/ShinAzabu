@@ -96,7 +96,7 @@ jobs:
           SHINAZABU_ARGS: --enable-unsafe-swiftshader
         run: |
           mkdir -p "$SHINAZABU_PICTURES"
-          ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1600x1000x24"' || '' }} node --test --test-concurrency=1 test-window/packed/packed.mjs
+          ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1600x1000x24"' || '' }} node --test --test-concurrency=1 test-window/packed/packed.mjs test-window/hub.mjs
 
       - uses: actions/upload-artifact@v7
         if: always()
